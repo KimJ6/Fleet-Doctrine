@@ -32,10 +32,10 @@ function resetEncounter(f,{reason='',retryAt=0}={}){
   const e=f.encounter;Object.assign(e,{active:false,enemyId:null,policy:null,revision:f.tactics.revision,anchorRevision:f.tactics.anchorRevision,outside:0,defensePoint:null,defenseSource:null,defenseRotation:null,arrived:false,mode:'HOLD',target:null,face:null,breakthrough:null,lineEngaged:false,lineOffsets:null,contactLost:false,threatEntered:false,defenseBestError:Infinity,defenseBestHeadingError:Infinity,defenseStallTime:0,defenseReadyTime:0,defenseRosterKey:null,reason,retryAt});
   f.safetyStop=false;f.pathBlockId=null;
 }
-function resetColumnRoute(f){f.columnGoal=null;f.columnGoalKey=null;f.columnMode=null;}
+function resetColumnRoute(f){f.columnGoal=null;f.columnGoalKey=null;f.columnMode=null;f.patrolLoop=null;}
 export function setCombatPolicy(f,policy){
   if(!['COLUMN','LINE','POINT_DEFENSE','BREAKTHROUGH'].includes(policy))throw Error('교전 대응이 올바르지 않습니다.');
-  if(f.tactics.policy!==policy){f.tactics.policy=policy;f.tactics.revision++;f.size.copy(sizeForSpacing(f.ships.length,f.spacingLevels,policy));resetEncounter(f);resetColumnRoute(f);f.columnPath=null;}
+  if(f.tactics.policy!==policy){f.tactics.policy=policy;f.tactics.revision++;f.columnLeaderType=null;f.size.copy(sizeForSpacing(f.ships.length,f.spacingLevels,policy));resetEncounter(f);resetColumnRoute(f);f.columnPath=null;}
 }
 export function setDefenseAnchor(f,point){if(point!==null)validPoint(point);const next=point?copyPoint(point):null;if(JSON.stringify(f.tactics.defenseAnchor)!==JSON.stringify(next)){f.tactics.defenseAnchor=next;f.tactics.anchorRevision++;}}
 const copyPoint=p=>({ix:p.ix,iy:p.iy,iz:p.iz});
@@ -45,7 +45,18 @@ function refreshMovementTarget(f){const order=f.movement,point=order.policy==='P
 export function setDestination(f,point){validPoint(point);f.movement.movePoint=copyPoint(point);if(f.movement.policy==='MOVE'){refreshMovementTarget(f);f.arrived=false;resetColumnRoute(f);}}
 export function setMovementPolicy(f,policy){if(!['MOVE','PATROL'].includes(policy))throw Error('이동 명령이 올바르지 않습니다.');if(policy==='PATROL'&&new Set(f.movement.patrolPoints.map(pointKey)).size<2)throw Error('서로 다른 경유점 두 개 이상이 필요합니다.');if(f.movement.policy===policy)return;f.movement.policy=policy;refreshMovementTarget(f);f.arrived=false;resetColumnRoute(f);}
 export function setPatrolRoute(f,points){if(!Array.isArray(points)||points.length<2||points.length>PATROL_MAX_POINTS)throw Error('경유점은 2개 이상 32개 이하이어야 합니다.');const copy=points.map(p=>{validPoint(p);return copyPoint(p)});if(new Set(copy.map(pointKey)).size<2)throw Error('서로 다른 경유점 두 개 이상이 필요합니다.');const order=f.movement;if(JSON.stringify(order.patrolPoints)===JSON.stringify(copy))return false;order.patrolPoints=copy;order.revision++;order.activeIndex=0;if(order.policy==='PATROL'){refreshMovementTarget(f);f.arrived=false;resetColumnRoute(f);}return true;}
-function advancePatrol(f){const order=f.movement;if(order.policy!=='PATROL')return;const points=order.patrolPoints;if(points.length<2)return;const tolerance=f.tactics.policy==='COLUMN'?.8:CONFIG.arrivalDistance;let checked=0;while(checked<points.length&&(f.anchor.distanceTo(f.destination)<=tolerance||(f.previousAnchor&&new THREE.Line3(f.previousAnchor,f.anchor).closestPointToPoint(f.destination,true,vec()).distanceTo(f.destination)<=tolerance))){order.activeIndex=(order.activeIndex+1)%points.length;refreshMovementTarget(f);checked++;}if(checked){f.arrived=false;resetColumnRoute(f);}}
+function advancePatrol(f){const order=f.movement;if(order.policy!=='PATROL'||f.tactics.policy==='COLUMN'&&order.patrolPoints.length===2)return;const points=order.patrolPoints;if(points.length<2)return;const tolerance=f.tactics.policy==='COLUMN'?.8:CONFIG.arrivalDistance;let checked=0;while(checked<points.length&&(f.anchor.distanceTo(f.destination)<=tolerance||(f.previousAnchor&&new THREE.Line3(f.previousAnchor,f.anchor).closestPointToPoint(f.destination,true,vec()).distanceTo(f.destination)<=tolerance))){order.activeIndex=(order.activeIndex+1)%points.length;refreshMovementTarget(f);checked++;}if(checked){f.arrived=false;resetColumnRoute(f);}}
+// Two-point column patrol is an internal, fixed four-corner circuit.
+function columnPatrolLoop(f,leader,layout){
+  if(f.movement.policy!=='PATROL'||f.movement.patrolPoints.length!==2){f.patrolLoop=null;return null;}
+  const key=[f.movement.revision,JSON.stringify(f.movement.patrolPoints),layout.key,layout.scale,layout.maxRank].join('|');if(f.patrolLoop?.key===key)return f.patrolLoop;
+  const A=gridToWorld(f.movement.patrolPoints[0]),B=gridToWorld(f.movement.patrolPoints[1]),axis=B.clone().sub(A),length=axis.length();if(length<1e-8)return null;axis.normalize();const offset=layout.byId.get(leader.id),radius=Math.max(...f.ships.filter(s=>s.alive).map(s=>s.collisionRadius??1.1)),half=Math.max(...layout.cells.map(c=>Math.hypot((c.x-offset.x)*layout.scale,(c.y-offset.y)*layout.scale)))+radius,margin=COOPERATION.clearance,gap=SPACING_LEVELS[f.spacingLevels.z]*layout.scale,width=Math.max(2*half+margin,(layout.maxRank*gap+gap)/2-length+margin),base=vec(0,1,0).cross(axis);if(base.lengthSq()<1e-8)base.set(1,0,0).cross(axis);base.normalize();
+  let chosen=null;for(const normal of [base,axis.clone().cross(base).normalize()]){const points=[A.clone().addScaledVector(normal,width/2),B.clone().addScaledVector(normal,width/2),B.clone().addScaledVector(normal,-width/2),A.clone().addScaledVector(normal,-width/2)],shift=vec();let valid=true;for(const k of axes){const low=Math.min(...points.map(p=>p[k])),high=Math.max(...points.map(p=>p[k])),min=BATTLEFIELD.min[k]+half,max=BATTLEFIELD.max[k]-half;if(high-low>max-min){valid=false;break;}shift[k]=low<min?min-low:high>max?max-high:0;}if(valid){points.forEach(p=>p.add(shift));chosen=points;break;}}
+  if(!chosen){f.patrolLoop={key,valid:false,reason:'전장 경계 안에 순찰 경로를 배치할 공간이 없습니다.'};f.encounter.reason=f.patrolLoop.reason;return f.patrolLoop;}
+  const heading=vec(0,0,1).applyQuaternion(leader.rotation),candidates=[];for(const direction of [1,-1])for(let i=0;i<4;i++){const previous=chosen[(i-direction+4)%4],tangent=chosen[i].clone().sub(previous).normalize(),to=chosen[i].clone().sub(leader.position),penalty=Math.max(0,-heading.dot(tangent))*width;candidates.push({i,direction,cost:to.length()+penalty});}candidates.sort((a,b)=>a.cost-b.cost||b.direction-a.direction||a.i-b.i);f.slotVelocityHistory=null;f.patrolLoop={key,valid:true,points:chosen,index:candidates[0].i,direction:candidates[0].direction,previous:leader.position.clone()};return f.patrolLoop;
+}
+function advanceColumnLoop(f,leader,loop){if(!loop?.valid||f.safetyStop||leader.yieldState||f.columnPath?.returning)return;const target=loop.points[loop.index],next=loop.points[(loop.index+loop.direction+4)%4],previous=loop.points[(loop.index-loop.direction+4)%4],tolerance=Math.min(1,previous.distanceTo(target)/4,target.distanceTo(next)/4),swept=new THREE.Line3(loop.previous,leader.position).closestPointToPoint(target,true,vec()).distanceTo(target);if(leader.position.distanceTo(target)<=tolerance||swept<=tolerance){loop.index=(loop.index+loop.direction+4)%4;f.columnGoal=null;f.slotVelocityHistory=null;}loop.previous.copy(leader.position);}
+
 
 let balanceConfig=null;
 export function configureBalance(balance){balanceConfig=balance;Object.assign(SCORE_CONFIG,{tickCount:balance.rules.score_interval_sec/CONFIG.dt,base:balance.rules.score_base,cap:balance.rules.score_advantage_cap,victory:balance.rules.victory_score});Object.assign(ECONOMY_CONFIG,{price:balance.ship.price});for(const z of ZONES)z.multiplier=z.id.startsWith('Z4')||z.id==='Z5'||z.id==='Z6'?balance.rules.center_zone_multiplier:balance.rules.side_zone_multiplier;}
@@ -94,7 +105,7 @@ function columnLayout(f){
     for(let i=0;i<alive.length;i++)for(let j=0;j<i;j++){const a=f.columnLayout.byId.get(alive[i].id),b=f.columnLayout.byId.get(alive[j].id),distance=Math.hypot(a.x-b.x,a.y-b.y,(a.rank-b.rank)*gap),needed=(alive[i].collisionRadius??1.1)+(alive[j].collisionRadius??1.1);if(distance>1e-9)scale=Math.max(scale,needed/distance);}
     f.columnLayout.scale=scale;f.columnLayout.scaleKey=scaleKey;const [x,y]=[f.columnLayout.x,f.columnLayout.y];f.size.set((x-1)*SPACING_LEVELS[f.spacingLevels.x]*scale,(y-1)*SPACING_LEVELS[f.spacingLevels.y]*scale,f.columnLayout.maxRank*gap*scale);f.slotVelocityHistory=null;
   }
-  if(!f.ships.some(s=>s.alive&&s.id===f.columnLeaderId)){const candidates=f.ships.filter(s=>s.alive&&f.columnLayout.byId.has(s.id));candidates.sort((a,b)=>{const x=f.columnLayout.byId.get(a.id),y=f.columnLayout.byId.get(b.id);return x.rank-y.rank||(x.x*x.x+x.y*x.y)-(y.x*y.x+y.y*y.y)||a.id.localeCompare(b.id);});f.columnLeaderId=candidates[0]?.id??null;}
+  if(!f.ships.some(s=>s.alive&&s.id===f.columnLeaderId)){const candidates=f.ships.filter(s=>s.alive&&f.columnLayout.byId.has(s.id)&&(!f.columnLeaderType||s.shipType===f.columnLeaderType));candidates.sort((a,b)=>{const x=f.columnLayout.byId.get(a.id),y=f.columnLayout.byId.get(b.id);return x.rank-y.rank||(x.x*x.x+x.y*x.y)-(y.x*y.x+y.y*y.y)||a.id.localeCompare(b.id);});f.columnLeaderId=candidates[0]?.id??null;if(candidates[0]&&!f.columnLeaderType)f.columnLeaderType=candidates[0].shipType;}
   return f.columnLayout;
 }
 function columnLeader(f){columnLayout(f);return f.ships.find(s=>s.alive&&s.id===f.columnLeaderId);}
@@ -187,19 +198,20 @@ function updateColumnPath(f){
       const candidate=leader.position.clone().sub(vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(path.frames[i-1])),min=length?THREE.MathUtils.clamp((lo-travelled)/length,0,1):0,max=length?THREE.MathUtils.clamp((hi-travelled)/length,0,1):1,t=THREE.MathUtils.clamp(segment.closestPointToPointParameter(candidate,true),min,max),point=segment.at(t,vec()),distance=point.distanceToSquared(candidate);
       if(distance<best){best=distance;bestIndex=i;bestPoint=point;bestFrame=path.frames[i-1].clone().slerp(path.frames[i],t);}travelled+=length;
     }
-    if(bestIndex){path.points=[bestPoint,...path.points.slice(bestIndex)];path.frames=[bestFrame,...path.frames.slice(bestIndex)];path.frame.copy(bestFrame);}path.leaderId=leader.id;path.lastLeader.copy(leader.position);path.previousRanks=new Map([...layout.byId].map(([id,slot])=>[id,slot.rank]));f.slotVelocityHistory=null;resetColumnRoute(f);return;
+    if(bestIndex){path.points=[bestPoint,...path.points.slice(bestIndex)];path.frames=[bestFrame,...path.frames.slice(bestIndex)];path.frame.copy(bestFrame);}path.leaderId=leader.id;path.lastLeader.copy(leader.position);path.previousRanks=new Map([...layout.byId].map(([id,slot])=>[id,slot.rank]));f.slotVelocityHistory=null;const loop=f.patrolLoop;resetColumnRoute(f);f.patrolLoop=loop;return;
   }
   path.previousRanks=new Map([...layout.byId].map(([id,slot])=>[id,slot.rank]));
   if(path.forming){path.lastLeader.copy(leader.position);if(leader.position.distanceTo(f.columnGoal)<.3)path.forming=false;return;}
-  if(leader.yieldState){path.yielding=true;path.lastLeader.copy(leader.position);return;}
-  if(path.yielding){const center=leader.position.clone().sub(vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(path.frame));if(center.distanceToSquared(path.points[0])>1e-8){path.points.unshift(center);path.frames.unshift(path.frame.clone());}path.yielding=false;path.lastLeader.copy(leader.position);f.slotVelocityHistory=null;return;}
+  if(leader.yieldState){if(!path.yielding){path.returnPoint=path.lastLeader.clone();path.yielding=true;}path.lastLeader.copy(leader.position);return;}
+  if(path.yielding){path.yielding=false;path.returning=true;f.slotVelocityHistory=null;}
+  if(path.returning){path.lastLeader.copy(leader.position);if(leader.position.distanceTo(path.returnPoint)>.6)return;path.returning=false;path.lastLeader.copy(leader.position);f.slotVelocityHistory=null;return;}
   const delta=leader.position.clone().sub(path.lastLeader);if(delta.lengthSq()<1e-10)return;
   const oldFrame=path.frame.clone(),oldForward=vec(0,0,1).applyQuaternion(oldFrame),nextForward=delta.clone().normalize(),angle=oldForward.angleTo(nextForward);
   // Only limit a bend when its estimated inner offset would reverse.
   const width=Math.max(0,...layout.cells.map(cell=>Math.hypot(cell.x,cell.y)*layout.scale)),limit=width>0?Math.min(Math.PI,delta.length()/width):Math.PI;
   const rotation=new THREE.Quaternion().setFromUnitVectors(oldForward,nextForward);path.frame.premultiply(new THREE.Quaternion().identity().slerp(rotation,angle>limit?limit/angle:1)).normalize();
   const oldOffset=vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(oldFrame),newOffset=vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(path.frame),center=path.points[0].clone().add(delta).add(oldOffset).sub(newOffset);path.lastLeader.copy(leader.position);
-  if(path.points[0].distanceToSquared(center)>.0025){path.points.unshift(center);path.frames.unshift(path.frame.clone());}else{path.points[0].copy(center);path.frames[0].copy(path.frame);}
+  if(!path.points[1]||path.points[1].distanceToSquared(center)>.0025){path.points.unshift(center);path.frames.unshift(path.frame.clone());}else{path.points[0].copy(center);path.frames[0].copy(path.frame);}
   let length=0;for(let i=1;i<path.points.length;i++){length+=path.points[i-1].distanceTo(path.points[i]);if(length>(layout.maxRank+3)*gap){path.points.splice(i+1);path.frames.splice(i+1);break;}}
 }
 function sampleColumnPath(path,distance){
@@ -222,7 +234,7 @@ function columnPathSlots(f){
     if(reverse||distance<required-1e-7){const hold=back===leader?front:back;if(hold!==leader)folded.add(hold.id);}
   }
   const key=[...folded].sort().join('|');if(key!==(f.columnFoldKey??'')){f.columnFoldKey=key;f.slotVelocityHistory=null;}f.columnFoldedIds=folded;
-  return f.ships.map(ship=>{if(!ship.alive)return ship.position.clone();const slot=layout.byId.get(ship.id);if(!slot)throw Error('생존 함선의 단종진 슬롯이 없습니다: '+ship.id);if(ship===leader)return f.columnGoal?.clone()??ship.position.clone();return folded.has(ship.id)?ship.position.clone():proposed.get(ship.id);});
+  return f.ships.map(ship=>{if(!ship.alive)return ship.position.clone();const slot=layout.byId.get(ship.id);if(!slot)throw Error('생존 함선의 단종진 슬롯이 없습니다: '+ship.id);if(ship===leader)return f.columnGoal?.clone()??ship.position.clone();return proposed.get(ship.id);});
 }
 // Goals are available immediately; movement, not interpolation of goals, forms the fleet.
 export function slots(f){return f.tactics.policy==='COLUMN'?(columnPathSlots(f)||rawSlots(f)):rawSlots(f);}
@@ -333,7 +345,7 @@ function moveAnchor(f,dt){
   const e=f.encounter,active=e.active;if(!active)advancePatrol(f);f.previousAnchor=f.anchor.clone();
   const lag=f.motionSlotError??0,gap=SPACING_LEVELS[f.spacingLevels.z]*(f.tactics.policy==='COLUMN'?columnLayout(f).scale:1),requestedFeedback=lag>gap*2?THREE.MathUtils.clamp(gap*2/lag,.5,1):1;f.motionProgressFactor=approach(f.motionProgressFactor??1,requestedFeedback,dt);const feedback=f.motionProgressFactor;
   if(f.tactics.policy==='COLUMN'){
-    const layout=columnLayout(f),leader=columnLeader(f),offset=layout.byId.get(leader.id),frame=f.columnPath?.frame??f.rotation,key=[pointKey(f.destinationIndex),f.movement.policy,layout.key].join(':');
+    const layout=columnLayout(f),leader=columnLeader(f);if(!leader){f.velocity.set(0,0,0);f.columnSpeed=0;f.motionLimits=null;f.encounter.reason='동일 함종 선두 승계 함선이 없습니다.';return;}const offset=layout.byId.get(leader.id),frame=f.columnPath?.frame??f.rotation,loop=columnPatrolLoop(f,leader,layout);advanceColumnLoop(f,leader,loop);if(loop&&!loop.valid){f.columnSpeed=0;f.columnGoalBlocked=true;return;}if(loop?.valid){f.columnGoal=loop.points[loop.index].clone();f.columnGoalFinal=true;f.columnGoalBlocked=false;const direction=f.columnGoal.clone().sub(leader.position),speed=direction.lengthSq()>1e-8?directionalCruise(f,direction.normalize()):limits.cruise,desired=f.safetyStop?0:speed*feedback;f.columnSpeed=approach(f.columnSpeed??0,desired,(desired<(f.columnSpeed??0)?limits.brake:limits.acceleration)*dt);f.referenceArrived=false;return;}const key=[pointKey(f.destinationIndex),f.movement.policy,layout.key].join(':');
     if(!f.columnGoal||f.columnGoalKey!==key){f.columnGoal=f.destination.clone().add(vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(frame));f.columnGoalKey=key;f.columnGoalFinal=layout.maxRank===0;f.columnGoalBlocked=false;}
     if(!f.columnGoalFinal&&leader.position.distanceTo(f.columnGoal)<1.2){const direction=vec(0,0,1).applyQuaternion(frame).normalize();f.columnGoal.addScaledVector(direction,layout.maxRank*gap/2);f.columnGoalFinal=true;f.columnGoalBlocked=!insideBattlefield(f.columnGoal);}
     const route=f.columnGoal.clone().sub(leader.position),travel=route.lengthSq()>1e-8?directionalCruise(f,route.normalize()):limits.cruise;const desired=f.safetyStop||f.columnGoalBlocked?0:travel*feedback;f.columnSpeed=approach(f.columnSpeed??0,desired,(desired<(f.columnSpeed??0)?limits.brake:limits.acceleration)*dt);f.referenceArrived=f.columnGoalFinal&&leader.position.distanceTo(f.columnGoal)<.3&&leader.velocity.length()<.5;f.posture=f.safetyStop?'ENGAGING':'MOVING';return;
@@ -773,22 +785,21 @@ export function resolveShipCollisions(ships,index,snapshot,priority=null){
       if(distanceSq<=radius*radius+1e-9){if(start.dot(relative)<-1e-10)hit=0;}
       else if(relative.lengthSq()>1e-16)hit=segmentSphere(start,start.clone().add(relative),vec(),radius);
       if(hit!==null&&hit<1){
-        if(!a.blockedBy)a.blockedBy=b.id;if(!b.blockedBy)b.blockedBy=a.id;
-        const yielding=a.yieldState?.otherId===b.id?a:b.yieldState?.otherId===a.id?b:null;if(yielding&&yielding.yieldState.phase==='MOVE'){const waiting=yielding===a?b:a,relativeStart=snapshot.get(yielding.id).clone().sub(snapshot.get(waiting.id)),move=proposed.get(yielding.id).clone().multiplyScalar(fractions.get(yielding.id)),r=(yielding.collisionRadius??1.1)+(waiting.collisionRadius??1.1),safe=relativeStart.lengthSq()<=r*r+1e-9?relativeStart.dot(move)>=-1e-10:segmentSphere(relativeStart,relativeStart.clone().add(move),vec(),r)===null;if(safe&&fractions.get(waiting.id)>0){fractions.set(waiting.id,0);changed=true;continue;}}
+        const yielding=a.yieldState?.otherId===b.id?a:b.yieldState?.otherId===a.id?b:null;if(yielding&&yielding.yieldState.phase==='MOVE'){const waiting=yielding===a?b:a,relativeStart=snapshot.get(yielding.id).clone().sub(snapshot.get(waiting.id)),move=proposed.get(yielding.id).clone().multiplyScalar(fractions.get(yielding.id)),r=(yielding.collisionRadius??1.1)+(waiting.collisionRadius??1.1),safe=relativeStart.lengthSq()<=r*r+1e-9?relativeStart.dot(move)>=-1e-10:segmentSphere(relativeStart,relativeStart.clone().add(move),vec(),r)===null;if(safe&&fractions.get(waiting.id)>0){fractions.set(waiting.id,0);if(proposed.get(waiting.id).lengthSq()>1e-10)waiting.blockedBy=yielding.id;changed=true;continue;}}
         if(priority&&a.fleetId===b.fleetId&&priority.has(a.id)&&priority.has(b.id)&&priority.get(a.id).group===priority.get(b.id).group&&priority.get(a.id).rank!==priority.get(b.id).rank){
           const leader=priority.get(a.id).rank<priority.get(b.id).rank?a:b,follower=leader===a?b:a,startLeader=snapshot.get(leader.id).clone().sub(snapshot.get(follower.id)),leaderMove=proposed.get(leader.id).clone().multiplyScalar(fractions.get(leader.id)),r=(leader.collisionRadius??1.1)+(follower.collisionRadius??1.1);
           const safe=startLeader.lengthSq()<=r*r+1e-9?startLeader.dot(leaderMove)>=-1e-10:segmentSphere(startLeader,startLeader.clone().add(leaderMove),vec(),r)===null;
-          if(safe&&fractions.get(follower.id)>0){fractions.set(follower.id,0);changed=true;continue;}
+          if(safe&&fractions.get(follower.id)>0){fractions.set(follower.id,0);if(proposed.get(follower.id).lengthSq()>1e-10)follower.blockedBy=leader.id;changed=true;continue;}
         }
         const factor=Math.max(0,hit-1e-6),fa=fractions.get(a.id)*factor,fb=fractions.get(b.id)*factor;
-        if(fa<fractions.get(a.id)-1e-10||fb<fractions.get(b.id)-1e-10){fractions.set(a.id,fa);fractions.set(b.id,fb);changed=true;}
+        if(fa<fractions.get(a.id)-1e-10||fb<fractions.get(b.id)-1e-10){if(fa<fractions.get(a.id)-1e-10&&proposed.get(a.id).lengthSq()>1e-10)a.blockedBy=b.id;if(fb<fractions.get(b.id)-1e-10&&proposed.get(b.id).lengthSq()>1e-10)b.blockedBy=a.id;fractions.set(a.id,fa);fractions.set(b.id,fb);changed=true;}
       }
     }
     if(!changed){converged=true;break;}
   }
   // No speculative move is safer than accepting a conflicting, unconverged chain.
   if(!converged)for(const [a,b] of pairs){fractions.set(a.id,0);fractions.set(b.id,0);}
-  for(const ship of sorted){const fraction=fractions.get(ship.id);ship.collisionLimited=fraction<1;ship.position.copy(snapshot.get(ship.id)).addScaledVector(proposed.get(ship.id),fraction);if(fraction<1){ship.velocity.multiplyScalar(fraction);if(Number.isFinite(ship.propulsionForward))ship.propulsionForward*=fraction;if(Number.isFinite(ship.propulsionVertical))ship.propulsionVertical*=fraction;}}
+  for(const ship of sorted){const fraction=fractions.get(ship.id);ship.collisionLimited=fraction<1;ship.collisionFraction=fraction;if(!ship.collisionLimited)ship.blockedBy=null;ship.position.copy(snapshot.get(ship.id)).addScaledVector(proposed.get(ship.id),fraction);if(fraction<1){ship.velocity.multiplyScalar(fraction);if(Number.isFinite(ship.propulsionForward))ship.propulsionForward*=fraction;if(Number.isFinite(ship.propulsionVertical))ship.propulsionVertical*=fraction;}}
   return {pairs:pairs.length,converged};
 }
 // A yield remains associated with the same right-of-way while its target is retried.
@@ -800,7 +811,7 @@ function chooseYieldTarget(ship,other,index,snapshot,failed){
     const direction=directions[i];if(failed.has(i)||direction.lengthSq()<1e-8)continue;
     const target=origin.clone().addScaledVector(direction,distance),radius=ship.collisionRadius??1.1;if(axes.some(a=>target[a]-radius<BATTLEFIELD.min[a]||target[a]+radius>BATTLEFIELD.max[a]))continue;
     let clear=true;for(const nearby of index.near(origin,distance*2+radius)){if(nearby===ship||!nearby.alive)continue;const point=snapshot.get(nearby.id);if(!point)continue;const required=radius+(nearby.collisionRadius??1.1)+.1;if(target.distanceTo(point)<required){clear=false;break;}const start=origin.distanceTo(point);if(start<=required&&target.distanceTo(point)>start)continue;if(segmentSphere(origin,target,point,required)!==null){clear=false;break;}}
-    if(clear)return {target,index:i};
+    if(clear){const intent=other.normalTarget?other.normalTarget.clone().sub(otherOrigin):other.velocity.clone();if(intent.lengthSq()>1e-8){intent.setLength(Math.min(intent.length(),distance*2));const passing=new THREE.Line3(otherOrigin,otherOrigin.clone().add(intent)).closestPointToPoint(target,true,vec()),required=radius+(other.collisionRadius??1.1)+.1;if(target.distanceTo(passing)<required)clear=false;}for(const nearby of index.near(target,distance*2)){if(nearby===ship||!nearby.yieldState?.target)continue;if(target.distanceTo(nearby.yieldState.target)<radius+(nearby.collisionRadius??1.1)+.1){clear=false;break;}}}if(clear)return {target,index:i};
   }return null;
 }
 function retryYield(ship,other,index,snapshot,y){
@@ -811,8 +822,10 @@ function retryYield(ship,other,index,snapshot,y){
 export function updateCooperation(state,index,snapshot,dt){
   const teams=new Map(state.fleets.map(f=>[f.id,f.team])),ships=new Map(state.fleets.flatMap(f=>f.ships).filter(s=>s.alive).map(s=>[s.id,s]));
   for(const ship of ships.values()){
-    const y=ship.yieldState;if(!y)continue;const other=ships.get(y.otherId);
+    ship.coopSpeedLimit=Infinity;const origin=snapshot.get(ship.id),velocity=ship.velocity;if(origin&&velocity.lengthSq()>.01)for(const other of index.near(origin,12)){if(other===ship||!other.alive||teams.get(ship.fleetId)!==teams.get(other.fleetId)||!snapshot.has(other.id)||other.velocity.dot(velocity)<=0)continue;const delta=snapshot.get(other.id).clone().sub(origin),forward=velocity.clone().normalize(),along=delta.dot(forward),radius=(ship.collisionRadius??1.1)+(other.collisionRadius??1.1)+COOPERATION.clearance;if(along<=0||delta.clone().addScaledVector(forward,-along).length()>radius)continue;const closing=velocity.clone().sub(other.velocity).dot(forward),brake=ship.maneuver?.brake_deceleration??CONFIG.acceleration;if(closing>0&&along<radius+closing*closing/(2*brake)+closing*.4)ship.coopSpeedLimit=Math.min(ship.coopSpeedLimit,Math.max(0,other.velocity.dot(forward)));}
+    const y=ship.yieldState;if(!y)continue;let other=ships.get(y.otherId);
     if(!other||teams.get(ship.fleetId)!==teams.get(other.fleetId)){ship.yieldState=null;continue;}
+    if(y.phase==='PASS'){y.passTime+=dt;const distance=ship.position.distanceTo(other.position),required=(ship.collisionRadius??1.1)+(other.collisionRadius??1.1)+COOPERATION.clearance;if(distance>required&&other.position.distanceTo(y.otherStart)>required*.5){ship.yieldState=null;ship.blockedTime=0;continue;}if(y.passTime>=COOPERATION.delay)retryYield(ship,other,index,snapshot,y);}
     if(y.phase==='MOVE'){
       const distance=ship.position.distanceTo(y.target);
       if(distance<.5){y.phase='WAIT';y.hold=ship.position.clone();y.clearTime=0;}
@@ -821,8 +834,9 @@ export function updateCooperation(state,index,snapshot,dt){
     }
     if(y.phase==='RETRY'){y.retryTime+=dt;if(y.retryTime>=COOPERATION.retry){if(y.failed.size)y.failed.clear();retryYield(ship,other,index,snapshot,y);}}
     if(y.phase==='WAIT'){
+      const obstructed=[...ships.values()].find(candidate=>candidate.blockedBy===ship.id&&teams.get(candidate.fleetId)===teams.get(ship.fleetId));if(obstructed){y.reblocked=(y.reblocked||0)+dt;if(y.reblocked>=COOPERATION.delay){y.failed.add(y.candidate);y.reblocked=0;if(obstructed!==other){other=obstructed;y.otherId=other.id;y.otherStart=other.position.clone();}retryYield(ship,other,index,snapshot,y);continue;}}else y.reblocked=0;
       const distance=ship.position.distanceTo(other.position),clear=(ship.collisionRadius??1.1)+(other.collisionRadius??1.1)+COOPERATION.clearance;
-      const away=other.position.clone().sub(y.otherStart);if(distance>clear&&away.length()>clear*.5)y.clearTime+=dt;else y.clearTime=0;
+      const away=other.position.clone().sub(y.otherStart),goal=ship.normalTarget,segment=goal?goal.clone().sub(ship.position):vec();if(segment.length()>clear)segment.setLength(clear);const corridor=segment.lengthSq()>1e-8?index.segment(ship.position,ship.position.clone().add(segment),clear).every(candidate=>{if(candidate===ship||!candidate.alive||!snapshot.has(candidate.id))return true;const point=snapshot.get(candidate.id),radius=(ship.collisionRadius??1.1)+(candidate.collisionRadius??1.1)+.1;return segmentSphere(ship.position,ship.position.clone().add(segment),point,radius)===null;}):false;if(distance>clear&&(away.length()>clear*.5||corridor))y.clearTime+=dt;else y.clearTime=0;
       if(y.clearTime>=COOPERATION.release){ship.yieldState=null;ship.blockedTime=0;}
     }
   }
@@ -835,7 +849,7 @@ export function updateCooperation(state,index,snapshot,dt){
     const shipLeader=fleet?.tactics.policy==='COLUMN'&&fleet.columnLeaderId===ship.id,otherLeader=otherFleet?.tactics.policy==='COLUMN'&&otherFleet.columnLeaderId===other.id;
     const yielder=shipLeader!==otherLeader?(shipLeader?other:ship):(ship.velocity.length()<.1&&other.velocity.length()>.1?ship:other.velocity.length()<.1&&ship.velocity.length()>.1?other:ship.id.localeCompare(other.id)>0?ship:other);
     const priority=yielder===ship?other:ship;if(yielder.yieldState||priority.yieldState)continue;
-    const y={otherId:priority.id,otherStart:priority.position.clone(),failed:new Set(),phase:'RETRY',hold:yielder.position.clone(),retryTime:0};yielder.yieldState=y;yielder.blockedTime=0;retryYield(yielder,priority,index,snapshot,y);
+    const y={otherId:priority.id,otherStart:priority.position.clone(),failed:new Set(),phase:priority.velocity.length()>.1?'PASS':'RETRY',hold:yielder.position.clone(),retryTime:0,passTime:0};yielder.yieldState=y;yielder.blockedTime=0;if(y.phase==='RETRY')retryYield(yielder,priority,index,snapshot,y);
   }
 }
 function addProfile(state,key,start){if(start!==null)state.profile.ms[key]=(state.profile.ms[key]||0)+(performance.now()-start);}
@@ -850,12 +864,12 @@ export function step(state,dt=CONFIG.dt){
   const safetyStart=state.profile?performance.now():null;updateSafety(state,movementIndex,snapshot,dt);addProfile(state,'safety',safetyStart);updateCooperation(state,movementIndex,snapshot,dt);
   for(const f of state.fleets){f.motionTime=(f.motionTime||0)+dt;moveAnchor(f,dt);if(!f.motionLimits)continue;if(f.tactics.policy!=='COLUMN')updateColumnPath(f,false);const lineStart=state.profile?performance.now():null;updateLineOffsets(f,state,movementIndex,snapshot);addProfile(state,'lineOffsets',lineStart);const points=f.tactics.policy==='COLUMN'?constrainedColumnSlots(f):slots(f);const aliveIndices=f.ships.map((ship,i)=>ship.alive?i:-1).filter(i=>i>=0);f.motionSlotError=Math.max(0,...aliveIndices.filter(i=>f.tactics.policy!=='COLUMN'||f.ships[i].id!==f.columnLeaderId).map(i=>f.ships[i].position.distanceTo(points[i])));
     const basePoints=f.tactics.policy==='LINE'?assignSlots(f,rawSlotsInOrder(f),false):points;const slotVelocities=formationSlotVelocities(f,basePoints,dt);f.slotReferenceVelocities=slotVelocities;
-    if(slotVelocities){f.formationRatio=aliveIndices.length?aliveIndices.filter(i=>f.ships[i].position.distanceTo(points[i])<=.8&&f.ships[i].velocity.distanceTo(slotVelocities[i])<=.5).length/aliveIndices.length:1;}
+    if(slotVelocities){const tracked=aliveIndices.filter(i=>f.tactics.policy!=='COLUMN'||f.ships[i].id!==f.columnLeaderId);f.formationRatio=tracked.length?tracked.filter(i=>f.ships[i].position.distanceTo(points[i])<=.8&&f.ships[i].velocity.distanceTo(slotVelocities[i])<=.5&&!f.ships[i].yieldState&&!f.columnFoldedIds?.has(f.ships[i].id)).length/tracked.length:1;}
     f.ships.forEach((s,i)=>{
       if(!s.alive)return;
-      const target=points[i].clone();
+      const target=points[i].clone();s.normalTarget=target.clone();
       if(s.evasion&&f.tactics.policy!=='COLUMN')target.add(s.evasion.offset);
-      const separating=!!s.yieldState&&!(f.tactics.policy==='COLUMN'&&f.safetyStop);if(separating)target.copy(s.yieldState.phase==='MOVE'?s.yieldState.target:s.yieldState.hold);
+      const separating=!!s.yieldState&&!(f.tactics.policy==='COLUMN'&&f.safetyStop);if(separating)target.copy(s.yieldState.phase==='MOVE'?s.yieldState.target:s.yieldState.hold);else if(f.tactics.policy==='COLUMN'&&s.id===f.columnLeaderId&&f.columnPath?.returning)target.copy(f.columnPath.returnPoint);else if(f.tactics.policy==='COLUMN'&&f.columnFoldedIds?.has(s.id))target.copy(snapshot.get(s.id));
       let face=vec(0,0,1).applyQuaternion(f.rotation);
       if(f.tactics.policy==='POINT_DEFENSE'){
         const radial=points[i].clone().sub(f.anchor);radial.y=0;
@@ -863,7 +877,7 @@ export function step(state,dt=CONFIG.dt){
       }
       let up=vec(0,1,0);if(Math.abs(face.clone().normalize().dot(up))>.999)up=vec(1,0,0);
       const base=facing(face.clone().normalize(),up),aimStart=state.profile?performance.now():null,stable=(f.tactics.policy==='COLUMN'&&f.columnMode==='HOLD'||s.position.distanceTo(target)<=.8)&&s.velocity.length()<=.1,allowAim=stable&&(f.tactics.policy==='COLUMN'?(f.columnMode==='HOLD'||f.arrived):f.tactics.policy==='LINE'?f.encounter.lineEngaged:f.tactics.policy==='POINT_DEFENSE'?f.encounter.arrived:false),aimLimit=f.tactics.policy==='POINT_DEFENSE'?Math.acos(.9):f.tactics.policy==='LINE'?Math.PI/6:Math.PI/2,aimRotation=allowAim?aimFromBase(s,base,snapshot.get(s.id),true,aimLimit):null;addProfile(state,'aimPlan',aimStart);
-    const slotVelocity=slotVelocities[i],column=f.tactics.policy==='COLUMN',leader=column&&s.id===f.columnLeaderId,braking=column&&(f.safetyStop||f.columnGoalBlocked)&&f.columnMode!=='HOLD',movingSlot=slotVelocity.length()>.1,holdKey=[f.tactics.revision,f.movement.revision,f.destinationIndex&&pointKey(f.destinationIndex),separating,s.evasion?.threatId??''].join('|');if(s.settleKey!==holdKey){s.settleKey=holdKey;s.positionSettled=false;}const error=s.position.distanceTo(target);if(s.positionSettled&&(error>.6||movingSlot||separating))s.positionSettled=false;else if(!s.positionSettled&&!movingSlot&&!separating&&error<=.3&&s.velocity.length()<=.1)s.positionSettled=true;const track=!separating&&!leader&&!s.positionSettled&&(!column||!f.safetyStop&&!f.columnFoldedIds?.has(s.id))&&(movingSlot||!column&&!f.referenceArrived&&!f.tacticalAnchor);steerShip(s,braking?snapshot.get(s.id):target,dt,{mode:braking?'BRAKE':s.positionSettled?'HOLD':track?'TRACK':'STOP',targetVelocity:track?slotVelocity:null,face:s.positionSettled||stable?face:null,aimRotation:separating?null:aimRotation,speedLimit:leader?f.columnSpeed:s.forwardSpeed,compositeLimit:s.forwardSpeed,accelerationLimit:leader?f.motionLimits.acceleration:Infinity,brakeLimit:leader?f.motionLimits.brake:Infinity});
+    const slotVelocity=slotVelocities[i],column=f.tactics.policy==='COLUMN',leader=column&&s.id===f.columnLeaderId,braking=column&&(f.safetyStop||f.columnGoalBlocked)&&f.columnMode!=='HOLD',movingSlot=slotVelocity.length()>.1,holdKey=[f.tactics.revision,f.movement.revision,f.destinationIndex&&pointKey(f.destinationIndex),separating,s.evasion?.threatId??''].join('|');if(s.settleKey!==holdKey){s.settleKey=holdKey;s.positionSettled=false;}const error=s.position.distanceTo(target);if(s.positionSettled&&(error>.6||movingSlot||separating))s.positionSettled=false;else if(!s.positionSettled&&!movingSlot&&!separating&&error<=.3&&s.velocity.length()<=.1)s.positionSettled=true;const track=!separating&&!leader&&!s.positionSettled&&(!column||!f.safetyStop&&!f.columnFoldedIds?.has(s.id))&&(movingSlot||!column&&!f.referenceArrived&&!f.tacticalAnchor);steerShip(s,braking?snapshot.get(s.id):target,dt,{mode:braking?'BRAKE':s.positionSettled?'HOLD':track?'TRACK':'STOP',targetVelocity:track?slotVelocity:null,face:s.positionSettled||stable?face:null,aimRotation:separating?null:aimRotation,speedLimit:Math.min(leader?f.columnSpeed:s.forwardSpeed,s.coopSpeedLimit??Infinity),compositeLimit:s.forwardSpeed,accelerationLimit:leader?f.motionLimits.acceleration:Infinity,brakeLimit:leader?f.motionLimits.brake:Infinity});
       s.position.clamp(vec(BATTLEFIELD.min.x,BATTLEFIELD.min.y,BATTLEFIELD.min.z),vec(BATTLEFIELD.max.x,BATTLEFIELD.max.y,BATTLEFIELD.max.z));
     });
   }
