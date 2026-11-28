@@ -454,7 +454,7 @@ export function updateBreakthrough(f,enemy,enemyBounds,dt,scan,constrained=false
   if(b.phase==='FORMATION'){
     e.target=f.tacticalAnchor??f.anchor;e.face=b.axis;
     const reachable=ship=>{const axis=b.axis.clone(),h=Math.hypot(axis.x,axis.z),limit=THREE.MathUtils.degToRad(ship.maneuver.max_pitch_angle),pitch=THREE.MathUtils.clamp(Math.atan2(axis.y,h),-limit,limit);if(h<1e-8){axis.copy(f.lastHorizontal);axis.multiplyScalar(Math.cos(pitch));axis.y=Math.sin(pitch);}else{axis.x=axis.x/h*Math.cos(pitch);axis.z=axis.z/h*Math.cos(pitch);axis.y=Math.sin(pitch);}return axis;};const aligned=!constrained||f.ships.filter(s=>s.alive).every(s=>vec(0,0,1).applyQuaternion(s.rotation).dot(reachable(s))>=Math.cos(THREE.MathUtils.degToRad(20))&&Math.max(Math.abs(s.yawVelocity||0),Math.abs(s.pitchVelocity||0),Math.abs(s.rollVelocity||0))<=.05);
-    const safe=f.ships.filter(s=>s.alive).every(s=>!s.yieldState&&!s.blockedBy);b.readyTime=f.assembly?.phase==='READY'&&safe&&aligned?b.readyTime+dt:0;
+    const safe=f.ships.filter(s=>s.alive).every(s=>!s.yieldState&&!s.blockedBy&&!s.recoveryCommand);b.readyTime=f.assembly?.phase==='READY'&&safe&&aligned?b.readyTime+dt:0;
     if(b.readyTime>=.3){b.phase='CHARGE';b.previous.copy(f.anchor);for(const ship of f.ships)if(ship.alive){b.shipPrevious.set(ship.id,ship.position.clone());b.shipStart.set(ship.id,ship.position.clone());}}
   }
   if(b.phase==='CHARGE'||b.phase==='TRANSIT'){
@@ -804,9 +804,9 @@ export function resolveShipCollisions(ships,index,snapshot,priority=null){
 }
 // A yield remains associated with the same right-of-way while its target is retried.
 const COOPERATION=Object.freeze({delay:.4,clearance:.8,release:.3,retry:1,stall:3,progress:.3});
-function chooseYieldTarget(ship,other,index,snapshot,failed){
+function chooseYieldTarget(ship,other,index,snapshot,failed,multiplier=1){
   const origin=snapshot.get(ship.id),otherOrigin=snapshot.get(other.id);if(!origin||!otherOrigin)return null;
-  const distance=(ship.collisionRadius??1.1)+(other.collisionRadius??1.1)+COOPERATION.clearance,up=vec(0,1,0),forward=vec(0,0,1).applyQuaternion(ship.rotation),side=vec(forward.z,0,-forward.x).normalize(),away=origin.clone().sub(otherOrigin).normalize(),directions=[up,up.clone().negate(),side,side.clone().negate(),away];
+  const distance=((ship.collisionRadius??1.1)+(other.collisionRadius??1.1)+COOPERATION.clearance)*multiplier,up=vec(0,1,0),forward=vec(0,0,1).applyQuaternion(ship.rotation),side=vec(forward.z,0,-forward.x).normalize(),away=origin.clone().sub(otherOrigin).normalize(),directions=[up,up.clone().negate(),side,side.clone().negate(),away];
   for(let i=0;i<directions.length;i++){
     const direction=directions[i];if(failed.has(i)||direction.lengthSq()<1e-8)continue;
     const target=origin.clone().addScaledVector(direction,distance),radius=ship.collisionRadius??1.1;if(axes.some(a=>target[a]-radius<BATTLEFIELD.min[a]||target[a]+radius>BATTLEFIELD.max[a]))continue;
@@ -816,17 +816,19 @@ function chooseYieldTarget(ship,other,index,snapshot,failed){
 }
 function retryYield(ship,other,index,snapshot,y){
   const selected=chooseYieldTarget(ship,other,index,snapshot,y.failed);
-  if(selected){y.phase='MOVE';y.target=selected.target;y.candidate=selected.index;y.bestDistance=ship.position.distanceTo(y.target);y.stalled=0;}
+  if(selected){y.phase='MOVE';y.target=selected.target;y.candidate=selected.index;y.bestDistance=ship.position.distanceTo(y.target);y.stalled=0;y.actionTime=0;}
   else{y.phase='RETRY';y.hold=ship.position.clone();y.retryTime=0;if(y.failed.size>=5)y.failed.clear();}
 }
 export function updateCooperation(state,index,snapshot,dt){
   const teams=new Map(state.fleets.map(f=>[f.id,f.team])),ships=new Map(state.fleets.flatMap(f=>f.ships).filter(s=>s.alive).map(s=>[s.id,s]));
   for(const ship of ships.values()){
+    const actualBlocker=ships.get(ship.blockedBy);if(actualBlocker&&teams.get(actualBlocker.fleetId)===teams.get(ship.fleetId)&&ship.collisionLimited){const incident=ship.coopIncident??(ship.coopIncident={origin:ship.position.clone(),time:0});if(ship.position.distanceTo(incident.origin)>.3){incident.origin.copy(ship.position);incident.time=0;}else incident.time+=dt;if(incident.time>=3){state.recoveryRequests??=[];if(!state.recoveryRequests.some(r=>r.a===ship.id&&r.b===actualBlocker.id))state.recoveryRequests.push({a:ship.id,b:actualBlocker.id});incident.time=0;}}else ship.coopIncident=null;
     ship.coopSpeedLimit=Infinity;const origin=snapshot.get(ship.id),velocity=ship.velocity;if(origin&&velocity.lengthSq()>.01)for(const other of index.near(origin,12)){if(other===ship||!other.alive||teams.get(ship.fleetId)!==teams.get(other.fleetId)||!snapshot.has(other.id)||other.velocity.dot(velocity)<=0)continue;const delta=snapshot.get(other.id).clone().sub(origin),forward=velocity.clone().normalize(),along=delta.dot(forward),radius=(ship.collisionRadius??1.1)+(other.collisionRadius??1.1)+COOPERATION.clearance;if(along<=0||delta.clone().addScaledVector(forward,-along).length()>radius)continue;const closing=velocity.clone().sub(other.velocity).dot(forward),brake=ship.maneuver?.brake_deceleration??CONFIG.acceleration;if(closing>0&&along<radius+closing*closing/(2*brake)+closing*.4)ship.coopSpeedLimit=Math.min(ship.coopSpeedLimit,Math.max(0,other.velocity.dot(forward)));}
-    const y=ship.yieldState;if(!y)continue;let other=ships.get(y.otherId);
+    const y=ship.yieldState;if(!y||ship.recoveryCommand)continue;let other=ships.get(y.otherId);
     if(!other||teams.get(ship.fleetId)!==teams.get(other.fleetId)){ship.yieldState=null;continue;}
     if(y.phase==='PASS'){y.passTime+=dt;const distance=ship.position.distanceTo(other.position),required=(ship.collisionRadius??1.1)+(other.collisionRadius??1.1)+COOPERATION.clearance;if(distance>required&&other.position.distanceTo(y.otherStart)>required*.5){ship.yieldState=null;ship.blockedTime=0;continue;}if(y.passTime>=COOPERATION.delay)retryYield(ship,other,index,snapshot,y);}
     if(y.phase==='MOVE'){
+      y.actionTime=(y.actionTime||0)+dt;if(y.actionTime>=18){state.recoveryRequests??=[];if(!state.recoveryRequests.some(r=>r.a===ship.id&&r.b===other.id))state.recoveryRequests.push({a:ship.id,b:other.id});y.phase='BLOCKED';y.hold=ship.position.clone();continue;}
       const distance=ship.position.distanceTo(y.target);
       if(distance<.5){y.phase='WAIT';y.hold=ship.position.clone();y.clearTime=0;}
       else{const turning=Math.max(Math.abs(ship.yawVelocity||0),Math.abs(ship.pitchVelocity||0),Math.abs(ship.rollVelocity||0))>.05;if(distance<y.bestDistance-.05){y.bestDistance=distance;y.stalled=0;}else if(!turning)y.stalled+=dt;
@@ -844,13 +846,43 @@ export function updateCooperation(state,index,snapshot,dt){
   for(const ship of ordered){
     const other=ships.get(ship.blockedBy);if(!other||teams.get(ship.fleetId)!==teams.get(other.fleetId)){ship.blockedTime=0;ship.blockedPartner=null;continue;}
     if(ship.blockedPartner!==other.id){ship.blockedPartner=other.id;ship.blockedTime=0;}ship.blockedTime=(ship.blockedTime||0)+dt;
-    if(ship.blockedTime>=COOPERATION.stall&&(ship.yieldState||other.yieldState)){state.recoveryRequests??=[];if(!state.recoveryRequests.some(r=>r.a===ship.id&&r.b===other.id))state.recoveryRequests.push({a:ship.id,b:other.id});}if(ship.blockedTime<COOPERATION.delay||ship.yieldState||other.yieldState)continue;
+    if(ship.blockedTime>=COOPERATION.stall&&(ship.yieldState||other.yieldState)){state.recoveryRequests??=[];if(!state.recoveryRequests.some(r=>r.a===ship.id&&r.b===other.id))state.recoveryRequests.push({a:ship.id,b:other.id});}if(ship.blockedTime<COOPERATION.delay||ship.yieldState||other.yieldState||ship.recoveryCommand||other.recoveryCommand)continue;
     const fleet=state.fleets.find(f=>f.id===ship.fleetId),otherFleet=state.fleets.find(f=>f.id===other.fleetId);
     const shipLeader=fleet?.tactics.policy==='COLUMN'&&fleet.columnLeaderId===ship.id,otherLeader=otherFleet?.tactics.policy==='COLUMN'&&otherFleet.columnLeaderId===other.id;
     const yielder=shipLeader!==otherLeader?(shipLeader?other:ship):(ship.velocity.length()<.1&&other.velocity.length()>.1?ship:other.velocity.length()<.1&&ship.velocity.length()>.1?other:ship.id.localeCompare(other.id)>0?ship:other);
     const priority=yielder===ship?other:ship;if(yielder.yieldState||priority.yieldState)continue;
     const y={otherId:priority.id,otherStart:priority.position.clone(),failed:new Set(),phase:priority.velocity.length()>.1?'PASS':'RETRY',hold:yielder.position.clone(),retryTime:0,passTime:0};yielder.yieldState=y;yielder.blockedTime=0;if(y.phase==='RETRY')retryYield(yielder,priority,index,snapshot,y);
   }
+}
+// A single bounded recovery owns only the ships in an actual friendly obstruction.
+const RECOVERY_CONFIG=Object.freeze({stall:3,progress:.3,maximum:60,actionMaximum:18});
+function recoveryVersion(f){return [f?.tactics.revision,f?.movement.revision,f?.movement.policy,f?.destinationIndex&&pointKey(f.destinationIndex),f?.spacingLevels.x,f?.spacingLevels.y,f?.spacingLevels.z].join('|');}
+function recoverySignature(a,b){if(a.id>b.id)[a,b]=[b,a];return [a.id,b.id,...[a,b].flatMap(s=>[s.fleetId,Math.round(s.position.x*2),Math.round(s.position.y*2),Math.round(s.position.z*2),s.normalTarget?Math.round(s.normalTarget.x):'',s.normalTarget?Math.round(s.normalTarget.y):'',s.normalTarget?Math.round(s.normalTarget.z):''])].join('|');}
+function updateRecovery(state,index,snapshot,dt){
+  const live=new Map(state.fleets.flatMap(f=>f.ships).filter(s=>s.alive).map(s=>[s.id,s])),team=new Map(state.fleets.map(f=>[f.id,f.team]));state.recoveryBlocked??=new Map();state.recoveryRequests??=[];
+  for(const ship of live.values()){if(!ship.yieldState||ship.yieldState.phase==='MOVE')continue;const other=live.get(ship.yieldState.otherId);if(!other)continue;ship.coopStall=(ship.coopStall||0)+dt;if(ship.coopStall>=RECOVERY_CONFIG.stall){if(!state.recoveryRequests.some(r=>r.a===ship.id&&r.b===other.id))state.recoveryRequests.push({a:ship.id,b:other.id});ship.coopStall=0;}}
+  let r=state.recovery;
+  if(!r){while(state.recoveryRequests.length){const request=state.recoveryRequests.shift(),a=live.get(request.a),b=live.get(request.b);if(!a||!b||team.get(a.fleetId)!==team.get(b.fleetId))continue;if(a.blockedBy!==b.id&&b.blockedBy!==a.id&&a.yieldState?.otherId!==b.id&&b.yieldState?.otherId!==a.id)continue;const signature=recoverySignature(a,b),pair=[a.id,b.id].sort().join('|');if(state.recoveryBlocked.get(pair)===signature)continue;
+      const members=new Set([a.id,b.id]),pending=[a,b];while(pending.length){const ship=pending.shift();for(const id of [ship.blockedBy,ship.yieldState?.otherId]){const next=live.get(id);if(next&&team.get(next.fleetId)===team.get(a.fleetId)&&!members.has(id)){members.add(id);pending.push(next);}}}
+      state.recoveryResult=null;r=state.recovery={requester:a.id,other:b.id,members,phase:'STOP',holds:new Map(),tried:new Set(),elapsed:0,actionTime:0,pair,signature,revision:new Map([...members].map(id=>{const ship=live.get(id),fleet=state.fleets.find(f=>f.id===ship.fleetId);return[id,recoveryVersion(fleet)];}))};for(const id of members)live.get(id).yieldState=null;break;}}
+  if(!r)return;r.elapsed+=dt;const requester=live.get(r.requester),other=live.get(r.other);
+  const finish=result=>{state.recoveryResult={result,requester:r.requester,other:r.other};if(result==='BLOCKED'&&requester&&other)state.recoveryBlocked.set(r.pair,recoverySignature(requester,other));for(const id of r.members){const ship=live.get(id);if(ship){ship.recoveryCommand=null;ship.yieldState=null;ship.coopStall=0;}}state.recovery=null;};
+  if(!requester||!other||team.get(requester.fleetId)!==team.get(other.fleetId)){finish('INVALIDATED');return;}
+  for(const id of r.members){const ship=live.get(id),fleet=ship&&state.fleets.find(f=>f.id===ship.fleetId);if(!ship||r.revision.get(id)!==recoveryVersion(fleet)){finish('INVALIDATED');return;}}
+  if(r.elapsed>RECOVERY_CONFIG.maximum){finish('BLOCKED');return;}
+  for(const id of r.members){const ship=live.get(id);if(!r.holds.has(id))r.holds.set(id,ship.position.clone());ship.recoveryCommand={mode:'HOLD',target:r.holds.get(id)};}
+  if(r.phase==='STOP'){if([...r.members].every(id=>live.get(id).velocity.length()<.15)){for(const id of r.members)r.holds.set(id,live.get(id).position.clone());r.phase='SELECT';}return;}
+  if(r.phase==='SELECT'){
+    for(const id of [...r.members].filter(id=>id!==r.requester).concat(r.requester)){const ship=live.get(id),partner=id===r.requester?other:requester;for(const multiplier of [1,2,3]){const failed=new Set();for(let direction=0;direction<5;direction++)if(r.tried.has(id+':'+multiplier+':'+direction))failed.add(direction);const candidate=chooseYieldTarget(ship,partner,index,snapshot,failed,multiplier);if(!candidate)continue;r.phase='MOVE';r.mover=id;r.target=candidate.target;r.candidate=id+':'+multiplier+':'+candidate.index;r.actionTime=0;r.best=ship.position.distanceTo(r.target);r.progressTime=0;return;}}
+    finish('BLOCKED');return;
+  }
+  if(r.phase==='MOVE'){
+    const ship=live.get(r.mover);r.actionTime+=dt;ship.recoveryCommand={mode:'MOVE',target:r.target};const distance=ship.position.distanceTo(r.target);if(distance<r.best-RECOVERY_CONFIG.progress){r.best=distance;r.progressTime=0;}else if(ship.collisionLimited||ship.boundaryLimited)r.progressTime+=dt;
+    const blocker=live.get(ship.blockedBy);if(blocker&&!r.members.has(blocker.id)&&team.get(blocker.fleetId)===team.get(ship.fleetId)){r.members.add(blocker.id);r.holds.set(blocker.id,blocker.position.clone());const fleet=state.fleets.find(f=>f.id===blocker.fleetId);r.revision.set(blocker.id,recoveryVersion(fleet));blocker.yieldState=null;r.tried.add(r.candidate);r.phase='STOP';return;}
+    if(distance<.5&&ship.velocity.length()<.3){r.holds.set(ship.id,ship.position.clone());r.phase='PASS';r.passOrigin=requester.position.clone();r.passTarget=requester.normalTarget.clone();r.actionTime=0;return;}
+    if(r.progressTime>=RECOVERY_CONFIG.stall||r.actionTime>=RECOVERY_CONFIG.actionMaximum){r.tried.add(r.candidate);r.phase='STOP';r.actionTime=0;}return;
+  }
+  if(r.phase==='PASS'){r.actionTime+=dt;requester.recoveryCommand={mode:'MOVE',target:requester.normalTarget.clone()};if(r.passOrigin.distanceTo(r.passTarget)-requester.position.distanceTo(r.passTarget)>=.8&&!requester.collisionLimited){finish('RESOLVED');return;}if(r.actionTime>=RECOVERY_CONFIG.actionMaximum){r.tried.add(r.candidate);r.phase='STOP';}}
 }
 function addProfile(state,key,start){if(start!==null)state.profile.ms[key]=(state.profile.ms[key]||0)+(performance.now()-start);}
 export function step(state,dt=CONFIG.dt){
@@ -865,16 +897,16 @@ export function step(state,dt=CONFIG.dt){
   const safetyStart=state.profile?performance.now():null;updateSafety(state,movementIndex,snapshot,dt);addProfile(state,'safety',safetyStart);
   for(const f of state.fleets){f.motionTime=(f.motionTime||0)+dt;moveAnchor(f,dt);if(!f.motionLimits)continue;if(f.tactics.policy!=='COLUMN')updateColumnPath(f,false);const lineStart=state.profile?performance.now():null;updateLineOffsets(f,state,movementIndex,snapshot);addProfile(state,'lineOffsets',lineStart);const points=f.tactics.policy==='COLUMN'?constrainedColumnSlots(f):slots(f);const aliveIndices=f.ships.map((ship,i)=>ship.alive?i:-1).filter(i=>i>=0);f.motionSlotError=Math.max(0,...aliveIndices.filter(i=>f.tactics.policy!=='COLUMN'||f.ships[i].id!==f.columnLeaderId).map(i=>f.ships[i].position.distanceTo(points[i])));
     const basePoints=f.tactics.policy==='LINE'?assignSlots(f,rawSlotsInOrder(f),false):points;const slotVelocities=formationSlotVelocities(f,basePoints,dt);f.slotReferenceVelocities=slotVelocities;
-    f.preparedMovement={points,aliveIndices,slotVelocities};f.ships.forEach((ship,i)=>{if(ship.alive)ship.normalTarget=points[i].clone().add(ship.evasion&&f.tactics.policy!=='COLUMN'?ship.evasion.offset:vec());});
+    f.preparedMovement={points,aliveIndices,slotVelocities};f.ships.forEach((ship,i)=>{if(ship.alive)ship.normalTarget=points[i].clone().add(ship.evasion&&f.tactics.policy!=='COLUMN'&&f.assembly?.phase!=='ASSEMBLE'&&!ship.yieldState&&!ship.recoveryCommand?ship.evasion.offset:vec());});
     if(slotVelocities){const tracked=aliveIndices.filter(i=>f.tactics.policy!=='COLUMN'||f.ships[i].id!==f.columnLeaderId);f.formationRatio=tracked.length?tracked.filter(i=>f.ships[i].position.distanceTo(points[i])<=.8&&f.ships[i].velocity.distanceTo(slotVelocities[i])<=.5&&!f.ships[i].yieldState&&!f.columnFoldedIds?.has(f.ships[i].id)).length/tracked.length:1;}
   }
-  updateCooperation(state,movementIndex,snapshot,dt);
-  for(const f of state.fleets){if(!f.preparedMovement||!f.motionLimits)continue;const {points,aliveIndices,slotVelocities}=f.preparedMovement;
+  updateCooperation(state,movementIndex,snapshot,dt);updateRecovery(state,movementIndex,snapshot,dt);
+  for(const f of state.fleets){if(!f.preparedMovement||!f.motionLimits)continue;const {points,aliveIndices,slotVelocities}=f.preparedMovement;const breakthrough=f.encounter.breakthrough;if(breakthrough?.phase==='CHARGE'&&f.ships.some(ship=>ship.alive&&(ship.yieldState||ship.recoveryCommand||ship.blockedBy))){breakthrough.phase='FORMATION';breakthrough.readyTime=0;}
     f.ships.forEach((s,i)=>{
       if(!s.alive)return;
       const target=points[i].clone();
       if(s.evasion&&f.tactics.policy!=='COLUMN'&&f.assembly?.phase!=='ASSEMBLE'&&!s.yieldState)target.add(s.evasion.offset);
-      const separating=!!s.yieldState&&!(f.tactics.policy==='COLUMN'&&f.safetyStop);if(separating)target.copy(s.yieldState.phase==='MOVE'?s.yieldState.target:s.yieldState.hold);else if(f.tactics.policy==='COLUMN'&&s.id===f.columnLeaderId&&f.columnPath?.returning)target.copy(f.columnPath.returnPoint);else if(f.tactics.policy==='COLUMN'&&f.columnFoldedIds?.has(s.id))target.copy(snapshot.get(s.id));
+      const recovery=s.recoveryCommand,forcedStop=f.tactics.policy==='COLUMN'&&f.safetyStop,separating=(!!s.yieldState||!!recovery)&&!forcedStop;if(separating)target.copy(recovery?recovery.target:s.yieldState.phase==='MOVE'?s.yieldState.target:s.yieldState.hold);else if(f.tactics.policy==='COLUMN'&&s.id===f.columnLeaderId&&f.columnPath?.returning)target.copy(f.columnPath.returnPoint);else if(f.tactics.policy==='COLUMN'&&f.columnFoldedIds?.has(s.id))target.copy(snapshot.get(s.id));
       let face=vec(0,0,1).applyQuaternion(f.rotation);
       if(f.tactics.policy==='POINT_DEFENSE'){
         const radial=points[i].clone().sub(f.anchor);radial.y=0;
@@ -882,7 +914,7 @@ export function step(state,dt=CONFIG.dt){
       }
       let up=vec(0,1,0);if(Math.abs(face.clone().normalize().dot(up))>.999)up=vec(1,0,0);
       const base=facing(face.clone().normalize(),up),aimStart=state.profile?performance.now():null,stable=(f.tactics.policy==='COLUMN'&&f.columnMode==='HOLD'||s.position.distanceTo(target)<=.8)&&s.velocity.length()<=.1,allowAim=stable&&(f.tactics.policy==='COLUMN'?(f.columnMode==='HOLD'||f.arrived):f.tactics.policy==='LINE'?f.encounter.lineEngaged:f.tactics.policy==='POINT_DEFENSE'?f.encounter.arrived:false),aimLimit=f.tactics.policy==='POINT_DEFENSE'?Math.acos(.9):f.tactics.policy==='LINE'?Math.PI/6:Math.PI/2,aimRotation=allowAim?aimFromBase(s,base,snapshot.get(s.id),true,aimLimit):null;addProfile(state,'aimPlan',aimStart);
-    const slotVelocity=slotVelocities[i],column=f.tactics.policy==='COLUMN',leader=column&&s.id===f.columnLeaderId,braking=column&&(f.safetyStop||f.columnGoalBlocked)&&f.columnMode!=='HOLD',movingSlot=slotVelocity.length()>.1,holdKey=[f.tactics.revision,f.movement.revision,f.destinationIndex&&pointKey(f.destinationIndex),separating,s.evasion?.threatId??''].join('|');if(s.settleKey!==holdKey){s.settleKey=holdKey;s.positionSettled=false;}const error=s.position.distanceTo(target);if(s.positionSettled&&(error>.6||movingSlot||separating))s.positionSettled=false;else if(!s.positionSettled&&!movingSlot&&!separating&&error<=.3&&s.velocity.length()<=.1)s.positionSettled=true;const track=!separating&&!leader&&!s.positionSettled&&(!column||!f.safetyStop&&!f.columnFoldedIds?.has(s.id))&&(movingSlot||!column&&!f.referenceArrived&&!f.tacticalAnchor);steerShip(s,braking?snapshot.get(s.id):target,dt,{mode:braking?'BRAKE':s.positionSettled?'HOLD':track?'TRACK':'STOP',targetVelocity:track?slotVelocity:null,face:s.positionSettled||stable?face:null,aimRotation:separating?null:aimRotation,speedLimit:separating?s.forwardSpeed:Math.min(leader?f.columnSpeed:s.forwardSpeed,s.coopSpeedLimit??Infinity),compositeLimit:s.forwardSpeed,accelerationLimit:leader?f.motionLimits.acceleration:Infinity,brakeLimit:leader?f.motionLimits.brake:Infinity});
+    const slotVelocity=slotVelocities[i],column=f.tactics.policy==='COLUMN',leader=column&&s.id===f.columnLeaderId,braking=column&&(f.safetyStop||f.columnGoalBlocked)&&f.columnMode!=='HOLD',movingSlot=slotVelocity.length()>.1,holdKey=[f.tactics.revision,f.movement.revision,f.destinationIndex&&pointKey(f.destinationIndex),separating,s.evasion?.threatId??''].join('|');if(s.settleKey!==holdKey){s.settleKey=holdKey;s.positionSettled=false;}const error=s.position.distanceTo(target);if(s.positionSettled&&(error>.6||movingSlot||separating))s.positionSettled=false;else if(!s.positionSettled&&!movingSlot&&!separating&&error<=.3&&s.velocity.length()<=.1)s.positionSettled=true;const track=!separating&&!leader&&!s.positionSettled&&(!column||!f.safetyStop&&!f.columnFoldedIds?.has(s.id))&&(movingSlot||!column&&!f.referenceArrived&&!f.tacticalAnchor);steerShip(s,braking?snapshot.get(s.id):target,dt,{mode:braking?'BRAKE':recovery&&recovery.mode==='HOLD'?(s.velocity.length()>.1?'BRAKE':'HOLD'):s.positionSettled?'HOLD':track?'TRACK':'STOP',targetVelocity:track?slotVelocity:null,face:s.positionSettled||stable?face:null,aimRotation:separating?null:aimRotation,speedLimit:separating?s.forwardSpeed:Math.min(leader?f.columnSpeed:s.forwardSpeed,s.coopSpeedLimit??Infinity),compositeLimit:s.forwardSpeed,accelerationLimit:leader?f.motionLimits.acceleration:Infinity,brakeLimit:leader?f.motionLimits.brake:Infinity});
       s.position.clamp(vec(BATTLEFIELD.min.x,BATTLEFIELD.min.y,BATTLEFIELD.min.z),vec(BATTLEFIELD.max.x,BATTLEFIELD.max.y,BATTLEFIELD.max.z));
     });
   }
@@ -890,7 +922,7 @@ export function step(state,dt=CONFIG.dt){
   for(const f of state.fleets){
     if(f.tactics.policy==='COLUMN'){updateColumnPath(f);const path=f.columnPath,leader=columnLeader(f);if(path?.points.length&&leader){const layout=columnLayout(f),sample=sampleColumnPath(path,layout.maxRank*SPACING_LEVELS[f.spacingLevels.z]*layout.scale/2),previous=f.anchor.clone();f.anchor.copy(sample.position);f.velocity.copy(f.anchor).sub(previous).divideScalar(dt);f.rotation.copy(sample.frame);f.referenceArrived=!!f.columnGoal&&leader.position.distanceTo(f.columnGoal)<.3&&leader.velocity.length()<.5&&f.anchor.distanceTo(f.destination)<.8;}}
     if(f.tactics.policy==='COLUMN'&&f.safetyStop&&f.columnMode==='BRAKE'&&f.velocity.length()<=.1&&f.ships.filter(s=>s.alive).every(s=>s.velocity.length()<=.1))f.columnMode='HOLD';
-    const goals=slots(f),alive=f.ships.map((s,i)=>({s,i})).filter(({s})=>s.alive);if(f.assembly?.phase==='ASSEMBLE'){const tolerance=Math.max(.8,.25*effectiveSpacing(f.spacingLevels.x,'BREAKTHROUGH')*(f.formationAssignment?.scale??1)),ready=!!f.tacticalAnchor&&alive.length>0&&alive.every(({s,i})=>s.position.distanceTo(goals[i])<=tolerance&&s.velocity.distanceTo(f.slotReferenceVelocities[i])<=.5&&!s.yieldState&&!s.blockedBy);f.assembly.readyTime=ready?f.assembly.readyTime+dt:0;if(f.assembly.readyTime>=.3){f.assembly.phase='READY';f.tacticalStopActive=false;f.tacticalAnchor=null;f.slotVelocityHistory=null;}}const settled=f.referenceArrived&&f.movement.policy==='MOVE'&&alive.length>0&&alive.every(({s,i})=>s.position.distanceTo(goals[i])<=.8&&s.velocity.length()<=.5);
+    const goals=slots(f),alive=f.ships.map((s,i)=>({s,i})).filter(({s})=>s.alive);if(f.assembly?.phase==='ASSEMBLE'){const tolerance=Math.max(.8,.25*effectiveSpacing(f.spacingLevels.x,'BREAKTHROUGH')*(f.formationAssignment?.scale??1)),ready=!!f.tacticalAnchor&&alive.length>0&&alive.every(({s,i})=>s.position.distanceTo(goals[i])<=tolerance&&s.velocity.distanceTo(f.slotReferenceVelocities[i])<=.5&&!s.yieldState&&!s.blockedBy&&!s.recoveryCommand);f.assembly.readyTime=ready?f.assembly.readyTime+dt:0;if(f.assembly.readyTime>=.3){f.assembly.phase='READY';f.tacticalStopActive=false;f.tacticalAnchor=null;f.slotVelocityHistory=null;}}const settled=f.referenceArrived&&f.movement.policy==='MOVE'&&alive.length>0&&alive.every(({s,i})=>s.position.distanceTo(goals[i])<=.8&&s.velocity.length()<=.5);
     f.formationSettleTime=settled?(f.formationSettleTime||0)+dt:0;f.arrived=settled&&f.formationSettleTime>=.5;
   }
   const combatStart=state.profile?performance.now():null;combatTick(state,all,dt);addProfile(state,'combatTotal',combatStart);if(state.profile)state.profile.ticks++;
