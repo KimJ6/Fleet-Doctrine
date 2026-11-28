@@ -146,7 +146,7 @@ function rawSlotsInOrder(f){
   return offsets.map(p=>p.applyQuaternion(rotation).add(f.anchor));
 }
 // Formation identity remains stable until the roster, policy or spacing changes.
-function assignSlots(f,points){
+function assignSlots(f,points,includeOffsets=true){
   const key=[f.tactics.revision,f.spacingLevels.x,f.spacingLevels.y,f.spacingLevels.z,...f.ships.map(s=>s.id)].join('|');
   if(f.formationAssignment?.key!==key||f.ships.some(ship=>ship.alive&&!f.formationAssignment.byId.has(ship.id))){
     const candidates=[];for(const ship of f.ships)if(ship.alive)for(let i=0;i<points.length;i++)candidates.push({ship,i,cost:ship.position.distanceToSquared(points[i])});
@@ -155,7 +155,7 @@ function assignSlots(f,points){
     let scale=1;const alive=f.ships.filter(ship=>ship.alive&&byId.has(ship.id));for(let i=0;i<alive.length;i++)for(let j=0;j<i;j++){const distance=points[byId.get(alive[i].id)].distanceTo(points[byId.get(alive[j].id)]),needed=(alive[i].collisionRadius??1.1)+(alive[j].collisionRadius??1.1);if(distance>1e-9)scale=Math.max(scale,needed/distance);}
     f.formationAssignment={key,byId,scale};if(points.length){const local=points.map(p=>p.clone().sub(f.anchor).multiplyScalar(scale));f.size.copy(new THREE.Box3().setFromPoints(local).getSize(vec()));}f.slotVelocityHistory=null;
   }
-  return f.ships.map((ship,i)=>{if(!ship.alive)return ship.position.clone();const index=f.formationAssignment.byId.get(ship.id);if(index===undefined||!points[index])throw Error('생존 함선의 진형 슬롯이 없습니다: '+ship.id);const point=points[index].clone().sub(f.anchor).multiplyScalar(f.formationAssignment.scale).add(f.anchor);if(f.tactics.policy==='LINE'&&f.encounter.active)point.add(f.encounter.lineOffsets?.get(ship.id)||vec());return point;});
+  return f.ships.map((ship,i)=>{if(!ship.alive)return ship.position.clone();const index=f.formationAssignment.byId.get(ship.id);if(index===undefined||!points[index])throw Error('생존 함선의 진형 슬롯이 없습니다: '+ship.id);const point=points[index].clone().sub(f.anchor).multiplyScalar(f.formationAssignment.scale).add(f.anchor);if(includeOffsets&&f.tactics.policy==='LINE'&&f.encounter.active)point.add(f.encounter.lineOffsets?.get(ship.id)||vec());return point;});
 }
 function rawSlots(f){const points=rawSlotsInOrder(f);return f.tactics.policy==='COLUMN'?points.map((point,i)=>f.ships[i].alive?point:f.ships[i].position.clone()):assignSlots(f,points);}
 // Preserve the chosen center; try a bounded set of sphere orientations without clamping slots.
@@ -245,7 +245,7 @@ const approach=(a,b,step)=>a+THREE.MathUtils.clamp(b-a,-step,step);
 export function navigateShip(ship,target,{mode='STOP',targetVelocity=null,face=null,aimRotation=null,speedLimit=ship.forwardSpeed,compositeLimit=ship.forwardSpeed,accelerationLimit=Infinity,brakeLimit=Infinity}={}){
   const c=ship.maneuver;if(!c)throw new Error('함선 기동 설정이 없습니다: '+ship.id);
   if(mode==='BRAKE'){const e=new THREE.Euler().setFromQuaternion(ship.rotation,'YXZ');return {mode,forward:0,verticalReference:0,yaw:e.y,pitch:e.x,roll:e.z};}
-  if(mode==='HOLD')mode='STOP';if(mode!=='TRACK'&&mode!=='STOP')throw new Error('항법 목표 모드가 올바르지 않습니다.');
+  if(mode==='HOLD'){const e=new THREE.Euler().setFromQuaternion(ship.rotation,'YXZ');const desired=aimRotation?new THREE.Euler().setFromQuaternion(aimRotation,'YXZ'):face&&face.lengthSq()>1e-8?new THREE.Euler().setFromQuaternion(facing(face.clone().normalize(),Math.abs(face.clone().normalize().y)>.999?vec(1,0,0):vec(0,1,0)),'YXZ'):e;return {mode,forward:0,verticalReference:0,yaw:desired.y,pitch:THREE.MathUtils.clamp(desired.x,-THREE.MathUtils.degToRad(c.max_pitch_angle),THREE.MathUtils.degToRad(c.max_pitch_angle)),roll:THREE.MathUtils.clamp(desired.z,-THREE.MathUtils.degToRad(c.max_roll_angle),THREE.MathUtils.degToRad(c.max_roll_angle)),accelerationLimit,brakeLimit,compositeLimit};}if(mode!=='TRACK'&&mode!=='STOP')throw new Error('항법 목표 모드가 올바르지 않습니다.');
   const delta=target.clone().sub(ship.position),distance=delta.length(),forward=vec(0,0,1).applyQuaternion(ship.rotation),e=new THREE.Euler().setFromQuaternion(ship.rotation,'YXZ');
   const navigation=ship.navigationState||(ship.navigationState={reverse:false}),rearDot=distance>1e-9?delta.dot(forward)/distance:0;
   const reverse=mode==='STOP'&&(navigation.reverse?distance<NAVIGATION_CONFIG.reverseExitDistance&&rearDot<NAVIGATION_CONFIG.reverseExitDot:distance<NAVIGATION_CONFIG.reverseEnterDistance&&rearDot<NAVIGATION_CONFIG.reverseEnterDot);navigation.reverse=reverse;
@@ -254,7 +254,7 @@ export function navigateShip(ship,target,{mode='STOP',targetVelocity=null,face=n
   if((mode==='TRACK'?reference.lengthSq()>1e-8:distance>NAVIGATION_CONFIG.arrival)&&!reverse){if(horizontal>1e-6){yaw=Math.atan2(reference.x,reference.z);pitch=THREE.MathUtils.clamp(-Math.atan2(reference.y,Math.max(horizontal,.001)),-THREE.MathUtils.degToRad(c.max_pitch_angle),THREE.MathUtils.degToRad(c.max_pitch_angle));}}
   else if(aimRotation||face){const desired=aimRotation?new THREE.Euler().setFromQuaternion(aimRotation,'YXZ'):new THREE.Euler().setFromQuaternion(facing(face.clone().normalize(),vec(0,1,0)),'YXZ');yaw=desired.y;pitch=THREE.MathUtils.clamp(desired.x,-THREE.MathUtils.degToRad(c.max_pitch_angle),THREE.MathUtils.degToRad(c.max_pitch_angle));roll=THREE.MathUtils.clamp(desired.z,-THREE.MathUtils.degToRad(c.max_roll_angle),THREE.MathUtils.degToRad(c.max_roll_angle));}
   const yawError=wrapAngle(yaw-e.y),along=delta.dot(forward),braking=Math.sqrt(Math.max(0,2*Math.min(c.brake_deceleration,brakeLimit)*Math.max(0,Math.abs(along)-NAVIGATION_CONFIG.arrival)));
-  let request=mode==='TRACK'?THREE.MathUtils.clamp(reference.dot(forward),0,speedLimit):distance<NAVIGATION_CONFIG.arrival?0:reverse?-Math.min(c.max_reverse_speed,braking):Math.min(speedLimit,braking,speedLimit*Math.max(0,Math.cos(yawError))**2);
+  let request=mode==='TRACK'?THREE.MathUtils.clamp(reference.dot(forward),0,speedLimit):distance<NAVIGATION_CONFIG.arrival?0:reverse?-Math.min(c.max_reverse_speed,braking):Math.min(speedLimit,braking,distance*NAVIGATION_CONFIG.positionGain,speedLimit*Math.max(0,Math.cos(yawError))**2);
   if(!reverse&&(Math.abs(yawError)>NAVIGATION_CONFIG.turnLimit||horizontal<.01))request=0;
   return {mode,forward:request,verticalReference:reference.y,yaw,pitch,roll,accelerationLimit,brakeLimit,speedLimit,compositeLimit};
 }
@@ -266,7 +266,7 @@ export function integrateManeuver(ship,command,dt){
   e.x=THREE.MathUtils.clamp(e.x,-THREE.MathUtils.degToRad(c.max_pitch_angle),THREE.MathUtils.degToRad(c.max_pitch_angle));e.z=THREE.MathUtils.clamp(e.z,-THREE.MathUtils.degToRad(c.max_roll_angle),THREE.MathUtils.degToRad(c.max_roll_angle));ship.rotation.setFromEuler(e);
   const forward=vec(0,0,1).applyQuaternion(ship.rotation),previousForward=ship.propulsionForward||0,previousVertical=ship.propulsionVertical||0;let requested=command.forward,current=previousForward;if(current*requested<0)requested=0;
   let rate=Math.abs(requested)<Math.abs(current)?c.brake_deceleration:requested<0?c.reverse_acceleration:c.forward_acceleration;if(command.mode!=='BRAKE'&&requested>=0)rate=Math.min(rate,Math.abs(requested)<Math.abs(current)?command.brakeLimit??Infinity:command.accelerationLimit??Infinity);current=approach(current,requested,rate*dt);ship.propulsionForward=THREE.MathUtils.clamp(current,-c.max_reverse_speed,speedLimit);
-  let vertical=command.mode==='BRAKE'?0:THREE.MathUtils.clamp(command.verticalReference-forward.y*ship.propulsionForward,-c.max_vertical_speed,c.max_vertical_speed);const currentVertical=ship.propulsionVertical||0;if(currentVertical*vertical<0)vertical=0;const verticalBraking=Math.abs(vertical)<Math.abs(currentVertical),verticalRate=command.mode==='BRAKE'?c.brake_deceleration:Math.min(verticalBraking?c.brake_deceleration:c.vertical_acceleration,verticalBraking?command.brakeLimit??Infinity:command.accelerationLimit??Infinity);ship.propulsionVertical=approach(currentVertical,vertical,verticalRate*dt);if(command.mode!=='BRAKE'){const df=ship.propulsionForward-previousForward,dv=ship.propulsionVertical-previousVertical,change=Math.hypot(df,dv),slowing=Math.hypot(ship.propulsionForward,ship.propulsionVertical)<Math.hypot(previousForward,previousVertical),limit=(slowing?command.brakeLimit??Infinity:command.accelerationLimit??Infinity)*dt;if(change>limit){ship.propulsionForward=previousForward+df*limit/change;ship.propulsionVertical=previousVertical+dv*limit/change;}}
+  let vertical=command.mode==='BRAKE'||command.mode==='HOLD'?0:THREE.MathUtils.clamp(command.verticalReference-forward.y*ship.propulsionForward,-c.max_vertical_speed,c.max_vertical_speed);const currentVertical=ship.propulsionVertical||0;if(currentVertical*vertical<0)vertical=0;const verticalBraking=Math.abs(vertical)<Math.abs(currentVertical),verticalRate=command.mode==='BRAKE'?c.brake_deceleration:Math.min(verticalBraking?c.brake_deceleration:c.vertical_acceleration,verticalBraking?command.brakeLimit??Infinity:command.accelerationLimit??Infinity);ship.propulsionVertical=approach(currentVertical,vertical,verticalRate*dt);if(command.mode!=='BRAKE'){const df=ship.propulsionForward-previousForward,dv=ship.propulsionVertical-previousVertical,change=Math.hypot(df,dv),slowing=Math.hypot(ship.propulsionForward,ship.propulsionVertical)<Math.hypot(previousForward,previousVertical),limit=(slowing?command.brakeLimit??Infinity:command.accelerationLimit??Infinity)*dt;if(change>limit){ship.propulsionForward=previousForward+df*limit/change;ship.propulsionVertical=previousVertical+dv*limit/change;}}
   ship.velocity.copy(forward).multiplyScalar(ship.propulsionForward);ship.velocity.y+=ship.propulsionVertical;const cap=Math.min(speedLimit,command.compositeLimit??speedLimit),length=ship.velocity.length();if(length>cap&&length>0){const scale=cap/length;ship.propulsionForward*=scale;ship.propulsionVertical*=scale;ship.velocity.multiplyScalar(scale);}let fraction=1;for(const axis of axes){const delta=ship.velocity[axis]*dt;if(delta>0)fraction=Math.min(fraction,Math.max(0,(BATTLEFIELD.max[axis]-ship.position[axis])/delta));else if(delta<0)fraction=Math.min(fraction,Math.max(0,(BATTLEFIELD.min[axis]-ship.position[axis])/delta));}ship.position.addScaledVector(ship.velocity,dt*fraction);if(fraction<1){ship.velocity.multiplyScalar(fraction);ship.propulsionForward*=fraction;ship.propulsionVertical*=fraction;}ship.boundaryLimited=fraction<1;
   const diagnostic=ship.maneuverCommand||(ship.maneuverCommand={});Object.assign(diagnostic,{mode:command.mode,forward:requested,vertical,yaw:command.yaw,pitch:command.pitch,roll:command.roll});
 }
@@ -326,11 +326,18 @@ function moveAnchor(f,dt){
     if(!f.columnGoalFinal&&leader.position.distanceTo(f.columnGoal)<1.2){const direction=vec(0,0,1).applyQuaternion(frame).normalize();f.columnGoal.addScaledVector(direction,layout.maxRank*gap/2);f.columnGoalFinal=true;f.columnGoalBlocked=!insideBattlefield(f.columnGoal);}
     const desired=f.safetyStop||f.columnGoalBlocked?0:limits.cruise*feedback;f.columnSpeed=approach(f.columnSpeed??0,desired,(desired<(f.columnSpeed??0)?limits.brake:limits.acceleration)*dt);f.referenceArrived=f.columnGoalFinal&&leader.position.distanceTo(f.columnGoal)<.3&&leader.velocity.length()<.5;f.posture=f.safetyStop?'ENGAGING':'MOVING';return;
   }
-  const target=active?e.target:f.destination,delta=target.clone().sub(f.anchor),distance=delta.length(),direction=distance>1e-8?delta.clone().normalize():vec();
-  let speed=f.safetyStop?0:Math.min(limits.cruise*feedback,Math.sqrt(2*limits.brake*distance));if(Math.abs(direction.y)>1e-6){const vertical=Math.min(...alive.map(s=>s.forwardSpeed*Math.sin(THREE.MathUtils.degToRad(s.maneuver.max_pitch_angle))+s.maneuver.max_vertical_speed));speed=Math.min(speed,vertical/Math.abs(direction.y));}
-  const desired=direction.multiplyScalar(speed),rate=desired.lengthSq()<f.velocity.lengthSq()?limits.brake:limits.acceleration,change=desired.clone().sub(f.velocity);f.velocity.add(change.clampLength(0,rate*dt));f.anchor.addScaledVector(f.velocity,dt);
-  const face=active&&e.face?e.face:delta;if(face.lengthSq()>1e-8){const turn=alive[0].maneuver.max_yaw_rate;let up=vec(0,1,0);const forward=face.clone().normalize();if(Math.abs(forward.dot(up))>.999)up=vec(1,0,0);f.rotation.rotateTowards(facing(forward,up),turn*dt);}
-  f.referenceArrived=!active&&f.anchor.distanceTo(f.destination)<=CONFIG.arrivalDistance&&f.velocity.length()<=CONFIG.arrivalSpeed;f.posture=active?'ENGAGING':f.referenceArrived?'IDLE':'MOVING';
+  const tacticalStop=active&&(e.policy==='LINE'&&e.lineEngaged||e.policy==='BREAKTHROUGH'&&e.breakthrough?.phase==='FORMATION');
+  if(tacticalStop){if(!f.tacticalStopActive){f.tacticalStopActive=true;f.tacticalAnchor=null;f.referenceSettled=false;}if(!f.tacticalAnchor&&f.velocity.length()<=CONFIG.arrivalSpeed){f.tacticalAnchor=f.anchor.clone();f.velocity.set(0,0,0);f.slotVelocityHistory=null;}}
+  else{f.tacticalStopActive=false;f.tacticalAnchor=null;}
+  const target=tacticalStop?(f.tacticalAnchor??f.anchor):(active?e.target:f.destination),delta=target.clone().sub(f.anchor),distance=delta.length(),fixed=!tacticalStop&&!active&&f.movement.policy==='MOVE',sameTarget=f.referenceTarget&&f.referenceTarget.distanceTo(target)<=.12;
+  if(!sameTarget){f.referenceSettled=false;f.referenceTarget=target.clone();}
+  if(f.referenceSettled&&distance>.12)f.referenceSettled=false;
+  const direction=distance>.15?delta.clone().normalize():vec();let speed=tacticalStop||f.safetyStop||f.referenceSettled||fixed&&distance<=CONFIG.arrivalDistance?0:Math.min(limits.cruise*feedback,Math.sqrt(2*limits.brake*distance),distance/dt);
+  if(Math.abs(direction.y)>1e-6){const vertical=Math.min(...alive.map(s=>s.forwardSpeed*Math.sin(THREE.MathUtils.degToRad(s.maneuver.max_pitch_angle))+s.maneuver.max_vertical_speed));speed=Math.min(speed,vertical/Math.abs(direction.y));}
+  const desired=direction.clone().multiplyScalar(speed),rate=desired.lengthSq()<f.velocity.lengthSq()?limits.brake:limits.acceleration,change=desired.sub(f.velocity);f.velocity.add(change.clampLength(0,rate*dt));f.anchor.addScaledVector(f.velocity,dt);
+  if(fixed&&f.anchor.distanceTo(target)<=CONFIG.arrivalDistance&&f.velocity.length()<=CONFIG.arrivalSpeed){f.anchor.copy(target);f.velocity.set(0,0,0);if(!f.referenceSettled)f.slotVelocityHistory=null;f.referenceSettled=true;}
+  let face=active&&e.face?e.face:direction;if(face&&face.lengthSq()>1e-8){const normalized=face.clone().normalize();if(e.policy==='LINE'&&e.lineEngaged){if(!f.lineFacing||f.lineFacing.angleTo(normalized)>THREE.MathUtils.degToRad(4))f.lineFacing=normalized.clone();face=f.lineFacing;}else f.lineFacing=null;const forward=face.clone().normalize();let up=vec(0,1,0).applyQuaternion(f.rotation);up.addScaledVector(forward,-up.dot(forward));if(up.lengthSq()<1e-8){up=f.lastHorizontal.clone();up.addScaledVector(forward,-up.dot(forward));}if(up.lengthSq()>1e-8)f.rotation.rotateTowards(facing(forward,up.normalize()),alive[0].maneuver.max_yaw_rate*dt);if(Math.hypot(forward.x,forward.z)>1e-5)f.lastHorizontal.set(forward.x,0,forward.z).normalize();}
+  f.referenceArrived=!active&&f.referenceSettled;f.posture=active?'ENGAGING':f.referenceArrived?'IDLE':'MOVING';
 }
 // Capture immutable local transforms once; candidate aim evaluation never changes scene nodes.
 export function captureMuzzleChain(root,weapon,muzzle){
@@ -421,7 +428,7 @@ export function updateBreakthrough(f,enemy,enemyBounds,dt,scan,constrained=false
   const localBounds=localBreakthroughBounds(enemy,b,enemyBounds);if(!localBounds){e.reason='돌파 대상이 소멸했습니다.';return false;}enemyBounds=localBounds;
   if(b.time>b.timeLimit){e.reason='돌파 준비 또는 이동이 지연되었습니다.';return false;}
   if(b.phase==='FORMATION'){
-    e.target=f.anchor.clone();e.face=b.axis;
+    e.target=f.tacticalAnchor??f.anchor;e.face=b.axis;
     const aligned=vec(0,0,1).applyQuaternion(f.rotation).dot(b.axis)>=Math.cos(THREE.MathUtils.degToRad(5))&&(!constrained||f.ships.filter(s=>s.alive).every(s=>vec(0,0,1).applyQuaternion(s.rotation).dot(b.axis)>=Math.cos(THREE.MathUtils.degToRad(10))));
     b.readyTime=f.formationRatio>=1&&aligned?b.readyTime+dt:0;
     if(b.readyTime>=.3){b.phase='CHARGE';b.previous.copy(f.anchor);for(const ship of f.ships)if(ship.alive){b.shipPrevious.set(ship.id,ship.position.clone());b.shipStart.set(ship.id,ship.position.clone());}}
@@ -508,7 +515,7 @@ function updateEncounters(state,dt,movementIndex){
       const toward=enemy.center.clone().sub(f.anchor);if(toward.lengthSq()>1e-9)toward.normalize();else toward.copy(f.lastHorizontal);
       if(f.safetyStop)e.lineEngaged=true;
       if(e.lineEngaged&&scan){const any=f.ships.some(ship=>{const range=shipWeaponRange(ship);return ship.alive&&range>0&&enemyFleet.ships.some(other=>other.alive&&ship.position.distanceTo(other.position)<=range+2);});if(!any){e.lineEngaged=false;e.lineOffsets=null;}}
-      e.target=e.lineEngaged?f.anchor.clone():enemy.center.clone();e.face=toward;e.mode=e.lineEngaged?'ENGAGE':'APPROACH';
+      e.target=e.lineEngaged?(f.tacticalAnchor??f.anchor):enemy.center.clone();e.face=toward;e.mode=e.lineEngaged?'ENGAGE':'APPROACH';
     }
   }
 }
@@ -609,7 +616,7 @@ function updateLineOffsets(f,state,index,snapshot){
   if(Math.round(state.time/CONFIG.dt)%ENCOUNTER_CONFIG.scanTicks!==0)return;
   const enemy=state.fleets.find(x=>x.id===e.enemyId);if(!enemy)return;
   e.lineOffsets??=new Map();
-  const forward=vec(0,0,1).applyQuaternion(f.rotation).normalize(),base=planarSlots(f,false).map(p=>p.applyQuaternion(f.rotation).add(f.anchor));
+  const forward=vec(0,0,1).applyQuaternion(f.rotation).normalize(),base=assignSlots(f,rawSlotsInOrder(f),false);
   const ranges=balanceConfig?.mounts?[...balanceConfig.mounts.values()].map(m=>m.type.range):[];
   const fallbackRange=ranges.length?Math.max(...ranges):(balanceConfig?.maxRange??CONFIG.weaponRange);
   const pathClear=(ship,candidate)=>{
@@ -626,7 +633,7 @@ function updateLineOffsets(f,state,index,snapshot){
     if(!ship.alive)return;
     const shipRanges=ship.weapons.map(w=>w.range??w.balance?.range).filter(Number.isFinite),range=shipRanges.length?Math.max(...shipRanges):fallbackRange;
     let current=e.lineOffsets.get(ship.id)||vec();const actual=ship.position;
-    if(current.lengthSq()>1e-10&&!pathClear(ship,base[i].clone().add(current))){current=actual.clone().sub(base[i]);e.lineOffsets.set(ship.id,current);}
+    if(current.lengthSq()>1e-10&&!pathClear(ship,base[i].clone().add(current))){e.lineOffsets.delete(ship.id);current=vec();f.slotVelocityHistory=null;}
     if(enemy.ships.some(o=>o.alive&&actual.distanceTo(o.position)<=range))return;
     const inward=f.anchor.clone().sub(base[i]);inward.addScaledVector(forward,-inward.dot(forward));if(inward.lengthSq()>1e-8)inward.normalize();
     let best=null,bestCost=Infinity;
@@ -651,7 +658,7 @@ function updateLineOffsets(f,state,index,snapshot){
         const cost=offset.lengthSq()+offset.distanceToSquared(current)*.1;if(cost<bestCost){bestCost=cost;best=offset;}
       }
     }
-    if(best)e.lineOffsets.set(ship.id,best);
+    if(best&&best.distanceTo(current)>.25){e.lineOffsets.set(ship.id,best);}
   });
 }
 
@@ -830,7 +837,7 @@ export function step(state,dt=CONFIG.dt){
   const aimSearchStart=state.profile?performance.now():null;updateAimTargets(state,movementIndex,snapshot);addProfile(state,'aimSearch',aimSearchStart);
   const safetyStart=state.profile?performance.now():null;updateSafety(state,movementIndex,snapshot,dt);addProfile(state,'safety',safetyStart);updateCooperation(state,movementIndex,snapshot,dt);
   for(const f of state.fleets){f.motionTime=(f.motionTime||0)+dt;moveAnchor(f,dt);if(!f.motionLimits)continue;if(f.tactics.policy!=='COLUMN')updateColumnPath(f,false);const lineStart=state.profile?performance.now():null;updateLineOffsets(f,state,movementIndex,snapshot);addProfile(state,'lineOffsets',lineStart);const points=f.tactics.policy==='COLUMN'?constrainedColumnSlots(f):slots(f);const aliveIndices=f.ships.map((ship,i)=>ship.alive?i:-1).filter(i=>i>=0);f.motionSlotError=Math.max(0,...aliveIndices.filter(i=>f.tactics.policy!=='COLUMN'||f.ships[i].id!==f.columnLeaderId).map(i=>f.ships[i].position.distanceTo(points[i])));
-    const slotVelocities=formationSlotVelocities(f,points,dt);f.slotReferenceVelocities=slotVelocities;
+    const basePoints=f.tactics.policy==='LINE'?assignSlots(f,rawSlotsInOrder(f),false):points;const slotVelocities=formationSlotVelocities(f,basePoints,dt);f.slotReferenceVelocities=slotVelocities;
     if(slotVelocities){f.formationRatio=aliveIndices.length?aliveIndices.filter(i=>f.ships[i].position.distanceTo(points[i])<=.8&&f.ships[i].velocity.distanceTo(slotVelocities[i])<=.5).length/aliveIndices.length:1;}
     f.ships.forEach((s,i)=>{
       if(!s.alive)return;
@@ -844,7 +851,7 @@ export function step(state,dt=CONFIG.dt){
       }
       let up=vec(0,1,0);if(Math.abs(face.clone().normalize().dot(up))>.999)up=vec(1,0,0);
       const base=facing(face.clone().normalize(),up),aimStart=state.profile?performance.now():null,stable=(f.tactics.policy==='COLUMN'&&f.columnMode==='HOLD'||s.position.distanceTo(target)<=.8)&&s.velocity.length()<=.1,allowAim=stable&&(f.tactics.policy==='COLUMN'?(f.columnMode==='HOLD'||f.arrived):f.tactics.policy==='LINE'?f.encounter.lineEngaged:f.tactics.policy==='POINT_DEFENSE'?f.encounter.arrived:false),aimLimit=f.tactics.policy==='POINT_DEFENSE'?Math.acos(.9):f.tactics.policy==='LINE'?Math.PI/6:Math.PI/2,aimRotation=allowAim?aimFromBase(s,base,snapshot.get(s.id),true,aimLimit):null;addProfile(state,'aimPlan',aimStart);
-    const slotVelocity=slotVelocities[i],column=f.tactics.policy==='COLUMN',leader=column&&s.id===f.columnLeaderId,braking=column&&(f.safetyStop||f.columnGoalBlocked)&&f.columnMode!=='HOLD',referenceSettled=f.safetyStop||f.encounter.target&&f.anchor.distanceTo(f.encounter.target)<.1,align=!separating&&!column&&f.encounter.active&&referenceSettled&&s.position.distanceTo(target)<=.8&&s.velocity.length()<=.5&&f.velocity.length()<=.1,track=!separating&&!align&&!leader&&(!column||!f.safetyStop&&!f.columnFoldedIds?.has(s.id))&&(column||!f.referenceArrived);steerShip(s,braking||column&&f.safetyStop||align?snapshot.get(s.id):target,dt,{mode:braking?'BRAKE':track?'TRACK':'STOP',targetVelocity:track?slotVelocity:null,face:align||stable?face:null,aimRotation:separating?null:aimRotation,speedLimit:leader?f.columnSpeed:s.forwardSpeed,compositeLimit:leader?f.motionLimits.cruise:s.forwardSpeed,accelerationLimit:leader?f.motionLimits.acceleration:Infinity,brakeLimit:leader?f.motionLimits.brake:Infinity});
+    const slotVelocity=slotVelocities[i],column=f.tactics.policy==='COLUMN',leader=column&&s.id===f.columnLeaderId,braking=column&&(f.safetyStop||f.columnGoalBlocked)&&f.columnMode!=='HOLD',movingSlot=slotVelocity.length()>.1,holdKey=[f.tactics.revision,f.movement.revision,f.destinationIndex&&pointKey(f.destinationIndex),separating,s.evasion?.threatId??''].join('|');if(s.settleKey!==holdKey){s.settleKey=holdKey;s.positionSettled=false;}const error=s.position.distanceTo(target);if(s.positionSettled&&(error>.6||movingSlot||separating))s.positionSettled=false;else if(!s.positionSettled&&!movingSlot&&!separating&&error<=.3&&s.velocity.length()<=.1)s.positionSettled=true;const track=!separating&&!leader&&!s.positionSettled&&(!column||!f.safetyStop&&!f.columnFoldedIds?.has(s.id))&&(movingSlot||!column&&!f.referenceArrived&&!f.tacticalAnchor);steerShip(s,braking?snapshot.get(s.id):target,dt,{mode:braking?'BRAKE':s.positionSettled?'HOLD':track?'TRACK':'STOP',targetVelocity:track?slotVelocity:null,face:s.positionSettled||stable?face:null,aimRotation:separating?null:aimRotation,speedLimit:leader?f.columnSpeed:s.forwardSpeed,compositeLimit:leader?f.motionLimits.cruise:s.forwardSpeed,accelerationLimit:leader?f.motionLimits.acceleration:Infinity,brakeLimit:leader?f.motionLimits.brake:Infinity});
       s.position.clamp(vec(BATTLEFIELD.min.x,BATTLEFIELD.min.y,BATTLEFIELD.min.z),vec(BATTLEFIELD.max.x,BATTLEFIELD.max.y,BATTLEFIELD.max.z));
     });
   }
