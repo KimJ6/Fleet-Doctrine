@@ -1,14 +1,14 @@
-export function createEconomy({ECONOMY_CONFIG,BATTLEFIELD,ShipSpatialIndex,axes,vec,ship,fleet,sizeForSpacing}){
+export function createEconomy({ECONOMY_CONFIG,BATTLEFIELD,ShipSpatialIndex,axes,vec,ship,fleet,sizeForSpacing,getShipSpec}){
 function purchaseShip(state,team,typeId=ECONOMY_CONFIG.typeId,requestId){
   if(typeof requestId!=='string'||!requestId)return {ok:false,reason:'구매 요청이 올바르지 않습니다.'};
   const key=team+':'+requestId;if(state.purchaseResults[key])return state.purchaseResults[key];
-  let reason='';const price=ECONOMY_CONFIG.price;
+  const shipType=typeId===ECONOMY_CONFIG.typeId?'LC01':typeId,spec=getShipSpec?.(shipType),price=spec?.price??(shipType==='LC01'?ECONOMY_CONFIG.price:NaN);let reason='';
   if(state.phase!=='PREPARATION'||state.result)reason='준비 단계에서만 구매할 수 있습니다.';
-  else if(!['ALLY','ENEMY'].includes(team)||typeId!==ECONOMY_CONFIG.typeId||!Number.isSafeInteger(price)||price<=0)reason='구매 항목이 올바르지 않습니다.';
+  else if(!['ALLY','ENEMY'].includes(team)||(!spec&&shipType!=='LC01')||spec?.enabled===false||!Number.isSafeInteger(price)||price<=0)reason='구매 항목이 올바르지 않습니다.';
   else if(!state.assetsAvailable)reason='사용 가능한 함선 모델이 없습니다.';
   else if(!Number.isSafeInteger(state.scores[team])||state.scores[team]<price)reason='점수가 부족합니다.';
   else if(state.reserves.filter(r=>r.team===team&&(r.status==='OWNED'||r.status==='ASSIGNED')).length+state.fleets.filter(f=>f.team===team).flatMap(f=>f.ships).filter(s=>s.alive).length>=ECONOMY_CONFIG.maxOwned)reason='함선 보유 한도에 도달했습니다.';
-  const result=reason?{ok:false,reason}:(()=>{const reserve={id:team+'-R'+state.nextShipId++,team,typeId,status:'OWNED',fleetId:null,reason:''};state.scores[team]-=price;state.reserves.push(reserve);state.stalledDeployments=0;return {ok:true,shipId:reserve.id};})();
+  const result=reason?{ok:false,reason}:(()=>{const reserve={id:team+'-R'+state.nextShipId++,team,typeId:shipType,status:'OWNED',fleetId:null,reason:''};state.scores[team]-=price;state.reserves.push(reserve);state.stalledDeployments=0;return {ok:true,shipId:reserve.id};})();
   state.purchaseResults[key]=result;return result;
 }
 function assignReserve(state,team,shipId,fleetId){
@@ -32,10 +32,10 @@ function deployReserves(state,prepareView){
   for(const reserve of state.reserves.filter(r=>r.status==='ASSIGNED').sort((a,b)=>a.id.localeCompare(b.id))){
     let target=reserve.fleetId==='NEW'?null:state.fleets.find(f=>f.id===reserve.fleetId&&f.team===reserve.team);
     if(!target&&reserve.fleetId!=='NEW'){reserve.reason='대상 함대를 찾을 수 없습니다.';waiting++;continue;}
-    const position=spawnLocation(state,reserve.team,state.spawnRadius??ECONOMY_CONFIG.spawnRadius);if(!position){reserve.reason='시작 면에 배치 공간이 없습니다.';waiting++;continue;}
+    const position=spawnLocation(state,reserve.team,state.shipSpawnRadii?.get(reserve.typeId)??state.spawnRadius??ECONOMY_CONFIG.spawnRadius);if(!position){reserve.reason='시작 면에 배치 공간이 없습니다.';waiting++;continue;}
     const newId=reserve.fleetId==='NEW'?reserve.team+'-F'+state.nextFleetId:null;
     const nextFleet=target||fleet(newId,reserve.team,position,vec(0,0,0),0);
-    const unit=ship(reserve.id,nextFleet.id);unit.position.copy(position);if(reserve.team==='ALLY')unit.rotation.setFromAxisAngle(vec(0,1,0),Math.PI);
+    const unit=ship(reserve.id,nextFleet.id,reserve.typeId||'LC01');unit.position.copy(position);if(reserve.team==='ALLY')unit.rotation.setFromAxisAngle(vec(0,1,0),Math.PI);
     let view;try{view=prepareView(unit);if(!view||typeof view.commit!=='function'||typeof view.rollback!=='function')throw Error('모델을 준비할 수 없습니다.');view.commit();}
     catch(error){try{view?.rollback();}catch{}reserve.reason='모델 준비 실패: '+error.message;waiting++;continue;}
     if(!target){state.nextFleetId++;state.fleets.push(nextFleet);target=nextFleet;}

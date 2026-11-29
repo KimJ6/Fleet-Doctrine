@@ -80,7 +80,10 @@ export class GameRigSafety extends RigSafety {
     super(root,weapons,options);
     this.assetHash=options?.assetHash ?? null;
     this.neutralJointData=[];
+    this.neutralJointPairs=new Map();
     this.fixedPairs=[];this.dynamicPairs=[];this.ownerIds=new Map();this.pairCache=new Map();
+    this.motionGroupCache=new Map();
+    this.motionWeaponLayout=weapons.map(weapon=>({weapon,pivot:weapon.pivot,barrels:[...weapon.barrels]}));
     for(const part of this.parts)if(!this.ownerIds.has(part.owner))this.ownerIds.set(part.owner,this.ownerIds.size);
     const bounds = options?.filterMotionCandidates ? motionBounds(root, weapons, this.parts) : new Map();
     this.motionExcludedPairs = 0;
@@ -115,6 +118,7 @@ export class GameRigSafety extends RigSafety {
   captureConfirmedNeutralContacts() {
     const count=super.captureConfirmedNeutralContacts();
     this.neutralJointData=[];
+    this.neutralJointPairs.clear();
     if(this.assetHash!==LC01_NEUTRAL_CONTACT_POLICY.assetHash)return count;
     const byId=new Map(this.parts.map(part=>[part.mesh.uuid,part]));
     for(const [key,contact] of this.neutralContacts){
@@ -124,16 +128,25 @@ export class GameRigSafety extends RigSafety {
         pivot===contact.pivot.name&&((a.mesh.name===first&&b.mesh.name===second)||(a.mesh.name===second&&b.mesh.name===first)));
       if(!definition)continue;
       const weapon=this.weapons.find(w=>w.pivot===contact.pivot||w.barrels.includes(contact.pivot));
-      this.neutralJointData.push({
+      const data={
         assetHash:this.assetHash, parts:[a.mesh.name,b.mesh.name], pivot:contact.pivot.name,
         region:{kind:'pivot-sphere',radius:contact.radius,units:'scene-world-at-capture'},
         poseConfirmed:'all-joints-zero', status:'derived-candidate', individualReview:'pending',
         treatment:'existing-neutral-contact-draft',
         movement:weapon?{weapon:weapon.key,yaw:[...weapon.settings.yaw],pitch:[...weapon.settings.pitch],
           yawAxis:weapon.settings.yawAxis,pitchAxis:weapon.settings.pitchAxis,pitchSign:weapon.settings.pitchSign}:null
-      });
+      };
+      this.neutralJointData.push(data);
+      this.neutralJointPairs.set(key,data);
     }
     return count;
+  }
+  isNeutralJointPair(a,b) {
+    if(!this.confirmedNeutral || this.assetHash!==LC01_NEUTRAL_CONTACT_POLICY.assetHash)return false;
+    const key=a.mesh.uuid+'|'+b.mesh.uuid;
+    const data=this.neutralJointPairs.get(key),contact=this.neutralContacts.get(key);
+    return !!(data&&contact&&data.assetHash===this.assetHash&&data.pivot===contact.pivot.name&&
+      data.region.radius===contact.radius&&data.parts[0]===a.mesh.name&&data.parts[1]===b.mesh.name);
   }
   ensureMotionCandidates() {
     if (!this.motionInvariant) return;
@@ -142,6 +155,9 @@ export class GameRigSafety extends RigSafety {
     const lx=Math.hypot(e[0],e[1],e[2]),ly=Math.hypot(e[4],e[5],e[6]),lz=Math.hypot(e[8],e[9],e[10]),scale=Math.max(lx,ly,lz);
     let valid=Number.isFinite(scale)&&scale>1e-12&&Math.abs(lx-ly)<scale*1e-5&&Math.abs(lx-lz)<scale*1e-5&&
       Math.abs(e[0]*e[4]+e[1]*e[5]+e[2]*e[6])+Math.abs(e[0]*e[8]+e[1]*e[9]+e[2]*e[10])+Math.abs(e[4]*e[8]+e[5]*e[9]+e[6]*e[10])<scale*scale*1e-5;
+    if(this.weapons.length!==this.motionWeaponLayout.length || this.motionWeaponLayout.some((v,i)=>
+      this.weapons[i]!==v.weapon || v.weapon.pivot!==v.pivot || v.weapon.barrels.length!==v.barrels.length ||
+      v.barrels.some((barrel,j)=>v.weapon.barrels[j]!==barrel)))valid=false;
     for(const v of this.motionInvariant) {
       const o=v.node,p=o.position,q=o.quaternion,t=o.scale,m=o.matrix.elements;
       if ((o!==this.root&&o.parent!==v.parent)||
@@ -152,7 +168,28 @@ export class GameRigSafety extends RigSafety {
         (v.matrix&&v.matrix.some((value,i)=>m[i]!==value))||
         (v.geometry&&(o.geometry!==v.geometry||o.geometry.attributes.position?.version!==v.positionVersion||o.geometry.index?.version!==v.indexVersion))) {valid=false;break;}
     }
-    if(!valid){this.dynamicPairs=this.allDynamicPairs;this.motionExcludedPairs=0;this.motionInvariant=null;this.pairCache.clear();this.precomputed=null;}
+    if(!valid){this.dynamicPairs=this.allDynamicPairs;this.motionExcludedPairs=0;this.motionInvariant=null;this.pairCache.clear();this.motionGroupCache.clear();this.precomputed=null;}
+  }
+  motionGroups(proposals) {
+    const ids=proposals.map(p=>this.weapons.indexOf(p.weapon));
+    const cacheable=ids.every(id=>id>=0)&&new Set(ids).size===ids.length;
+    const key=cacheable?ids.join(','):null;
+    if(cacheable&&this.motionGroupCache.has(key))return this.motionGroupCache.get(key);
+    const pending=new Set(proposals),groups=[];
+    while(pending.size){
+      const component=[pending.values().next().value];pending.delete(component[0]);let changed=true;
+      while(changed){changed=false;const owners=new Set(component.flatMap(p=>[p.weapon.pivot,...p.weapon.barrels]));
+        for(const proposal of pending){const parts=new Set([proposal.weapon.pivot,...proposal.weapon.barrels]);
+          if(this.dynamicPairs.some(([a,b])=>(owners.has(a.owner)&&parts.has(b.owner))||(owners.has(b.owner)&&parts.has(a.owner)))){
+            component.push(proposal);pending.delete(proposal);changed=true;
+          }
+        }
+      }
+      const active=new Set(component.flatMap(p=>[p.weapon.pivot,...p.weapon.barrels]));
+      groups.push({indices:component.map(p=>proposals.indexOf(p)),pairs:[...this.fixedPairs,...this.dynamicPairs].filter(([a,b])=>active.has(a.owner)||active.has(b.owner))});
+    }
+    if(cacheable){if(this.motionGroupCache.size>=128)this.motionGroupCache.delete(this.motionGroupCache.keys().next().value);this.motionGroupCache.set(key,groups);}
+    return groups;
   }
   poseCollision(activeOwners=null,{fixedOnly=false,dynamicOnly=false}={}){
     this.ensureMotionCandidates();
@@ -198,28 +235,24 @@ export function approximateMoveBatch(rig,proposals){
   if(!proposals.length)return;
   const safety=rig.safety;safety.ensureMotionCandidates();
   if(!safety.motionInvariant)return legacyApproximateMoveBatch(rig,proposals);
-  const pending=new Set(proposals),components=[];
-  while(pending.size){
-    const component=[pending.values().next().value];pending.delete(component[0]);let changed=true;
-    while(changed){changed=false;const owners=new Set(component.flatMap(p=>[p.weapon.pivot,...p.weapon.barrels]));
-      for(const proposal of pending){const parts=new Set([proposal.weapon.pivot,...proposal.weapon.barrels]);
-        if(safety.dynamicPairs.some(([a,b])=>(owners.has(a.owner)&&parts.has(b.owner))||(owners.has(b.owner)&&parts.has(a.owner)))){
-          component.push(proposal);pending.delete(proposal);changed=true;
-        }
-      }
-    }
-    const active=new Set(component.flatMap(p=>[p.weapon.pivot,...p.weapon.barrels]));
-    components.push({proposals:component,pairs:[...safety.fixedPairs,...safety.dynamicPairs].filter(([a,b])=>active.has(a.owner)||active.has(b.owner))});
-  }
+  const components=safety.motionGroups(proposals);
   const original=proposals.map(({weapon:w})=>({w,yaw:w.yaw,pitch:w.pitch}));
   safety.update();
-  for(const component of components)component.before=component.pairs.map(([a,b])=>boxOverlapFraction(a.box,b.box));
+  const before=components.map(component=>component.pairs.map(([a,b])=>boxOverlapFraction(a.box,b.box)));
   try{
     for(const p of proposals){p.weapon.yaw=p.yaw;p.weapon.pitch=p.pitch;applyPose(p.weapon);}
     safety.update();
-    for(const component of components){
-      const blocked=component.pairs.some(([a,b],i)=>{const next=boxOverlapFraction(a.box,b.box);return next>0.65&&next>component.before[i]+0.20;});
-      if(blocked)for(const proposal of component.proposals){const old=original.find(x=>x.w===proposal.weapon);old.w.yaw=old.yaw;old.w.pitch=old.pitch;applyPose(old.w);}
+    for(const [groupIndex,component] of components.entries()){
+      const blocked=component.pairs.some(([a,b],i)=>{
+        const next=boxOverlapFraction(a.box,b.box);
+        if(!(next>0.65&&next>before[groupIndex][i]+0.20))return false;
+        // An AABB includes empty space and cannot distinguish the mount from
+        // external penetration. Use the existing bounded contact rule for this
+        // exact recorded pair; all other pairs retain the original guard.
+        if(safety.isNeutralJointPair(a,b))return !!safety.pairCollision(a,b);
+        return true;
+      });
+      if(blocked)for(const index of component.indices){const old=original[index];old.w.yaw=old.yaw;old.w.pitch=old.pitch;applyPose(old.w);}
     }
   }catch(error){for(const x of original){x.w.yaw=x.yaw;x.w.pitch=x.pitch;applyPose(x.w);}throw error;}
 }

@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, gridToWorld as patrolPointWorld, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=movement-20261129g';
-import { approximateMoveBatch } from './ship-rig-adapter.js?v=refactor-20261127c';
-import { loadShipViews } from './ship-view.js?v=movement-20261129g';
-import { loadBalance } from './balance.js?v=movement-20261129g';
-import { createBattleCombat } from './weapon-combat.js?v=movement-20261129g';
-import { createEffects } from './effects.js?v=refactor-20261127d';
+import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, gridToWorld as patrolPointWorld, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=compound-20261129b';
+import { approximateMoveBatch } from './ship-rig-adapter.js?v=groups-20261129a';
+import { loadShipViews } from './ship-view.js?v=rig-analysis-20261129';
+import { loadBalance } from './balance.js?v=fleet-20261129k';
+import { createBattleCombat } from './weapon-combat.js?v=d04-muzzle-20261129';
+import { createEffects } from './effects.js?v=death-20261129a';
 import { createCameraInput } from './camera-input.js?v=refactor-20261127c';
-import { createStatusUI } from './status-ui.js?v=movement-20261129g';
+import { createStatusUI } from './status-ui.js?v=fleet-20261129k';
 
 
 const $ = id => document.getElementById(id);
@@ -219,7 +219,7 @@ renderer.domElement.addEventListener('pointerup',event=>{
   if(!pointerStart||pointerStart.dragged||Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4){pointerStart=null;return;}
   pointerStart=null;if(draft){commitPick(event);return;}
   const rect=renderer.domElement.getBoundingClientRect();pointer.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);picker.setFromCamera(pointer,camera);
-  const hit=picker.intersectObjects([...views.values()],true)[0];if(!hit)return;let object=hit.object;while(object&&!object.userData.shipId)object=object.parent;if(object){const fleet=state.fleets.find(f=>f.ships.some(ship=>ship.id===object.userData.shipId));selectFleet(fleet);}
+  const liveIds=new Set(state.fleets.flatMap(f=>f.ships.filter(ship=>ship.alive).map(ship=>ship.id)));const hit=picker.intersectObjects([...views.entries()].filter(([id])=>liveIds.has(id)).map(([,view])=>view),true)[0];if(!hit)return;let object=hit.object;while(object&&!object.userData.shipId)object=object.parent;if(object){const fleet=state.fleets.find(f=>f.ships.some(ship=>ship.id===object.userData.shipId&&ship.alive));if(fleet)selectFleet(fleet);}
 });
 renderer.domElement.addEventListener('pointercancel',()=>{pointerStart=null;});
 function updatePreview(){
@@ -317,22 +317,25 @@ function syncUI(){
   $('toggle-economy').disabled=editing;$('toggle-fleet').disabled=editing;$('start').disabled=!prep||editing||!prepareUnitView||!state.assetsAvailable||!!state.result||!!balanceError;$('start').title=balanceError?'밸런스 데이터: '+balanceError:!prepareUnitView?'함선 모델을 불러오는 중입니다.':!state.assetsAvailable?'사용 가능한 함선 모델을 확인하세요.':'';$('pause').disabled=state.phase!=='RUNNING';$('start').hidden=state.phase==='RUNNING';$('pause').hidden=state.phase!=='RUNNING';$('start').textContent=editing?'편집 중':state.time===0?'전투 시작':state.remaining<=0?'다음 전투':'전투 재개';
   refreshInputs();refreshShips();refreshEconomy();refreshPatrolEditor();updateStatus();
 }
-const {updateEconomySummary,updateStatus}=createStatusUI({$,state,SCORE_CONFIG,ECONOMY_CONFIG,tacticLabels,getSlots:slots,getContext:()=>({selected,draft,patrolEdit,manualPaused})});
+const {updateEconomySummary,updateStatus}=createStatusUI({$,state,SCORE_CONFIG,ECONOMY_CONFIG,tacticLabels,getSlots:slots,getContext:()=>({selected,draft,patrolEdit,manualPaused}),getShipPrice:()=>balance?.shipSpecs.get($('ship-type').value)?.price});
 function refreshEconomy(){
-  const prep=state.phase==='PREPARATION'&&!draft&&!patrolEdit;$('buy-ship').disabled=!prep||state.scores.ALLY<ECONOMY_CONFIG.price||!prepareUnitView||!state.assetsAvailable;
-  $('buy-ship').title=!state.assetsAvailable?'사용 가능한 함선 모델이 없습니다.':state.scores.ALLY<ECONOMY_CONFIG.price?'점수가 부족합니다.':'';
+  const prep=state.phase==='PREPARATION'&&!draft&&!patrolEdit,price=balance?.shipSpecs.get($('ship-type').value)?.price??ECONOMY_CONFIG.price;$('buy-ship').disabled=!prep||state.scores.ALLY<price||!prepareUnitView||!state.assetsAvailable;
+  $('buy-ship').title=!state.assetsAvailable?'사용 가능한 함선 모델이 없습니다.':state.scores.ALLY<price?'점수가 부족합니다.':'';
   updateEconomySummary();
   const owned=state.reserves.filter(r=>r.team==='ALLY'&&(r.status==='OWNED'||r.status==='ASSIGNED')),unassigned=owned.filter(r=>r.status==='OWNED').length,waiting=owned.length-unassigned;$('reserve-count').textContent=owned.length?'· '+owned.length:'';$('reserve-status').textContent=owned.length?'미배정 '+unassigned+'척 · 투입 대기 '+waiting+'척':'보유한 예비 함선이 없습니다.';
-  const list=$('reserves');list.replaceChildren();for(const reserve of owned){const item=document.createElement('div');item.className='reserve-item';item.draggable=prep;item.addEventListener('dragstart',e=>{draggedReserve=reserve.id;e.dataTransfer.setData('text/plain',reserve.id);});item.addEventListener('dragend',()=>draggedReserve=null);const label=document.createElement('span');label.textContent=reserve.id+' · '+(reserve.status==='OWNED'?'미배정 · 투입되지 않음':reserve.fleetId==='NEW'?'새 함대 · 투입 대기':reserve.fleetId+' 함대 · 투입 대기')+(reserve.reason?' · '+reserve.reason:'');item.append(label);const assignments=document.createElement('div');assignments.className='assignments';item.append(assignments);
+  const list=$('reserves');list.replaceChildren();for(const reserve of owned){const item=document.createElement('div');item.className='reserve-item';item.draggable=prep;item.addEventListener('dragstart',e=>{draggedReserve=reserve.id;e.dataTransfer.setData('text/plain',reserve.id);});item.addEventListener('dragend',()=>draggedReserve=null);const label=document.createElement('span');label.textContent=reserve.id+' · '+reserve.typeId+' · '+(reserve.status==='OWNED'?'미배정 · 투입되지 않음':reserve.fleetId==='NEW'?'새 함대 · 투입 대기':reserve.fleetId+' 함대 · 투입 대기')+(reserve.reason?' · '+reserve.reason:'');item.append(label);const assignments=document.createElement('div');assignments.className='assignments';item.append(assignments);
     const bind=(text,target)=>{const button=document.createElement('button');button.textContent=text;button.disabled=!prep;button.setAttribute('aria-pressed',String(reserve.fleetId===target&&reserve.status==='ASSIGNED'));button.addEventListener('click',()=>{const result=assignReserve(state,'ALLY',reserve.id,target);setError(result.ok?'':result.reason);refreshEconomy();});assignments.append(button);};for(const f of friendly)bind(f.id+' 함대',f.id);bind('새 함대','NEW');if(reserve.status==='ASSIGNED')bind('배정 취소',null);list.append(item);
   }
 }
-$('buy-ship').addEventListener('click',()=>{const result=purchaseShip(state,'ALLY',ECONOMY_CONFIG.typeId,'ui-'+(++purchaseCounter));setError(result.ok?'':result.reason);refreshEconomy();syncUI();});
+$('ship-type').addEventListener('change',()=>refreshEconomy());
+if(balance)for(const spec of balance.shipSpecs.values())if(spec.enabled){const name=/[�?]/.test(spec.display_name)?(spec.id.startsWith('LC')?'경순양함 ':'구축함 ')+spec.id.slice(-2):spec.display_name;$('ship-type').add(new Option(spec.id+' · '+name,spec.id));}
+if(balance?.shipSpecs.get('LC01')?.enabled)$('ship-type').value='LC01';
+$('buy-ship').addEventListener('click',()=>{const result=purchaseShip(state,'ALLY',$('ship-type').value,'ui-'+(++purchaseCounter));setError(result.ok?'':result.reason);refreshEconomy();syncUI();});
 $('start').addEventListener('click',()=>{
   if(state.phase!=='PREPARATION'||draft||patrolEdit||!prepareUnitView||balanceError)return;
   for(const fleet of [...friendly])if(fleet.emptyDraft&&!fleet.ships.length&&!state.reserves.some(r=>r.status==='ASSIGNED'&&r.fleetId===fleet.id)){removeEmptyFleet(fleet);if(selected===fleet)selected=friendly[0];}
   manualPaused=false;chosenShip=null;shipMode=null;prepareEnemyAI(state);const result=deployReserves(state,prepareUnitView);friendly.splice(0,friendly.length,...state.fleets.filter(f=>f.team==='ALLY'));checkRecovery(state);if(!state.result)start(state);
-  const failed=state.reserves.filter(r=>r.status==='ASSIGNED'&&r.reason);setError(failed.length?'일부 증원 투입 대기: '+failed.map(r=>r.reason).join('；'):[...rigs.values()].some(r=>!r.safe)?'검증되지 않은 무장의 사격이 보류되었습니다.':'');refreshEconomy();syncUI();
+  const failed=state.reserves.filter(r=>r.status==='ASSIGNED'&&r.reason),stale=[...new Set([...rigs.values()].filter(r=>r.analysisStatus==='stale').map(r=>r.shipType))];setError(failed.length?'일부 증원 투입 대기: '+failed.map(r=>r.reason).join('；'):[...rigs.values()].some(r=>!r.safe)?'포구가 없는 무장의 사격이 보류되었습니다.':stale.length?'사전 분석 갱신 필요: '+stale.join(', ')+' · 현재 형상으로 검사합니다.':'');refreshEconomy();syncUI();
 });
 $('pause').addEventListener('click',()=>{if(state.phase==='RUNNING'){manualPaused=true;state.phase='PREPARATION';state.preparationId++;}refreshEconomy();syncUI();});
 function resizeViewport(){const {width,height}=viewportSize();camera.aspect=width/height;camera.updateProjectionMatrix();renderer.setSize(width,height);resizePickingCamera();}
@@ -346,12 +349,12 @@ try{
   initialization.phase=state.assetsAvailable?'READY':'ERROR';if(!state.assetsAvailable&&!initialization.error)initialization.error=neutralConfirmed?'함선 또는 밸런스 데이터 오류':'모델 해시 불일치';
   refreshInputs();syncUI();updatePreview();
 }catch(e){state.assetsAvailable=false;initialization.phase='ERROR';initialization.error=e.message;setError('함선 준비 오류: '+e.message);console.error(e);refreshInputs();syncUI();}
-const {sampleEngineEffects,updateVisualEffects,updateRays}=createEffects({state,scene,rigs,CONFIG,getActiveCamera:()=>activeCamera});
+const {sampleEngineEffects,updateVisualEffects,updateRays,impactEffects}=createEffects({state,scene,rigs,CONFIG,getActiveCamera:()=>activeCamera});
 let last=null,acc=0,lastPhase=state.phase,lastFleetStatus='';
 const renderSize=new THREE.Vector2();
 renderer.setAnimationLoop(ms=>{
   const viewSize=viewportSize();renderer.getSize(renderSize);if(renderSize.x!==viewSize.width||renderSize.y!==viewSize.height)resizeViewport();
-  if(last===null)last=ms;const rawElapsed=Math.max(0,(ms-last)/1000),elapsed=Math.min(rawElapsed,CONFIG.maxFrame);last=ms;
+  if(last===null)last=ms;const rawElapsed=Math.max(0,(ms-last)/1000),elapsed=Math.min(rawElapsed,CONFIG.maxFrame),previousVisualTime=impactEffects.now();last=ms;
   const measuredFrame=state.phase==='RUNNING'&&lastPhase==='RUNNING';
   if(state.profile&&measuredFrame){const p=state.profile;p.wallMs+=rawElapsed*1000;p.cappedMs+=(rawElapsed-elapsed)*1000;p.frameIntervals.push(rawElapsed*1000);if(p.frameIntervals.length>10000)p.frameIntervals.shift();if((p.frames+1)%60===0){const sorted=[...p.frameIntervals].sort((a,b)=>a-b),at=q=>sorted[Math.max(0,Math.ceil(q*sorted.length)-1)];p.frameSummary={p50:at(.5),p95:at(.95),p99:at(.99),samples:sorted.length};}}
   if(state.phase==='RUNNING'){
@@ -361,8 +364,8 @@ renderer.setAnimationLoop(ms=>{
   if(lastPhase!==state.phase){lastPhase=state.phase;syncUI();}
   const fleetStatus=friendly.flatMap(f=>f.ships.map(s=>s.id+':'+s.hp+':'+s.alive)).join('|');if(fleetStatus!==lastFleetStatus&&!draggedShip&&!shipMode){lastFleetStatus=fleetStatus;refreshFleetTabs();refreshShips();}
   updateStatus();
-  for(const f of state.fleets)for(const s of f.ships){const view=views.get(s.id);if(view){view.position.copy(s.position);view.quaternion.copy(s.rotation);view.visible=s.alive;}}
-  const visualStart=state.profile?performance.now():null;updateVisualEffects();
+  const visualStart=state.profile?performance.now():null;updateVisualEffects(elapsed,manualPaused);
+  for(const f of state.fleets)for(const s of f.ships){const view=views.get(s.id);if(view)impactEffects.syncShipView(s,view,rawElapsed>=.12&&!manualPaused?previousVisualTime:null);}
   updateRays();if(visualStart!==null&&measuredFrame){state.profile.ms.visualEffects=(state.profile.ms.visualEffects||0)+performance.now()-visualStart;state.profile.frames++;}
   updatePreview();
   selectedIndicator.position.copy(selected.anchor);

@@ -25,6 +25,16 @@ try {
   assert.ok(engine.segmentBlocked(new T.Vector3(0,0,0),new T.Vector3(.1,0,0),.01));
   pass('thick sweep and contained spawn');engine.dispose();
  }
+ // A short exit allowance ignores the muzzle rim but keeps later obstructions.
+ {
+  const root=new T.Group(),near=mesh(new T.BoxGeometry(.08,.1,.08),root,.09,0,.04),m=new T.Object3D();root.add(m);
+  const engine=new RigSafety(root,[]);
+  assert.ok(engine.muzzleBlocked(m,{radius:.1,range:3}));
+  assert.equal(engine.muzzleBlocked(m,{radius:.1,range:3,muzzleClearance:.201}),null);
+  near.position.z=1;assert.ok(engine.muzzleBlocked(m,{radius:.1,range:3,muzzleClearance:.201}));
+  near.position.set(0,0,1);assert.ok(engine.muzzleBlocked(m,{radius:.1,range:3,muzzleClearance:.201}));
+  pass('muzzle clearance keeps later and centerline obstructions');engine.dispose();
+ }
  // Both endpoints are clear but the angular path hits an obstacle.
  {
   const root=new T.Group(),pivot=new T.Group();pivot.name='PIVOT_Turret_Test';root.add(pivot);

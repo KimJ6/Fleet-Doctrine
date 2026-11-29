@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "generatedAt": "2026-11-24T14:54:34.040Z",
+  "generatedAt": "2026-11-29T09:55:07.900Z",
   "scope": "sampled fixed geometry; no continuous safety certification",
   "moduleHashes": {
     "rig-control.js": "79888d19f9887e4649adcafb56fe1e9962217319f07ea7e08410d8e33f6506fb",
-    "rig-safety.js": "5fdfcc4acef90a690d9087e6772292ed86230e0ad096051a7c4d9799af88dd4f"
+    "rig-safety.js": "6f06ef14d55bf2f7ffc19709e31d2a40a210c758e749ba75ac07ae5a26b817f3"
   },
   "models": [
     {
@@ -1343,7 +1343,7 @@
           "samples": []
         }
       ],
-      "elapsedMs": 242.71
+      "elapsedMs": 363.92
     },
     {
       "file": "Destroyer_02_rigged.fbx",
@@ -4953,7 +4953,7 @@
           "samples": []
         }
       ],
-      "elapsedMs": 317.39
+      "elapsedMs": 541.48
     },
     {
       "file": "Destroyer_03_rigged.fbx",
@@ -9878,11 +9878,11 @@
           "samples": []
         }
       ],
-      "elapsedMs": 307.14
+      "elapsedMs": 382.12
     },
     {
       "file": "Destroyer_04_rigged.fbx",
-      "sha256": "718dd8334b94edec3c7b5d521ea1109caf323e1824d17a743cd4400f23b8e7fb",
+      "sha256": "882709a581a921cfd1e6661d736128e58b286d9d5931eb534bbc8f5f532ade96",
       "triangles": 18670,
       "meshes": 25,
       "engines": 6,
@@ -17041,10 +17041,7 @@
           "neutralFire": [
             {
               "muzzle": "FX_Muzzle_D04_W05_B01",
-              "blocked": {
-                "type": "muzzle-exit",
-                "part": "D04_Hull"
-              }
+              "blocked": null
             }
           ],
           "samples": []
@@ -17070,10 +17067,7 @@
           "neutralFire": [
             {
               "muzzle": "FX_Muzzle_D04_W03_B01",
-              "blocked": {
-                "type": "muzzle-exit",
-                "part": "D04_Hull"
-              }
+              "blocked": null
             }
           ],
           "samples": []
@@ -17099,10 +17093,7 @@
           "neutralFire": [
             {
               "muzzle": "FX_Muzzle_D04_W06_B01",
-              "blocked": {
-                "type": "muzzle-exit",
-                "part": "D04_Hull"
-              }
+              "blocked": null
             }
           ],
           "samples": []
@@ -17128,10 +17119,7 @@
           "neutralFire": [
             {
               "muzzle": "FX_Muzzle_D04_W01_B01",
-              "blocked": {
-                "type": "muzzle-exit",
-                "part": "D04_Hull"
-              }
+              "blocked": null
             }
           ],
           "samples": []
@@ -17157,10 +17145,7 @@
           "neutralFire": [
             {
               "muzzle": "FX_Muzzle_D04_W02_B01",
-              "blocked": {
-                "type": "muzzle-exit",
-                "part": "D04_Hull"
-              }
+              "blocked": null
             }
           ],
           "samples": []
@@ -17186,16 +17171,13 @@
           "neutralFire": [
             {
               "muzzle": "FX_Muzzle_D04_W04_B01",
-              "blocked": {
-                "type": "muzzle-exit",
-                "part": "D04_Hull"
-              }
+              "blocked": null
             }
           ],
           "samples": []
         }
       ],
-      "elapsedMs": 234.61
+      "elapsedMs": 292.93
     },
     {
       "file": "Destroyer_05_rigged.fbx",
@@ -21479,7 +21461,7 @@
           "samples": []
         }
       ],
-      "elapsedMs": 159.39
+      "elapsedMs": 210.55
     },
     {
       "file": "Light_cruiser_01_rigged.fbx",
@@ -23051,7 +23033,7 @@
           }
         }
       ],
-      "elapsedMs": 3171.3
+      "elapsedMs": 2514.93
     },
     {
       "file": "Light_cruiser_02_rigged.fbx",
@@ -27453,7 +27435,7 @@
           }
         }
       ],
-      "elapsedMs": 1142.1
+      "elapsedMs": 1003.87
     },
     {
       "file": "Light_cruiser_03_rigged.fbx",
@@ -30234,7 +30216,7 @@
           }
         }
       ],
-      "elapsedMs": 1244.49
+      "elapsedMs": 1042.63
     },
     {
       "file": "Light_cruiser_04_rigged.fbx",
@@ -34125,7 +34107,7 @@
           }
         }
       ],
-      "elapsedMs": 568.87
+      "elapsedMs": 464.9
     },
     {
       "file": "Light_cruiser_05_rigged.fbx",
@@ -36849,7 +36831,7 @@
           }
         }
       ],
-      "elapsedMs": 495.21
+      "elapsedMs": 375.77
     }
   ]
 }

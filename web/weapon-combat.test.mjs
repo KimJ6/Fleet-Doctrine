@@ -4,10 +4,18 @@ import {runtime} from '../rigging-test/node-runtime.mjs';
 const rt=await runtime(),T=rt.THREE,url=text=>'data:text/javascript;base64,'+Buffer.from(text).toString('base64'),read=name=>readFile(new URL('./'+name,import.meta.url),'utf8');
 const spatial=url(await read('spatial-index.js')),hit=url(await read('hit-resolution.js')),economy=url(await read('economy.js'));
 const scoring=url((await read('scoring.js')).replace("from 'three'","from '"+rt.threeURL+"'"));
-const sim=url((await read('simulation.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace('./spatial-index.js?v=refactor-20261127c',spatial).replace('./hit-resolution.js?v=refactor-20261127c',hit).replace('./economy.js?v=refactor-20261127c',economy).replace('./scoring.js?v=refactor-20261127c',scoring));
+const sim=url((await read('simulation.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace('./spatial-index.js?v=compound-20261129b',spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace('./economy.js?v=fleet-20261129k',economy).replace('./scoring.js?v=refactor-20261127c',scoring));
 const rig=url((await readFile(new URL('../rigging-test/rig-control.js',import.meta.url),'utf8')).replace("from 'three'","from '"+rt.threeURL+"'"));
-const weaponSource=(await read('weapon-combat.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace('./simulation.js?v=movement-20261129g',sim).replace('../rigging-test/rig-control.js',rig);
-const {createBattleCombat}=await import(url(weaponSource));
+const weaponSource=(await read('weapon-combat.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace('./simulation.js?v=compound-20261129b',sim).replace('../rigging-test/rig-control.js',rig);
+const {createBattleCombat,synchronizeBroadsideProposals,attackRadiusFor}=await import(url(weaponSource));
+assert.equal(attackRadiusFor('BOLT04'),.0375);assert.equal(attackRadiusFor('BOLT03'),.1);assert.equal(attackRadiusFor('RAY01'),.1);
+{
+ const weapons=['D01_W03','D01_W07','D01_W09','D01_W04','D01_W08','D01_W10'].map(key=>({key,yaw:0,pitch:0}));
+ const proposals=[{weapon:weapons[1],yaw:12,pitch:3}],groups=synchronizeBroadsideProposals(weapons,proposals);
+ assert.equal(groups.length,1);assert.equal(proposals.length,3);
+ assert.deepEqual(proposals.map(p=>p.yaw),[12,12,12]);assert(proposals.every(p=>['D01_W03','D01_W07','D01_W09'].includes(p.weapon.key)));
+ console.log('PASS D01 broadside yaw synchronizes by side');
+}
 const muzzle=new T.Object3D();muzzle.name='muzzle';const data={id:'weapon',yaw:0,pitch:0,cooldown:1,activeRays:new Map([[0,{endTick:12,nextTick:3,length:20}]])};
 const w={combatState:data,muzzleChains:[{rootScale:new T.Vector3(1,1,1),parts:[]}],muzzleNodes:[muzzle],balance:{intervalTicks:3,damage:5,range:20},settings:{yaw:[-180,180],pitch:[0,45]},barrels:[],target:null};
 const view=new T.Group();view.add(muzzle);const ship={id:'ship',fleetId:'A',alive:true,position:new T.Vector3(),rotation:new T.Quaternion()},rigs=new Map([['ship',{safe:true,view,weapons:[w],safety:{muzzleBlocked:()=>null}}]]);
@@ -15,6 +23,20 @@ const state={time:0,fleets:[{id:'A',team:'ALLY',ships:[ship],encounter:{}}]},run
 for(let tick=0;tick<=12;tick++){state.time=tick/60;const shots=run(state,[ship],1/60,index);if(shots.length){pulses.push(tick);assert.equal(shots[0].isRayPulse,true);assert.equal(shots[0].damage,5);assert.equal(shots[0].validate(),true);}}
 assert.deepEqual(pulses,[3,6,9]);assert.equal(data.activeRays.size,0);
 console.log('PASS active ray emits at ticks 3, 6, 9 and stops at 12');
+
+// Only the six D04 fixed muzzles receive the short exit allowance, for both
+// initial shots and active ray pulses; projectile radius itself stays intact.
+for(const shipType of ['D04','D03'])for(let number=1;number<=6;number++)for(const ray of [false,true]){
+ const node=new T.Object3D();node.name=`FX_Muzzle_D04_W0${number}_B01`;
+ const view=new T.Group();view.add(node);const data={id:'fixed',yaw:0,pitch:0,cooldown:0,activeRays:ray?new Map([[0,{endTick:10,nextTick:1,length:20}]]):new Map()};
+ const weapon={key:`Fixed_D04_W0${number}_B01`,pivot:null,barrels:[],muzzleNodes:[node],muzzleChains:[{rootScale:new T.Vector3(1,1,1),parts:[]}],combatState:data,settings:{yaw:[-180,180],pitch:[0,45]},balance:{id:'BOLT04',effect:'BOLT',range:20,damage:5,intervalTicks:2}};
+ const owner={id:'owner',shipType,fleetId:'A',alive:true,position:new T.Vector3(),rotation:new T.Quaternion()},target={id:'enemy',fleetId:'B',alive:true,hp:100,position:new T.Vector3(0,0,10),rotation:new T.Quaternion()};let options;
+ const rigs=new Map([[owner.id,{safe:true,view,weapons:[weapon],safety:{muzzleBlocked:(_node,value)=>(options=value,null)}}]]),world={time:ray?1/60:0,fleets:[{id:'A',team:'ALLY',ships:[owner],encounter:{}},{id:'B',team:'ENEMY',ships:[target],encounter:{}}]};
+ const shots=createBattleCombat({rigs,balance:{maxRange:20},approximateMoveBatch:()=>{}})(world,[owner,target],1/60,{query:()=>[target]});
+ assert.equal(shots.length,1);assert(shots[0].validate());assert.equal(options.radius,ray?.1:.0375);assert.equal(shots[0].radius,ray?.1:.0375);
+ assert.equal(options.muzzleClearance===undefined,shipType!=='D04');
+}
+console.log('PASS D04 fixed muzzle allowance for bolt and ray; other ship excluded');
 
 // Exercise the shipped LC01 rig, not a synthetic hierarchy, with game normalization.
 {

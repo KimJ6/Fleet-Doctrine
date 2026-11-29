@@ -1,4 +1,4 @@
-export function createStatusUI({$,state,SCORE_CONFIG,ECONOMY_CONFIG,tacticLabels,getSlots,getContext}){
+export function createStatusUI({$,state,SCORE_CONFIG,ECONOMY_CONFIG,tacticLabels,getSlots,getContext,getShipPrice}){
 let diagnosticFleet=null,diagnosticAt=-Infinity,diagnosticText='';
 function formationDiagnostic(f){
   const e=f.encounter,b=e.breakthrough;if(!e.active||(!b&&e.policy!=='POINT_DEFENSE'))return '';
@@ -11,7 +11,7 @@ function formationDiagnostic(f){
   return diagnosticText;
 }
 function updateEconomySummary(){
-  $('economy-balance').textContent='보유 '+state.scores.ALLY+'점 / 승리 목표 '+SCORE_CONFIG.victory+'점';$('purchase-info').textContent='가격 '+ECONOMY_CONFIG.price+'점 · 구매 후 '+Math.max(0,state.scores.ALLY-ECONOMY_CONFIG.price)+'점';
+  const price=getShipPrice?.()??ECONOMY_CONFIG.price;$('economy-balance').textContent='보유 '+state.scores.ALLY+'점 / 승리 목표 '+SCORE_CONFIG.victory+'점';$('purchase-info').textContent='가격 '+price+'점 · 구매 후 '+Math.max(0,state.scores.ALLY-price)+'점';
 }
 function updateStatus(){
   const {selected,draft,patrolEdit,manualPaused}=getContext();

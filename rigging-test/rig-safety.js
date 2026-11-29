@@ -221,7 +221,7 @@ export class RigSafety {
     }
     return null;
   }
-  muzzleBlocked(node,{radius=0,range=this.size*2}={}) {
+  muzzleBlocked(node,{radius=0,range=this.size*2,muzzleClearance=0}={}) {
     this.root.updateWorldMatrix(true,true);
     const start=world(node),direction=new THREE.Vector3(0,0,1).applyQuaternion(node.getWorldQuaternion(new THREE.Quaternion())).normalize();
     const end=start.clone().addScaledVector(direction,range);
@@ -240,7 +240,9 @@ export class RigSafety {
         }
       }
     }
-    return this.segmentBlocked(start.clone().addScaledVector(direction,radius+this.epsilon*2),end,radius);
+    const sweepStart=Math.max(radius+this.epsilon*2,muzzleClearance);
+    if(muzzleClearance>0 && sweepStart>=range)return null;
+    return this.segmentBlocked(start.clone().addScaledVector(direction,sweepStart),end,radius);
   }
   dispose(){this.parts.forEach(p=>p.geometry.dispose());}
 }

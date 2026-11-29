@@ -1,11 +1,11 @@
 ship_id,display_name,model_path,max_hp,max_shield,forward_speed,price,enabled,max_reverse_speed
-D01,êµ¬ì¶•í•¨ 01,Destroyer_01_rigged.fbx,900,600,3.8,50,FALSE,0.6
-D02,êµ¬ì¶•í•¨ 02,Destroyer_02_rigged.fbx,850,550,4.7,55,FALSE,0.6
-D03,êµ¬ì¶•í•¨ 03,Destroyer_03_rigged.fbx,950,625,4.0,65,FALSE,0.5
-D04,êµ¬ì¶•í•¨ 04,Destroyer_04_rigged.fbx,1400,750,3.1,90,FALSE,0.35
-D05,êµ¬ì¶•í•¨ 05,Destroyer_05_rigged.fbx,900,900,4.5,70,FALSE,0.85
-LC01,ê²½ìˆœì–‘í•¨ 01,Light_cruiser_01_rigged.fbx,500,450,5,30,TRUE,0.75
-LC02,ê²½ìˆœì–‘í•¨ 02,Light_cruiser_02_rigged.fbx,450,450,5,40,FALSE,0.75
-LC03,ê²½ìˆœì–‘í•¨ 03,Light_cruiser_03_rigged.fbx,425,575,6.6,35,FALSE,0.65
-LC04,ê²½ìˆœì–‘í•¨ 04,Light_cruiser_04_rigged.fbx,750,550,4.8,45,FALSE,0.55
-LC05,ê²½ìˆœì–‘í•¨ 05,Light_cruiser_05_rigged.fbx,400,475,6.0,30,FALSE,1.4
+D01,±¸ÃàÇÔ 01,Destroyer_01_rigged.fbx,900,600,3.8,50,TRUE,0.6
+D02,±¸ÃàÇÔ 02,Destroyer_02_rigged.fbx,850,550,4.7,55,TRUE,0.6
+D03,±¸ÃàÇÔ 03,Destroyer_03_rigged.fbx,950,625,4,65,TRUE,0.5
+D04,±¸ÃàÇÔ 04,Destroyer_04_rigged.fbx,1400,750,3.1,90,TRUE,0.35
+D05,±¸ÃàÇÔ 05,Destroyer_05_rigged.fbx,900,900,4.5,70,TRUE,0.85
+LC01,°æ¼ø¾çÇÔ 01,Light_cruiser_01_rigged.fbx,500,450,5,30,TRUE,0.75
+LC02,°æ¼ø¾çÇÔ 02,Light_cruiser_02_rigged.fbx,450,450,5,40,TRUE,0.75
+LC03,°æ¼ø¾çÇÔ 03,Light_cruiser_03_rigged.fbx,425,575,6.6,35,TRUE,0.65
+LC04,°æ¼ø¾çÇÔ 04,Light_cruiser_04_rigged.fbx,750,550,4.8,45,TRUE,0.55
+LC05,°æ¼ø¾çÇÔ 05,Light_cruiser_05_rigged.fbx,400,475,6,30,TRUE,1.4

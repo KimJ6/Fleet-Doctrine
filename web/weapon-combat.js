@@ -1,13 +1,33 @@
 import * as THREE from 'three';
-import { CONFIG, muzzlePoseFromData, chooseCombatTarget } from './simulation.js?v=movement-20261129g';
-import { applyPose, pitchRange } from '../rigging-test/rig-control.js';
+import { CONFIG, muzzlePoseFromData, chooseCombatTarget } from './simulation.js?v=compound-20261129b';
+import { applyPose, pitchRange, legacyWeaponKey } from '../rigging-test/rig-control.js';
+
+export function attackRadiusFor(type){return type==='BOLT04' ? .0375 : .1;}
+
+// D04's six confirmed fixed muzzles can touch the rendered projectile at exit.
+// Keep centerline and subsequent own-ship checks, and all other-ship hits.
+function muzzleSafetyOptions(ship,weapon,muzzle,radius,range){
+  const fixedD04=ship.shipType==='D04' && !weapon.pivot && /^FX_Muzzle_D04_W0[1-6]_B01$/.test(muzzle.name);
+  return fixedD04 ? {radius,range,muzzleClearance:radius*2+1e-6} : {radius,range};
+}
+
+export function synchronizeBroadsideProposals(weapons,proposals){
+  const synchronized=[];
+  for(const side of ['L','R']){
+    const members=weapons.filter(w=>legacyWeaponKey(w.key||'').startsWith('D01_Broadside_'+side+'_'));
+    const leader=proposals.find(p=>members.includes(p.weapon));if(!leader)continue;
+    synchronized.push(members.map(weapon=>({weapon,yaw:weapon.yaw})));
+    for(const weapon of members){const existing=proposals.find(p=>p.weapon===weapon);if(existing)existing.yaw=leader.yaw;else proposals.push({weapon,yaw:leader.yaw,pitch:weapon.pitch});}
+  }
+  return synchronized;
+}
 
 export function createBattleCombat({rigs,balance,approximateMoveBatch}){
 // Weapon state belongs to the ship; the rig remains the adapter for visual and safety checks.
 function teamForShip(state,ship){return state.fleets.find(f=>f.id===ship.fleetId)?.team;}
 function battleCombat(state,ships,dt,index){
   const shots=[],tick=Math.round(state.time/CONFIG.dt);state.rayEffects=[];
-  for(const ship of ships){const rig=rigs.get(ship.id);if(!rig?.safe)continue;for(const w of rig.weapons){const data=w.combatState,active=data.activeRays;if(!active)continue;for(const [muzzleIndex,ray] of active){if(tick>=ray.endTick){active.delete(muzzleIndex);continue;}const pose=muzzlePoseFromData(w.muzzleChains[muzzleIndex],w,ship.position,ship.rotation,data.yaw,data.pitch),end=pose.position.clone().addScaledVector(pose.direction,ray.displayLength??ray.length);const fx={id:data.id+':'+muzzleIndex,origin:pose.position.clone(),position:end};state.rayEffects.push(fx);if(tick===ray.nextTick){ray.nextTick+=w.balance.intervalTicks;rig.view.position.copy(ship.position);rig.view.quaternion.copy(ship.rotation);rig.view.updateWorldMatrix(true,true);const muzzle=w.muzzleNodes[muzzleIndex],range=ray.length;shots.push({ownerShipId:ship.id,muzzleId:muzzle.name,team:teamForShip(state,ship),position:pose.position.clone(),direction:pose.direction,range,radius:.1,damage:w.balance.damage,weapon:data,isRayPulse:true,validate:()=>{try{return !rig.safety.muzzleBlocked(muzzle,{radius:.1,range});}catch(e){rig.safe=false;rig.reason='포구 안전 검사 오류';console.error(e);return false;}},onResolved:hit=>{ray.displayLength=hit?pose.position.distanceTo(hit):ray.length;if(hit)fx.position.copy(hit);}});}}}}
+  for(const ship of ships){const rig=rigs.get(ship.id);if(!rig?.safe)continue;for(const w of rig.weapons){const data=w.combatState,active=data.activeRays;if(!active)continue;for(const [muzzleIndex,ray] of active){if(tick>=ray.endTick){active.delete(muzzleIndex);continue;}const pose=muzzlePoseFromData(w.muzzleChains[muzzleIndex],w,ship.position,ship.rotation,data.yaw,data.pitch),end=pose.position.clone().addScaledVector(pose.direction,ray.displayLength??ray.length);const fx={id:data.id+':'+muzzleIndex,origin:pose.position.clone(),position:end};state.rayEffects.push(fx);if(tick===ray.nextTick){ray.nextTick+=w.balance.intervalTicks;rig.view.position.copy(ship.position);rig.view.quaternion.copy(ship.rotation);rig.view.updateWorldMatrix(true,true);const muzzle=w.muzzleNodes[muzzleIndex],range=ray.length;shots.push({ownerShipId:ship.id,muzzleId:muzzle.name,team:teamForShip(state,ship),position:pose.position.clone(),direction:pose.direction,range,radius:.1,damage:w.balance.damage,weapon:data,isRayPulse:true,validate:()=>{try{return !rig.safety.muzzleBlocked(muzzle,muzzleSafetyOptions(ship,w,muzzle,.1,range));}catch(e){rig.safe=false;rig.reason='포구 안전 검사 오류';console.error(e);return false;}},onResolved:hit=>{ray.displayLength=hit?pose.position.distanceTo(hit):ray.length;if(hit)fx.position.copy(hit);}});}}}}
   for(const ship of ships){const rig=rigs.get(ship.id);if(!rig)continue;for(const w of rig.weapons){const data=w.combatState;if(data.aimYaw===undefined)continue;const approach=(a,b,rate)=>a+THREE.MathUtils.clamp(b-a,-rate*dt,rate*dt);data.yaw=approach(data.yaw,data.aimYaw,w.settings.yawSpeed??35);data.pitch=THREE.MathUtils.clamp(approach(data.pitch,data.aimPitch,w.settings.pitchSpeed??35),...pitchRange({...w,yaw:data.yaw}));w.yaw=data.yaw;w.pitch=data.pitch;applyPose(w);}}
   // Invalid targets are cleared each fixed tick; full reassignment remains at 5 Hz.
   const aliveById=new Map(ships.map(ship=>[ship.id,ship])),teamLookup=new Map(state.fleets.map(f=>[f.id,f.team]));
@@ -48,11 +68,15 @@ function battleCombat(state,ships,dt,index){
       }
       return {weapon:w,yaw,pitch};
     }).filter(p=>Math.abs(p.yaw-p.weapon.yaw)>1e-9||Math.abs(p.pitch-p.weapon.pitch)>1e-9);
-    try{approximateMoveBatch(rig,proposals);for(const w of rig.weapons){w.combatState.aimYaw=w.yaw;w.combatState.aimPitch=w.pitch;w.yaw=w.combatState.yaw;w.pitch=w.combatState.pitch;applyPose(w);}rig.view.updateWorldMatrix(true,true);}catch(e){rig.safe=false;rig.reason='포탑 근사 검사 오류';console.error(e);continue;}
+    const synchronized=synchronizeBroadsideProposals(rig.weapons,proposals);
+    try{approximateMoveBatch(rig,proposals);for(const group of synchronized){if(group.some(({weapon})=>Math.abs(weapon.yaw-group[0].weapon.yaw)>1e-7))for(const previous of group){previous.weapon.yaw=previous.yaw;applyPose(previous.weapon);}}for(const w of rig.weapons){w.combatState.aimYaw=w.yaw;w.combatState.aimPitch=w.pitch;w.yaw=w.combatState.yaw;w.pitch=w.combatState.pitch;applyPose(w);}rig.view.updateWorldMatrix(true,true);}catch(e){rig.safe=false;rig.reason='포탑 근사 검사 오류';console.error(e);continue;}
     for(const w of rig.weapons){if(!w.target||w.combatState.cooldown>0||w.combatState.activeRays?.size)continue;for(let muzzleIndex=0;muzzleIndex<w.muzzleNodes.length;muzzleIndex++){const muzzle=w.muzzleNodes[muzzleIndex],pose=muzzlePoseFromData(w.muzzleChains[muzzleIndex],w,ship.position,ship.rotation),origin=pose.position,dir=pose.direction,toward=w.target.position.clone().sub(origin),range=toward.length();if(range<1e-6||range>(w.balance?.range??CONFIG.weaponRange)||dir.dot(toward.normalize())<.995)continue;
+      // BOLT04 enters the game with the additional ships; its 0.075-wide
+      // visual corresponds to a 0.0375 radius for both safety and hits.
+      const radius=attackRadiusFor(w.balance?.id);
       // Defer the expensive own-mesh safety check until the broad phase finds an enemy first hit.
-      const validate=()=>{if(!rig.safe)return false;try{const clear=!rig.safety.muzzleBlocked(muzzle,{radius:.1,range});if(!clear){w.combatState.blockReason='OWN_BLOCK';w.combatState.blockedSince??=state.time;}return clear;}catch(e){rig.safe=false;rig.reason='포구 안전 검사 오류';console.error(e);return false;}};
-      shots.push({ownerShipId:ship.id,muzzleId:muzzle.name,team:fleet.team,visualType:w.balance?.id,position:origin.clone(),direction:dir,range,radius:.1,damage:w.balance?.damage??20,weapon:w.combatState,validate,onHit:w.balance?.effect==='RAY'?()=>{const d=w.combatState;d.activeRays??=new Map();d.activeRays.set(muzzleIndex,{endTick:tick+w.balance.durationTicks,nextTick:tick+w.balance.intervalTicks,length:range});}:null});
+      const validate=()=>{if(!rig.safe)return false;try{const clear=!rig.safety.muzzleBlocked(muzzle,muzzleSafetyOptions(ship,w,muzzle,radius,range));if(!clear){w.combatState.blockReason='OWN_BLOCK';w.combatState.blockedSince??=state.time;}return clear;}catch(e){rig.safe=false;rig.reason='포구 안전 검사 오류';console.error(e);return false;}};
+      shots.push({ownerShipId:ship.id,muzzleId:muzzle.name,team:fleet.team,visualType:w.balance?.id,position:origin.clone(),direction:dir,range,radius,damage:w.balance?.damage??20,weapon:w.combatState,validate,onHit:w.balance?.effect==='RAY'?()=>{const d=w.combatState;d.activeRays??=new Map();d.activeRays.set(muzzleIndex,{endTick:tick+w.balance.durationTicks,nextTick:tick+w.balance.intervalTicks,length:range});}:null});
     }}
   }return shots;
 }

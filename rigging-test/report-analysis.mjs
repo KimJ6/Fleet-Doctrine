@@ -19,6 +19,6 @@ for(const m of r.models){
  if(!hits.length)rows.push('','- 현재 공격 조건에서 차단 없음. 다른 자세와 공격 폭은 별도 검사 대상.');
  else rows.push('',...hits.map(f=>'- `'+f.muzzle+'` → `'+f.blocked.part+'` ('+f.blocked.type+')'));
 }
-rows.push('','## 검증 상태','','단위 회귀 10개 그룹과 실제 Edge의 10종 로딩·분석 해시 일치·이동/발사 이벤트·검수 모드 검사를 수행했다. 접합부의 개별 시각 승인, 닫힌 검사 형상의 확보, 표본 사이의 연속 간섭 검증과 대규모 함대 프레임 성능은 미완료다. 모델 FBX는 변경하지 않았다.','');
+rows.push('','## 검증 상태','','이 보고서는 현재 FBX의 표본 분석 결과이며 브라우저 실행이나 개별 접합부 검수를 인증하지 않는다. 닫힌 검사 형상의 확보, 표본 사이의 연속 간섭 검증과 대규모 함대 프레임 성능은 미완료다. 분석 과정에서 모델 FBX는 변경하지 않았다.','');
 await writeFile(new URL('./rig-analysis.md',import.meta.url),rows.join('\n'));
 console.log('Wrote rig-analysis.md');
