@@ -13,7 +13,7 @@ for(const spec of baseline.shipSpecs.values())if(spec.enabled)assert.ok(baseline
 assert.equal(baseline.ship.maneuver.max_vertical_speed,baseline.ship.forward_speed*.5);assert.equal(baseline.ship.maneuver.brake_deceleration,baseline.ship.forward_speed*2);
 const expectBad=(name,value,pattern)=>assert.throws(()=>balance.validateBalanceTables(read({...texts,[name]:value}),1/60),pattern);
 expectBad('ships',texts.ships.replace('LC01,','LC01X,'),/함선 설정 오류|참조|LC01/);
-assert.equal(baseline.ship.maneuver.max_yaw_rate,1.6);
+assert.equal(baseline.ship.maneuver.max_yaw_rate,balance.MANEUVER_CONFIG.yawRate);
 expectBad('weapon_types',texts.weapon_types.replace('BOLT01,','BOLT02,'),/중복/);
 expectBad('game_rules',texts.game_rules.replace('victory_score,1000','victory_score,-1'),/값 오류/);
 const ray=texts.weapon_types.replace('RAY,5,10,48,3,0.2','RAY,5,10,48,3,0.21');

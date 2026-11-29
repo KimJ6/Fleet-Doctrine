@@ -160,3 +160,16 @@ console.log('PASS D04 fixed muzzle allowance for bolt and ray; other ship exclud
   console.log('PASS actual LC01 rig samples, muzzle transforms, own-mesh safety and friendly blocking');
 }
 
+
+{
+ const pivot=new T.Object3D(),barrel=new T.Object3D(),muzzle=new T.Object3D(),view=new T.Group();view.add(pivot);pivot.add(barrel);barrel.add(muzzle);
+ const data={id:'return-test',yaw:24,pitch:12,aimYaw:24,aimPitch:12,cooldown:0},weapon={key:'LC01_W01',pivot,barrels:[barrel],restTurret:new T.Quaternion(),restBarrels:[new T.Quaternion()],yaw:24,pitch:12,muzzleNodes:[muzzle],muzzleChains:[{rootScale:new T.Vector3(1,1,1),parts:[]}],combatState:data,settings:{yaw:[-90,90],pitch:[-45,45],yawAxis:'y',pitchAxis:'x',pitchSign:1},balance:{range:20,damage:1}};
+ const owner={id:'return-owner',fleetId:'A',alive:true,position:new T.Vector3(),rotation:new T.Quaternion()},enemy={id:'return-enemy',fleetId:'B',alive:true,hp:100,position:new T.Vector3(0,0,10),rotation:new T.Quaternion()},world={time:0,fleets:[{id:'A',team:'ALLY',ships:[owner],encounter:{}},{id:'B',team:'ENEMY',ships:[enemy],encounter:{}}]};let visible=false,checks=0;
+ const run=createBattleCombat({rigs:new Map([[owner.id,{safe:true,view,weapons:[weapon],safety:{muzzleBlocked:()=>null}}]]),balance:{maxRange:20},approximateMoveBatch:(_rig,proposals)=>{checks++;for(const p of proposals){p.weapon.yaw=p.yaw;p.weapon.pitch=p.pitch;}}});
+ const index={query:()=>visible?[enemy]:[]};
+ for(let tick=0;tick<=288;tick++){world.time=tick/60;run(world,[owner,enemy],1/60,index);}assert.equal(data.yaw,24);assert.equal(data.pitch,12);
+ for(let tick=289;tick<=480;tick++){world.time=tick/60;run(world,[owner,enemy],1/60,index);}assert(Math.abs(data.yaw)<.02&&Math.abs(data.pitch)<.02);const atRest=checks;
+ for(let tick=481;tick<=540;tick++){world.time=tick/60;run(world,[owner,enemy],1/60,index);}assert.equal(checks,atRest);
+ visible=true;world.time=9.2;run(world,[owner,enemy],1/60,index);assert.equal(data.returning,false);assert.equal(data.targetId,enemy.id);
+ console.log('PASS noncombat turret grace, return, rest and reacquisition');
+}
