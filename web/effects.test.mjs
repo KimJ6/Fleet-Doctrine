@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runtime} from '../rigging-test/node-runtime.mjs';
-const rt=await runtime(),T=rt.THREE,impact=await readFile(new URL('./impact-effects.js',import.meta.url),'utf8'),impactURL='data:text/javascript;base64,'+Buffer.from(impact.replace("from 'three'",`from '${rt.threeURL}'`)).toString('base64'),source=(await readFile(new URL('./effects.js',import.meta.url),'utf8')).replace('./impact-effects.js?v=impact-20261129a',impactURL),{createEffects}=await rt.module(source);
+const rt=await runtime(),T=rt.THREE,impact=await readFile(new URL('./impact-effects.js',import.meta.url),'utf8'),impactURL='data:text/javascript;base64,'+Buffer.from(impact.replace("from 'three'",`from '${rt.threeURL}'`)).toString('base64'),source=(await readFile(new URL('./effects.js',import.meta.url),'utf8')).replace(/\.\/impact-effects\.js\?v=[\w-]+/,impactURL),{createEffects}=await rt.module(source);
 let handler;window.addEventListener=(type,fn)=>{if(type==='pagehide')handler=fn;};
 const scene=new T.Scene(),view=new T.Group(),node=new T.Object3D();node.name='engine';view.add(node);scene.add(view);
 const ship={id:'ship',alive:true,position:new T.Vector3(),rotation:new T.Quaternion(),velocity:new T.Vector3(0,0,5),forwardSpeed:5},state={time:0,fleets:[{ships:[ship]}],fxRequests:[],rayEffects:[]},rigs=new Map([['ship',{view,engines:[node]}]]),camera=new T.PerspectiveCamera(),fx=createEffects({state,scene,rigs,CONFIG:{dt:1/60},getActiveCamera:()=>camera});
@@ -9,10 +9,27 @@ ship.colliderProfile={hitBroadRadius:1.2};
 const attack={weaponType:'BOLT03',origin:new T.Vector3(0,0,4),impact:new T.Vector3(0,0,1),direction:new T.Vector3(0,0,-1)};
 state.onCombatVisual({ship,attacks:[{attack,shieldAbsorbed:5,hpDamage:2,shieldBroken:true}]});fx.updateVisualEffects();
 assert.equal(fx.impactEffects.stats().shields,1);assert.equal(fx.impactEffects.stats().impacts,1);
-const meshes=scene.children.filter(x=>x.isMesh&&x.geometry.isInstancedBufferGeometry);assert.equal(meshes.length,2);
+const meshes=scene.children.filter(x=>x.isMesh&&x.geometry.isInstancedBufferGeometry);assert.equal(meshes.length,3);
 assert.equal(meshes[0].geometry.instanceCount,1);assert.equal(meshes[1].geometry.instanceCount,1);
 assert(Math.abs(meshes[0].geometry.attributes.i_shape.getX(0)-1.2)<1e-6);
+assert(Math.abs(meshes[0].geometry.attributes.i_params.getZ(0)-T.MathUtils.degToRad(31.5*1.2))<1e-6);
 state.time=1;fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().shields,0);assert.equal(fx.impactEffects.stats().impacts,0);state.time=0;
+// Bolt damage is scheduled by attack ID and follows the moving target until arrival.
+state.phase='RUNNING';const bolt={...attack,id:7,weaponType:'BOLT01'};
+state.fxRequests.push({id:7,tickTime:0,type:'BOLT01',team:'ALLY',origin:bolt.origin.clone(),impact:bolt.impact.clone()});
+state.onCombatVisual({ship,attacks:[{attack:bolt,shieldAbsorbed:0,hpDamage:2}]});fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,0);
+ship.position.x=3;state.time=.64;fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,0);
+state.phase='PREPARATION';fx.updateVisualEffects(.02,true);assert.equal(fx.impactEffects.stats().impacts,0);fx.updateVisualEffects(.02,false);assert.equal(fx.impactEffects.stats().impacts,1);assert(Math.abs(meshes[1].geometry.attributes.i_center.getX(0)-3)<1e-6);
+fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,1);
+fx.updateVisualEffects(.2,false);assert.equal(fx.impactEffects.stats().impacts,0);state.phase='RUNNING';state.time=1;
+// Repeated pulses retain a single contact slot and fade after the session ends.
+const rayContact={...attack,weaponType:'RAY01',rayActivationId:'session',rayInterval:.2,ownerShipId:'source'};
+state.onCombatVisual({ship,attacks:[{attack:rayContact,shieldAbsorbed:2,hpDamage:0}]});
+state.rayEffects=[{id:'r',sessionId:'session',origin:rayContact.origin,position:rayContact.impact}];fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().rays,1);
+state.time=1.2;state.onCombatVisual({ship,attacks:[{attack:rayContact,shieldAbsorbed:0,hpDamage:2}]});fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().shields,0);assert.equal(fx.impactEffects.stats().impacts,1);
+state.time=1.3;state.onCombatVisual({ship,attacks:[{attack:rayContact,shieldAbsorbed:0,hpDamage:2}]});fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,1);
+state.phase='PREPARATION';state.rayEffects=[];fx.updateVisualEffects(.11,false);fx.updateVisualEffects(.11,false);assert.equal(fx.impactEffects.stats().rays,0);
+state.time=0;state.phase='RUNNING';ship.position.x=0;
 fx.sampleEngineEffects();const trail=scene.children.find(x=>x.type==='Line');assert.ok(trail);let disposed=0;trail.geometry.addEventListener('dispose',()=>disposed++);
 handler({persisted:true});assert.equal(disposed,0);assert.ok(scene.children.includes(trail));
 ship.alive=false;state.time=2;fx.sampleEngineEffects();assert.equal(disposed,1);assert.ok(!scene.children.includes(trail));

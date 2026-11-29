@@ -6,7 +6,7 @@ const spatial=url(await read('spatial-index.js')),hit=url(await read('hit-resolu
 const scoring=url((await read('scoring.js')).replace("from 'three'","from '"+rt.threeURL+"'"));
 const sim=url((await read('simulation.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace('./spatial-index.js?v=compound-20261129b',spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace('./economy.js?v=fleet-20261129k',economy).replace('./scoring.js?v=refactor-20261127c',scoring));
 const rig=url((await readFile(new URL('../rigging-test/rig-control.js',import.meta.url),'utf8')).replace("from 'three'","from '"+rt.threeURL+"'"));
-const weaponSource=(await read('weapon-combat.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace('./simulation.js?v=compound-20261129b',sim).replace('../rigging-test/rig-control.js',rig);
+const weaponSource=(await read('weapon-combat.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace(/\.\/simulation\.js\?v=[\w-]+/,sim).replace('../rigging-test/rig-control.js',rig);
 const {createBattleCombat,synchronizeBroadsideProposals,attackRadiusFor}=await import(url(weaponSource));
 assert.equal(attackRadiusFor('BOLT04'),.0375);assert.equal(attackRadiusFor('BOLT03'),.1);assert.equal(attackRadiusFor('RAY01'),.1);
 {
@@ -23,6 +23,16 @@ const state={time:0,fleets:[{id:'A',team:'ALLY',ships:[ship],encounter:{}}]},run
 for(let tick=0;tick<=12;tick++){state.time=tick/60;const shots=run(state,[ship],1/60,index);if(shots.length){pulses.push(tick);assert.equal(shots[0].isRayPulse,true);assert.equal(shots[0].damage,5);assert.equal(shots[0].validate(),true);}}
 assert.deepEqual(pulses,[3,6,9]);assert.equal(data.activeRays.size,0);
 console.log('PASS active ray emits at ticks 3, 6, 9 and stops at 12');
+{
+ const node=new T.Object3D();node.name='ray-muzzle';const view=new T.Group();view.add(node);
+ const data={id:'ray-gun',yaw:0,pitch:0,cooldown:0},weapon={key:'fixed',pivot:null,barrels:[],muzzleNodes:[node],muzzleChains:[{rootScale:new T.Vector3(1,1,1),parts:[]}],combatState:data,settings:{yaw:[-180,180],pitch:[0,45]},balance:{id:'RAY01',effect:'RAY',range:20,damage:5,intervalTicks:1,durationTicks:20}};
+ const owner={id:'ray-owner',fleetId:'A',alive:true,position:new T.Vector3(),rotation:new T.Quaternion()},target={id:'ray-target',fleetId:'B',alive:true,hp:100,position:new T.Vector3(0,0,10),rotation:new T.Quaternion()};
+ const rigs=new Map([[owner.id,{safe:true,view,weapons:[weapon],safety:{muzzleBlocked:()=>null}}]]),state={time:0,fleets:[{id:'A',team:'ALLY',ships:[owner],encounter:{}},{id:'B',team:'ENEMY',ships:[target],encounter:{}}]},run=createBattleCombat({rigs,balance:{maxRange:20},approximateMoveBatch:()=>{}}),index={query:()=>[target]};
+ const initial=run(state,[owner,target],1/60,index);assert.equal(initial.length,1);assert.equal(initial[0].range,40);initial[0].onHit(new T.Vector3(0,0,9));assert.equal(data.activeRays.get(0).traceRange,40);
+ target.position.z=30;state.time=1/60;const pulse=run(state,[owner,target],1/60,index);assert.equal(pulse.length,1);assert.equal(pulse[0].range,40);assert.equal(pulse[0].rayActivationId,initial[0].rayActivationId);
+ data.activeRays.clear();data.cooldown=0;state.time=.2;assert.equal(run(state,[owner,target],1/60,index).length,0,'outside activation range cannot start a new ray');
+ console.log('PASS ray activation range and doubled initial and pulse trace');
+}
 
 // Only the six D04 fixed muzzles receive the short exit allowance, for both
 // initial shots and active ray pulses; projectile radius itself stays intact.

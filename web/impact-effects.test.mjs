@@ -7,7 +7,7 @@ const spatial=data(await read('spatial-index.js')),hit=data(await read('hit-reso
 const score=data((await read('scoring.js')).replace("from 'three'",`from '${rt.threeURL}'`));
 const simulation=(await read('simulation.js')).replace('./spatial-index.js?v=compound-20261129b',spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace('./economy.js?v=fleet-20261129k',economy).replace('./scoring.js?v=refactor-20261127c',score)+'\nexport {combatTick};';
 const game=await rt.module(simulation),impactURL=data((await read('impact-effects.js')).replace("from 'three'",`from '${rt.threeURL}'`));
-const effectsSource=(await read('effects.js')).replace('./impact-effects.js?v=death-20261129a',impactURL),{createEffects}=await rt.module(effectsSource);
+const effectsSource=(await read('effects.js')).replace(/\.\/impact-effects\.js\?v=[\w-]+/,impactURL),{createEffects}=await rt.module(effectsSource);
 window.addEventListener=()=>{};
 const makeShip=(id,x,fleet)=>({id,fleetId:fleet,shipType:'LC01',alive:true,hp:10,shield:0,position:new T.Vector3(x,0,0),rotation:new T.Quaternion(),velocity:new T.Vector3(),collisionRadius:1,colliderProfile:{hitBroadRadius:1,boxes:[[-.5,-.5,-.5,.5,.5,.5]]}});
 const owner=makeShip('owner',0,'A'),target=makeShip('target',5,'B'),view=new T.Group();view.add(new T.Mesh(new T.BoxGeometry(2,1,1),new T.MeshBasicMaterial()));

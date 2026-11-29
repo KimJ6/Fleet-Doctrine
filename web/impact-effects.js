@@ -2,11 +2,11 @@ import * as THREE from 'three';
 
 // Diameters are world-space; the shield radius comes from the collider profile.
 const profiles={
-  BOLT01:{angle:12,duration:.22,shieldAlpha:.28,diameter:.16,impactDuration:.14,impactAlpha:.85,ring:0},
-  BOLT02:{angle:16,duration:.25,shieldAlpha:.32,diameter:.22,impactDuration:.17,impactAlpha:.88,ring:0},
-  BOLT03:{angle:21,duration:.28,shieldAlpha:.36,diameter:.30,impactDuration:.20,impactAlpha:.92,ring:1.30},
-  BOLT04:{angle:27,duration:.32,shieldAlpha:.40,diameter:.40,impactDuration:.24,impactAlpha:.95,ring:1.45},
-  RAY:{angle:14,duration:.25,shieldAlpha:.30,diameter:.18,impactDuration:.17,impactAlpha:.75,ring:0}
+  BOLT01:{angle:18,duration:.22,shieldAlpha:.28,diameter:.16,impactDuration:.14,impactAlpha:.85,ring:0},
+  BOLT02:{angle:24,duration:.25,shieldAlpha:.32,diameter:.22,impactDuration:.17,impactAlpha:.88,ring:0},
+  BOLT03:{angle:31.5,duration:.28,shieldAlpha:.36,diameter:.30,impactDuration:.20,impactAlpha:.92,ring:1.30},
+  BOLT04:{angle:40.5,duration:.32,shieldAlpha:.40,diameter:.40,impactDuration:.24,impactAlpha:.95,ring:1.45},
+  RAY:{angle:21,duration:.25,shieldAlpha:.30,diameter:.18,impactDuration:.17,impactAlpha:.75,ring:0}
 };
 const color=value=>new THREE.Color(value);
 const common={transparent:true,depthTest:true,depthWrite:false};
@@ -24,8 +24,8 @@ function batch(scene,geometry,material,capacity){
   for(const [name,attribute] of Object.entries(attributes)){attribute.setUsage(THREE.DynamicDrawUsage);geometry.setAttribute('i_'+name,attribute);}
   const mesh=new THREE.Mesh(geometry,material);mesh.frustumCulled=false;geometry.instanceCount=0;scene.add(mesh);
   const slots=Array.from({length:capacity},()=>({center:new THREE.Vector3(),rotation:new THREE.Quaternion(),local:new THREE.Vector3(),ship:null,start:0,duration:0,a:0,b:0,c:0,d:0}));
-  let count=0;
-  return {mesh,geometry,material,slots,get count(){return count;},allocate(){return count<capacity?slots[count++]:null;},remove(i){const last=--count,old=slots[i];slots[i]=slots[last];slots[last]=old;old.ship=null;},upload(){
+  let count=0,dirty=true;
+  return {mesh,geometry,material,slots,get count(){return count;},markDirty(){dirty=true;},allocate(){if(count>=capacity)return null;dirty=true;return slots[count++];},remove(i){dirty=true;const last=--count,old=slots[i];slots[i]=slots[last];slots[last]=old;old.ship=null;},upload(){if(!dirty)return;dirty=false;
     for(let i=0;i<count;i++){const x=slots[i];attributes.center.setXYZ(i,x.center.x,x.center.y,x.center.z);attributes.rotation.setXYZW(i,x.rotation.x,x.rotation.y,x.rotation.z,x.rotation.w);attributes.params.setXYZW(i,x.start,x.duration,x.a,x.b);attributes.shape.setXY(i,x.c,x.d);}
     for(const a of Object.values(attributes))a.needsUpdate=true;geometry.instanceCount=count;mesh.visible=count>0;
   },dispose(){scene.remove(mesh);geometry.dispose();material.dispose();}};
@@ -35,9 +35,9 @@ const shieldVertex=`
 attribute vec3 i_center; attribute vec4 i_rotation; attribute vec4 i_params; attribute vec2 i_shape;
 uniform float uTime; varying float vRadial; varying float vAlpha;
 vec3 rotateQ(vec4 q,vec3 v){return v+2.0*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
-void main(){float u=clamp((uTime-i_params.x)/i_params.y,0.0,1.0);float angle=position.x*i_params.z*(0.25+0.75*(1.0-pow(1.0-u,3.0)));
+void main(){float u=clamp((uTime-i_params.x)/(i_shape.y>0.0?.12:i_params.y),0.0,1.0);float angle=position.x*i_params.z*(0.25+0.75*(1.0-pow(1.0-u,3.0)));
 vec3 local=vec3(sin(angle)*position.y,sin(angle)*position.z,cos(angle));
-vec3 p=i_center+rotateQ(i_rotation,local)*i_shape.x; vRadial=position.x;vAlpha=i_params.w*pow(1.0-u,2.0);
+vec3 p=i_center+rotateQ(i_rotation,local)*i_shape.x; vRadial=position.x;vAlpha=i_params.w*(i_shape.y>0.0?1.0:pow(1.0-u,2.0));
 gl_Position=projectionMatrix*viewMatrix*vec4(p,1.0);}`;
 const shieldFragment=`
 uniform vec3 centerColor;uniform vec3 bodyColor;uniform vec3 edgeColor;varying float vRadial;varying float vAlpha;
@@ -49,7 +49,7 @@ float a=vAlpha*(1.0-smoothstep(0.55,1.0,vRadial));gl_FragColor=vec4(c,a);
 const impactVertex=`
 attribute vec3 i_center;attribute vec4 i_params;attribute vec2 i_shape;uniform float uTime;
 varying vec2 vPoint;varying float vU;varying vec4 vParams;varying vec2 vShape;
-void main(){vU=clamp((uTime-i_params.x)/i_params.y,0.0,1.0);vParams=i_params;vShape=i_shape;
+void main(){vU=i_shape.y>0.0?.2:clamp((uTime-i_params.x)/i_params.y,0.0,1.0);vParams=i_params;vShape=i_shape;
 float extent=i_params.z*max(1.05,i_shape.x+0.08);vPoint=position.xy*extent;
 vec4 view=modelViewMatrix*vec4(i_center,1.0);view.xy+=position.xy*extent;gl_Position=projectionMatrix*view;}`;
 const impactFragment=`
@@ -57,7 +57,7 @@ uniform vec3 coreColor;uniform vec3 innerColor;uniform vec3 outerColor;uniform v
 varying vec2 vPoint;varying float vU;varying vec4 vParams;varying vec2 vShape;
 float disk(float r,float radius,float aa){return 1.0-smoothstep(radius-aa,radius+aa,r);}
 void main(){float R=vParams.z,u=vU,r=length(vPoint),aa=max(fwidth(r),R*0.015);
-float coreR=.45*R*min(1.0,.5+5.0*u),coreA=max(0.0,1.0-u/.4);
+float coreR=.45*R*min(1.0,.5+5.0*u),coreA=max(0.0,1.0-u/.4)*(vShape.y>0.0?vShape.y:1.0);
 float bodyR=R*(.25+.75*min(1.0,u/.5)),bodyA=vParams.w*pow(1.0-u,.8);
 float v=clamp((u-.1)/.9,0.0,1.0),ringR=R*(.35+(vShape.x-.35)*v);
 float width=R*mix(.06,.015,v),ringA=vShape.x>0.0&&u>=.1?.35*pow(1.0-v,2.0):0.0;
@@ -77,7 +77,7 @@ const deathVertex=impactVertex
   .replace('uniform float uTime;', 'uniform float uTime; uniform float uNear; uniform float uOrthographic;')
   .replace('float extent=i_params.z*max(1.05,i_shape.x+0.08);','float extent=i_params.z*1.86;')
   .replace('view.xy+=position.xy*extent;', 'vec3 towardCamera=uOrthographic>0.5?vec3(0.0,0.0,1.0):normalize(-view.xyz); float safeOffset=max(0.0,(-uNear-0.01-view.z)/max(towardCamera.z,0.0001)); view.xyz+=towardCamera*min(i_params.z+0.01,safeOffset); view.xy+=position.xy*extent;');
-const deathFragment=impactFragment
+const deathFragment=impactFragment.replace('*(vShape.y>0.0?vShape.y:1.0)','')
   .replace('float coreR=.45*R*min(1.0,.5+5.0*u),coreA=max(0.0,1.0-u/.4);\nfloat bodyR=R*(.25+.75*min(1.0,u/.5)),bodyA=vParams.w*pow(1.0-u,.8);\nfloat v=clamp((u-.1)/.9,0.0,1.0),ringR=R*(.35+(vShape.x-.35)*v);\nfloat width=R*mix(.06,.015,v),ringA=vShape.x>0.0&&u>=.1?.35*pow(1.0-v,2.0):0.0;',
   'float age=u*.85, p=clamp(age/.12,0.0,1.0);\nfloat bodyR=1.25*R*(.15+.85*(1.0-pow(1.0-p,3.0))),bodyA=age<=.12?1.0:pow(clamp(1.0-(age-.12)/.63,0.0,1.0),.8);\nfloat coreR=.55*1.25*R*(.3+.7*min(1.0,age/.08)),coreA=age<=.12?1.0:clamp(1.0-(age-.12)/.13,0.0,1.0);\nfloat v=clamp((age-.07)/.78,0.0,1.0),ringR=R*mix(.35,1.8,v);\nfloat width=R*mix(.045,.012,v),ringA=age<.07?0.0:.40*pow(1.0-v,2.0);');
 
@@ -87,7 +87,7 @@ export function createImpactEffects({scene,rigs=new Map(),getActiveCamera=()=>nu
   const deathMaterial=new THREE.ShaderMaterial({...common,uniforms:{...impactMaterial.uniforms,uNear:{value:.1},uOrthographic:{value:0}},vertexShader:deathVertex,fragmentShader:deathFragment});
   const shields=batch(scene,capGeometry(),shieldMaterial,256),impacts=batch(scene,quadGeometry(),impactMaterial,512),deaths=batch(scene,quadGeometry(),deathMaterial,128);
   const shieldByShip=new Map(),v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3(),inverse=new THREE.Quaternion(),orientation=new THREE.Quaternion(),axis=new THREE.Vector3(0,0,1);
-  const deathByShip=new Map(),handledDeaths=new WeakSet(),visualBox=new THREE.Box3();
+  const deathByShip=new Map(),handledDeaths=new WeakSet(),visualBox=new THREE.Box3(),raySlots=new Map();
   let dropped=0,merged=0;
   function forget(slot){const list=shieldByShip.get(slot.ship);if(!list)return;const i=list.indexOf(slot);if(i>=0)list.splice(i,1);if(!list.length)shieldByShip.delete(slot.ship);}
   function localShieldDirection(ship,attack,radius,out){
@@ -98,29 +98,45 @@ export function createImpactEffects({scene,rigs=new Map(),getActiveCamera=()=>nu
     out.normalize().applyQuaternion(inverse.copy(ship.rotation).invert());return true;
   }
   function addShield(ship,attack,profile,broken,now){
-    const radius=ship.colliderProfile?.hitBroadRadius;if(!Number.isFinite(radius)||radius<=0||!localShieldDirection(ship,attack,radius,v2))return;
-    let list=shieldByShip.get(ship),slot=null;if(list){let best=Math.cos(20*Math.PI/180);for(const s of list){const dot=s.local.dot(v2);if(now-s.start<=.06&&dot>=best){best=dot;slot=s;}}}
-    if(slot)merged++;else if(list?.length>=3){slot=list.reduce((a,b)=>a.start<=b.start?a:b);merged++;}else{slot=shields.allocate();if(!slot){dropped++;return;}if(!list){list=[];shieldByShip.set(ship,list);}list.push(slot);}
-    slot.ship=ship;slot.local.copy(v2);slot.start=now;slot.duration=profile.duration;slot.a=THREE.MathUtils.degToRad(Math.min(35,profile.angle*(broken?1.2:1)));slot.b=Math.min(.5,profile.shieldAlpha*(broken?1.15:1));slot.c=radius;slot.d=0;
+    const radius=ship.colliderProfile?.hitBroadRadius;if(!Number.isFinite(radius)||radius<=0||!(attack.shieldLocal?(v2.copy(attack.shieldLocal),true):localShieldDirection(ship,attack,radius,v2)))return null;
+    let list=shieldByShip.get(ship),slot=null;if(list){let best=Math.cos(20*Math.PI/180);for(const s of list){const dot=s.local.dot(v2);if(!s.rayId&&now-s.start<=.06&&dot>=best){best=dot;slot=s;}}}
+    if(slot)merged++;else if(list?.length>=3){slot=list.filter(s=>!s.rayId).reduce((a,b)=>!a||b.start<a.start?b:a,null);if(!slot){dropped++;return null;}merged++;}else{slot=shields.allocate();if(!slot){dropped++;return null;}if(!list){list=[];shieldByShip.set(ship,list);}list.push(slot);}
+    slot.rayId=null;slot.ship=ship;slot.local.copy(v2);slot.start=now;slot.duration=profile.duration;slot.a=THREE.MathUtils.degToRad(Math.min(50,profile.angle*(broken?1.2:1)));slot.b=Math.min(.5,profile.shieldAlpha*(broken?1.15:1));slot.c=radius;slot.d=0;return slot;
   }
-  function addImpact(attack,profile,now){const slot=impacts.allocate();if(!slot){dropped++;return;}slot.center.copy(attack.impact);slot.start=now;slot.duration=profile.impactDuration;slot.a=profile.diameter/2;slot.b=profile.impactAlpha;slot.c=profile.ring;slot.d=0;}
+  function addImpact(attack,profile,now){const slot=impacts.allocate();if(!slot){dropped++;return null;}slot.rayId=null;slot.ship=null;slot.center.copy(attack.impact);slot.start=now;slot.duration=profile.impactDuration;slot.a=profile.diameter/2;slot.b=profile.impactAlpha;slot.c=profile.ring;slot.d=0;return slot;}
   function addDeath(ship,now){
     if(handledDeaths.has(ship))return;handledDeaths.add(ship);
+    for(const [id,session] of raySlots)if(session.ship===ship||session.ownerShipId===ship.id)removeRay(id);
     for(let i=shields.count-1;i>=0;i--)if(shields.slots[i].ship===ship){forget(shields.slots[i]);shields.remove(i);}
     const radius=ship.colliderProfile?.hitBroadRadius;if(!Number.isFinite(radius)||radius<=0)return;
     let visualRadius=0;const view=rigs.get(ship.id)?.view;
     if(view){view.position.copy(ship.position);view.quaternion.copy(ship.rotation);view.updateWorldMatrix(true,true);visualBox.setFromObject(view);if(!visualBox.isEmpty())for(const x of [visualBox.min.x,visualBox.max.x])for(const y of [visualBox.min.y,visualBox.max.y])for(const z of [visualBox.min.z,visualBox.max.z])visualRadius=Math.max(visualRadius,Math.hypot(x-ship.position.x,y-ship.position.y,z-ship.position.z));}
     const slot=deaths.allocate();if(!slot){dropped++;return;}slot.ship=ship;slot.center.copy(ship.position);slot.rotation.copy(ship.rotation);slot.start=now;slot.duration=.85;slot.a=Math.max(radius,visualRadius);slot.b=1;slot.c=1.8;slot.d=0;slot.hidden=false;deathByShip.set(ship,slot);
   }
-  function consume(event,now){if(!Number.isFinite(now))return;if(event.destroyedThisTick){addDeath(event.ship,now);return;}for(const item of event.attacks){const attack=item.attack,key=attack.weaponType?.startsWith('RAY')?'RAY':attack.weaponType,profile=profiles[key]||profiles.BOLT01;if(item.shieldAbsorbed>0)addShield(event.ship,attack,profile,item.shieldBroken,now);if(item.hpDamage>0)addImpact(attack,profile,now);}}
+  function removeRay(id){const session=raySlots.get(id);if(!session)return;raySlots.delete(id);const pool=session.kind==='shield'?shields:impacts,index=pool.slots.indexOf(session.slot);if(index<0||index>=pool.count)return;if(session.kind==='shield')forget(session.slot);pool.remove(index);}
+  function stopRay(id,now){const session=raySlots.get(id);if(session&&session.fadeStart===null)session.fadeStart=now;}
+  function updateRay(ship,item,now){const attack=item.attack,id=attack.rayActivationId,kind=item.hpDamage>0?'impact':item.shieldAbsorbed>0?'shield':null;if(!id||!kind)return;
+    let session=raySlots.get(id);if(session&&(session.ship!==ship||session.kind!==kind)){removeRay(id);session=null;}
+    if(!session){const slot=kind==='shield'?addShield(ship,attack,profiles.RAY,item.shieldBroken,now):addImpact(attack,profiles.RAY,now);if(!slot)return;slot.rayId=id;slot.d=1;session={slot,kind,ship,ownerShipId:attack.ownerShipId,seen:false,fadeStart:null,last:now,interval:attack.rayInterval??.2};raySlots.set(id,session);}
+    session.last=now;session.fadeStart=null;session.interval=attack.rayInterval??session.interval;const slot=session.slot;
+    if(kind==='shield'){const radius=ship.colliderProfile.hitBroadRadius;if(localShieldDirection(ship,attack,radius,v2))slot.local.copy(v2);slot.a=THREE.MathUtils.degToRad(Math.min(50,profiles.RAY.angle*(item.shieldBroken?1.2:1)));slot.baseAlpha=Math.min(.5,profiles.RAY.shieldAlpha*(item.shieldBroken?1.15:1));}
+    else{slot.ship=ship;slot.local.copy(attack.impact).sub(ship.position).applyQuaternion(inverse.copy(ship.rotation).invert());slot.baseAlpha=profiles.RAY.impactAlpha;}
+    slot.b=slot.baseAlpha;slot.d=1;(kind==='shield'?shields:impacts).markDirty();
+  }
+  function consume(event,now){if(!Number.isFinite(now))return;if(event.destroyedThisTick){addDeath(event.ship,now);return;}for(const item of event.attacks){const attack=item.attack,key=attack.weaponType?.startsWith('RAY')?'RAY':attack.weaponType,profile=profiles[key]||profiles.BOLT01;if(attack.rayActivationId){updateRay(event.ship,item,now);continue;}if(item.shieldAbsorbed>0)addShield(event.ship,attack,profile,item.shieldBroken,now);if(item.hpDamage>0)addImpact(attack,profile,now);}}
+  function prepareBolt(ship,item){const attack=item.attack,localImpact=attack.impact.clone().sub(ship.position).applyQuaternion(inverse.copy(ship.rotation).invert()),radius=ship.colliderProfile?.hitBroadRadius;let shieldLocal=null;if(item.shieldAbsorbed>0&&Number.isFinite(radius)&&localShieldDirection(ship,attack,radius,v2))shieldLocal=v2.clone();return {ship,item,localImpact,shieldLocal};}
+  function boltEndpoint(prepared,out){const local=prepared.shieldLocal?v0.copy(prepared.shieldLocal).multiplyScalar(prepared.ship.colliderProfile.hitBroadRadius):v0.copy(prepared.localImpact);return out.copy(local).applyQuaternion(prepared.ship.rotation).add(prepared.ship.position);}
+  function showBolt(prepared,now){if(!prepared.ship.alive)return;const item=prepared.item,attack={...item.attack,impact:prepared.localImpact.clone().applyQuaternion(prepared.ship.rotation).add(prepared.ship.position),shieldLocal:prepared.shieldLocal};consume({ship:prepared.ship,attacks:[{...item,attack}]},now);}
+  function syncRays(rays,now,forceStop=false){const active=new Map(rays.filter(ray=>ray.sessionId).map(ray=>[ray.sessionId,ray]));for(const [id,session] of raySlots){const ray=active.get(id);if(forceStop)stopRay(id,now);else if(ray){session.seen=true;if(ray.contactStatus==='miss'||ray.contactStatus==='blocked')stopRay(id,now);}else if(session.seen||now-session.last>session.interval+.15)stopRay(id,now);}}
   function update(now){time.value=now;
-    for(let i=shields.count-1;i>=0;i--){const s=shields.slots[i];if(now-s.start>=s.duration){forget(s);shields.remove(i);continue;}s.center.copy(s.ship.position);v0.copy(s.local).applyQuaternion(s.ship.rotation).normalize();orientation.setFromUnitVectors(axis,v0);s.rotation.copy(orientation);}
-    for(let i=impacts.count-1;i>=0;i--)if(now-impacts.slots[i].start>=impacts.slots[i].duration)impacts.remove(i);
+    for(const [id,session] of raySlots){if(!session.ship.alive){removeRay(id);continue;}if(session.fadeStart!==null){const fade=Math.max(0,1-(now-session.fadeStart)/.1);if(fade<=0){removeRay(id);continue;}session.slot.b=session.slot.baseAlpha*fade;session.slot.d=fade;}if(session.kind==='impact'){session.slot.center.copy(session.slot.local).applyQuaternion(session.ship.rotation).add(session.ship.position);impacts.markDirty();}}
+    for(let i=shields.count-1;i>=0;i--){const s=shields.slots[i];if(!s.rayId&&now-s.start>=s.duration){forget(s);shields.remove(i);continue;}s.center.copy(s.ship.position);v0.copy(s.local).applyQuaternion(s.ship.rotation).normalize();orientation.setFromUnitVectors(axis,v0);s.rotation.copy(orientation);}
+    for(let i=impacts.count-1;i>=0;i--)if(!impacts.slots[i].rayId&&now-impacts.slots[i].start>=impacts.slots[i].duration)impacts.remove(i);
     for(let i=deaths.count-1;i>=0;i--)if(now-deaths.slots[i].start>=deaths.slots[i].duration){deathByShip.delete(deaths.slots[i].ship);deaths.remove(i);}
     const camera=getActiveCamera();if(camera){deathMaterial.uniforms.uNear.value=camera.near;deathMaterial.uniforms.uOrthographic.value=camera.isOrthographicCamera?1:0;}
-    shields.upload();impacts.upload();deaths.upload();
+    if(shields.count)shields.markDirty();shields.upload();impacts.upload();deaths.upload();
   }
   function syncShipView(ship,view,missedFrameBefore=null){const death=deathByShip.get(ship);if(death&&missedFrameBefore!==null&&death.start<missedFrameBefore-1e-9)death.hidden=true;if(ship.alive){view.position.copy(ship.position);view.quaternion.copy(ship.rotation);view.visible=true;}else if(death&&!death.hidden&&time.value-death.start<.12){view.position.copy(death.center);view.quaternion.copy(death.rotation);view.visible=true;}else view.visible=false;}
   shields.upload();impacts.upload();deaths.upload();
-  return {consume,update,syncShipView,now:()=>time.value,stats:()=>({shields:shields.count,impacts:impacts.count,deaths:deaths.count,dropped,merged}),dispose(){shieldByShip.clear();deathByShip.clear();shields.dispose();impacts.dispose();deaths.dispose();}};
+  return {consume,prepareBolt,boltEndpoint,showBolt,syncRays,stopRay,update,syncShipView,now:()=>time.value,stats:()=>({shields:shields.count,impacts:impacts.count,deaths:deaths.count,rays:raySlots.size,dropped,merged}),dispose(){raySlots.clear();shieldByShip.clear();deathByShip.clear();shields.dispose();impacts.dispose();deaths.dispose();}};
 }

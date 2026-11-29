@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { discoverRig, initializeWeapons, pitchRange } from '../rigging-test/rig-control.js';
-import { captureMuzzleChain, muzzlePoseFromData, buildWeaponAimSamples } from './simulation.js?v=compound-20261129b';
+import { captureMuzzleChain, muzzlePoseFromData, buildWeaponAimSamples } from './simulation.js?v=vfxsync-20261130';
 import { GameRigSafety } from './ship-rig-adapter.js?v=groups-20261129a';
 import { validateColliderProfile } from './collider-profile.js?v=compound-20261129b';
 
