@@ -17,8 +17,8 @@ state.time=1;fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().shie
 // Bolt damage is scheduled by attack ID and follows the moving target until arrival.
 state.phase='RUNNING';const bolt={...attack,id:7,weaponType:'BOLT01'};
 state.fxRequests.push({id:7,tickTime:0,type:'BOLT01',team:'ALLY',origin:bolt.origin.clone(),impact:bolt.impact.clone()});
-state.onCombatVisual({ship,attacks:[{attack:bolt,shieldAbsorbed:0,hpDamage:2}]});fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,0);
-ship.position.x=3;state.time=.64;fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,0);
+state.onCombatVisual({ship,attacks:[{attack:bolt,shieldAbsorbed:0,hpDamage:2}]});assert(Math.abs(state.fxRequests[0].flightDuration-.03)<1e-9);fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,0);
+ship.position.x=3;state.time=.02;fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,0);
 state.phase='PREPARATION';fx.updateVisualEffects(.02,true);assert.equal(fx.impactEffects.stats().impacts,0);fx.updateVisualEffects(.02,false);assert.equal(fx.impactEffects.stats().impacts,1);assert(Math.abs(meshes[1].geometry.attributes.i_center.getX(0)-3)<1e-6);
 fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,1);
 fx.updateVisualEffects(.2,false);assert.equal(fx.impactEffects.stats().impacts,0);state.phase='RUNNING';state.time=1;
@@ -29,7 +29,7 @@ state.rayEffects=[{id:'r',sessionId:'session',origin:rayContact.origin,position:
 state.time=1.2;state.onCombatVisual({ship,attacks:[{attack:rayContact,shieldAbsorbed:0,hpDamage:2}]});fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().shields,0);assert.equal(fx.impactEffects.stats().impacts,1);
 state.time=1.3;state.onCombatVisual({ship,attacks:[{attack:rayContact,shieldAbsorbed:0,hpDamage:2}]});fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,1);
 state.phase='PREPARATION';state.rayEffects=[];fx.updateVisualEffects(.11,false);fx.updateVisualEffects(.11,false);assert.equal(fx.impactEffects.stats().rays,0);
-state.time=0;state.phase='RUNNING';ship.position.x=0;
+state.time=0;state.phase='RUNNING';ship.position.x=0;const far={...attack,id:8,weaponType:'BOLT01',origin:new T.Vector3(0,0,13)};state.fxRequests.push({id:8,tickTime:0,type:'BOLT01',team:'ALLY',origin:far.origin.clone(),impact:far.impact.clone()});state.onCombatVisual({ship,attacks:[{attack:far,shieldAbsorbed:0,hpDamage:1}]});assert(Math.abs(state.fxRequests[0].flightDuration-.12)<1e-9);
 fx.sampleEngineEffects();const trail=scene.children.find(x=>x.type==='Line');assert.ok(trail);let disposed=0;trail.geometry.addEventListener('dispose',()=>disposed++);
 handler({persisted:true});assert.equal(disposed,0);assert.ok(scene.children.includes(trail));
 ship.alive=false;state.time=2;fx.sampleEngineEffects();assert.equal(disposed,1);assert.ok(!scene.children.includes(trail));

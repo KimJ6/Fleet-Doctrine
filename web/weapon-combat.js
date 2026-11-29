@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CONFIG, muzzlePoseFromData, chooseCombatTarget } from './simulation.js?v=maneuver-20261130a';
+import { CONFIG, muzzlePoseFromData, chooseCombatTarget } from './simulation.js?v=combatfix-20261130a';
 import { applyPose, pitchRange, legacyWeaponKey } from '../rigging-test/rig-control.js';
 
 export function attackRadiusFor(type){return type==='BOLT04' ? .0375 : .1;}
@@ -47,12 +47,12 @@ function battleCombat(state,ships,dt,index){
     for(const w of rig.weapons){w.yaw=w.combatState.yaw;w.pitch=w.combatState.pitch;}
     // Stable distance ordering; later candidates rotate through a bounded fallback window.
     for(const enemy of fleetCandidates.get(ship.fleetId)||[]){const distance=ship.position.distanceToSquared(enemy.position);if(distance>(balance?.maxRange??CONFIG.weaponRange)**2)continue;nearest.push({enemy,distance});}
-    nearest.sort((a,b)=>a.distance-b.distance||a.enemy.id.localeCompare(b.enemy.id));if(nearest.length)ship.weaponEnemyFreeSince=null;else ship.weaponEnemyFreeSince??=state.time;const returning=!nearest.length&&state.time-ship.weaponEnemyFreeSince>=5;
+    nearest.sort((a,b)=>a.distance-b.distance||a.enemy.id.localeCompare(b.enemy.id));if(nearest.length){ship.weaponEnemyFreeSince=null;for(const w of rig.weapons)if(w.combatState.returning){w.combatState.returning=false;w.combatState.aimYaw=w.combatState.yaw;w.combatState.aimPitch=w.combatState.pitch;w.combatState.returnRetryTick=0;}}else ship.weaponEnemyFreeSince??=state.time;const returning=!nearest.length&&state.time-ship.weaponEnemyFreeSince>=5;
     const loads=assignments.get(ship.fleetId);
     for(const w of [...rig.weapons].sort((a,b)=>a.combatState.id.localeCompare(b.combatState.id))){const data=w.combatState;if(data.activeRays?.size){data.cooldown=Math.max(0,(data.cooldown||0)-aimDt);continue;}data.cooldown=Math.max(0,(data.cooldown||0)-aimDt);if(!w.muzzleChains.length){w.target=null;data.targetId=null;continue;}
-      const poses=w.muzzleChains.map(chain=>muzzlePoseFromData(chain,w,ship.position,ship.rotation)),range=w.settings;let maxAngle=0;
-      if(w.pivot){const yaw=Math.max(Math.abs(w.yaw-range.yaw[0]),Math.abs(w.yaw-range.yaw[1])),pitch=Math.max(Math.abs(w.pitch-range.pitch[0]),Math.abs(w.pitch-range.pitch[1]));maxAngle=THREE.MathUtils.degToRad(yaw+pitch)+.1;}
-      const reachable=item=>item.distance<=(w.balance?.range??CONFIG.weaponRange)**2&&poses.some(pose=>{const toward=item.enemy.position.clone().sub(pose.position);if(toward.lengthSq()<1e-12)return false;const dot=pose.direction.dot(toward.normalize());return w.pivot?maxAngle>=Math.PI||dot>=Math.cos(maxAngle):dot>=.995;});
+      const poses=w.pivot?[]:w.muzzleChains.map(chain=>muzzlePoseFromData(chain,w,ship.position,ship.rotation));
+
+      const reachable=item=>item.distance<=(w.balance?.range??CONFIG.weaponRange)**2&&(w.pivot||poses.some(pose=>{const toward=item.enemy.position.clone().sub(pose.position);if(toward.lengthSq()<1e-12)return false;const dot=pose.direction.dot(toward.normalize());return dot>=.995;}));
       const count=nearest.length,rotation=count>4?Math.floor(state.time/.2)%Math.ceil((count-4)/24):0,window=nearest.slice(0,4).concat(nearest.slice(4+rotation*24,4+(rotation+1)*24));
       const previous=nearest.find(item=>item.enemy.id===data.targetId);if(previous&&!window.includes(previous))window.push(previous);
       const candidates=[];if(previous&&reachable(previous))candidates.push(previous);for(const item of window){if(item!==previous&&reachable(item)){candidates.push(item);if(candidates.length>=4)break;}}
@@ -80,7 +80,7 @@ function battleCombat(state,ships,dt,index){
       const activationId=isRay?`${ship.id}:${w.combatState.id}:${muzzle.name}:${(w.combatState.rayActivationCounter=(w.combatState.rayActivationCounter||0)+1)}`:undefined;
       shots.push({ownerShipId:ship.id,muzzleId:muzzle.name,team:fleet.team,visualType:w.balance?.id,position:origin.clone(),direction:dir,range:traceRange,radius,damage:w.balance?.damage??20,weapon:w.combatState,rayActivationId:activationId,rayInterval:isRay?w.balance.intervalTicks*CONFIG.dt:undefined,validate,onHit:isRay?hit=>{const d=w.combatState;d.activeRays??=new Map();d.activeRays.set(muzzleIndex,{endTick:tick+w.balance.durationTicks,nextTick:tick+w.balance.intervalTicks,traceRange,activationId,displayLength:hit?origin.distanceTo(hit):traceRange});}:null});
     }}
-  }return shots;
+    const inRange=nearest.some(item=>rig.weapons.some(w=>w.muzzleNodes.length&&item.distance<=(w.balance?.range??CONFIG.weaponRange)**2));let available=false;for(const w of rig.weapons){const d=w.combatState;if(d.activeRays?.size){available=true;continue;}if(!w.target)continue;const blocked=d.blockedSince!==undefined&&state.time-d.blockedSince>=1;if(blocked)continue;const pose=muzzlePoseFromData(w.muzzleChains[0],w,ship.position,ship.rotation,d.yaw,d.pitch),toward=w.target.position.clone().sub(pose.position),alignment=toward.lengthSq()>1e-9?pose.direction.dot(toward.normalize()):-1,changed=d.combatTarget!==d.targetId||Math.abs((d.combatYaw??d.yaw)-d.yaw)+Math.abs((d.combatPitch??d.pitch)-d.pitch)>.05||alignment>(d.combatAlignment??-1)+.001;if(changed)d.combatProgressTime=state.time;d.combatTarget=d.targetId;d.combatYaw=d.yaw;d.combatPitch=d.pitch;d.combatAlignment=alignment;if(d.cooldown>0||alignment>=.995||state.time-(d.combatProgressTime??state.time)<1)available=true;}ship.combatAvailable=available;if(!inRange||available){ship.combatUnavailableSince=null;ship.combatRecoveryRequested=false;}else{ship.combatUnavailableSince??=state.time;if(state.time-ship.combatUnavailableSince>=1&&state.time>=(ship.nextCombatRecoveryAt??0)){ship.combatRecoveryRequested=true;ship.nextCombatRecoveryAt=state.time+1;}}  }return shots;
 }
   return battleCombat;
 }

@@ -173,3 +173,9 @@ console.log('PASS D04 fixed muzzle allowance for bolt and ray; other ship exclud
  visible=true;world.time=9.2;run(world,[owner,enemy],1/60,index);assert.equal(data.returning,false);assert.equal(data.targetId,enemy.id);
  console.log('PASS noncombat turret grace, return, rest and reacquisition');
 }
+
+{
+ const muzzle=new T.Object3D(),view=new T.Group();view.add(muzzle);const data={id:'stalled',yaw:0,pitch:0,cooldown:0},weapon={key:'fixed',pivot:null,barrels:[],muzzleNodes:[muzzle],muzzleChains:[{rootScale:new T.Vector3(1,1,1),parts:[]}],combatState:data,settings:{yaw:[0,0],pitch:[0,0]},balance:{range:20,damage:1}},owner={id:'stalled-owner',fleetId:'A',alive:true,position:new T.Vector3(),rotation:new T.Quaternion()},enemy={id:'side-enemy',fleetId:'B',alive:true,hp:50,position:new T.Vector3(10,0,0),rotation:new T.Quaternion()},state={time:0,fleets:[{id:'A',team:'ALLY',ships:[owner],encounter:{}},{id:'B',team:'ENEMY',ships:[enemy],encounter:{}}]},run=createBattleCombat({rigs:new Map([[owner.id,{safe:true,view,weapons:[weapon],safety:{muzzleBlocked:()=>null}}]]),balance:{maxRange:20},approximateMoveBatch:()=>{}}),index={query:()=>[enemy]};
+ for(let tick=0;tick<=84;tick++){state.time=tick/60;run(state,[owner,enemy],1/60,index);}assert.equal(data.targetId,null);assert.equal(owner.combatRecoveryRequested,true);
+ console.log('PASS combat recovery requested after persistent no-target state');
+}

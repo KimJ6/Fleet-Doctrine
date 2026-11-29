@@ -608,13 +608,13 @@ function updateAimTargets(state,index,snapshot){
         const score=distance-(ship.aimTargetId===other.id?range*range*.05:0);
         if(score<bestScore||(score===bestScore&&other.id.localeCompare(best.id)<0)){best=other;bestScore=score;}
       }
-      const nextId=best?.id??null,nextPosition=best?snapshot.get(best.id):null;if(ship.aimTargetId!==nextId||nextPosition&&(!ship.aimTargetPosition||ship.aimTargetPosition.distanceToSquared(nextPosition)>4||!ship.aimTargetOrigin||ship.aimTargetOrigin.distanceToSquared(origin)>4)){ship.aimTargetId=nextId;ship.aimTargetPosition=nextPosition?.clone()??null;ship.aimTargetOrigin=nextPosition?origin.clone():null;ship.aimRevision=(ship.aimRevision||0)+1;}else if(ship.aimRevision===undefined)ship.aimRevision=0;
+      const nextId=best?.id??null,nextPosition=best?snapshot.get(best.id):null,relative=nextPosition?.clone().sub(origin),distance=relative?.length()??0,direction=distance>1e-8?relative.multiplyScalar(1/distance):null,rangeKey=ship.weapons.map(w=>distance<=(w.range??CONFIG.weaponRange)?'1':'0').join('');if(ship.aimTargetId!==nextId||direction&&(!ship.aimPlanDirection||!ship.combatAvailable&&ship.aimPlanDirection.dot(direction)<Math.cos(8*Math.PI/180)||ship.aimRangeKey!==rangeKey)){ship.aimPlanDirection=direction?.clone()??null;ship.aimRangeKey=rangeKey;ship.aimRevision=(ship.aimRevision||0)+1;}else if(ship.aimRevision===undefined)ship.aimRevision=0;ship.aimTargetId=nextId;ship.aimTargetPosition=nextPosition?.clone()??null;
     }
   }
 }
 function clampManeuverAttitude(rotation,settings){const e=new THREE.Euler().setFromQuaternion(rotation,'YXZ');e.x=THREE.MathUtils.clamp(e.x,-THREE.MathUtils.degToRad(settings.max_pitch_angle),THREE.MathUtils.degToRad(settings.max_pitch_angle));e.z=THREE.MathUtils.clamp(e.z,-THREE.MathUtils.degToRad(settings.max_roll_angle),THREE.MathUtils.degToRad(settings.max_roll_angle));return rotation.setFromEuler(e);}
 export function aimFromBase(ship,base,position,constrained=false,allowedAngle=Math.PI/2){
-  if(!ship.aimTargetPosition)return null;
+  if(!ship.aimTargetPosition)return null;if(ship.combatRecoveryRequested){ship.aimPlannedRevision=undefined;ship.combatRecoveryRequested=false;}
   if(ship.aimPlannedRevision===ship.aimRevision&&ship.aimConstrained===constrained&&ship.aimAllowedAngle===allowedAngle&&ship.aimRelative){const q=base.clone().multiply(ship.aimRelative);if(constrained)clampManeuverAttitude(q,ship.maneuver);if(base.angleTo(q)<=allowedAngle)return q;}
   const world=ship.aimTargetPosition.clone().sub(position),distance=world.length();if(distance<1e-8)return null;
   const target=world.clone().multiplyScalar(1/distance),local=target.clone().applyQuaternion(base.clone().invert()),limit=Math.PI/2;
@@ -634,9 +634,9 @@ export function aimFromBase(ship,base,position,constrained=false,allowedAngle=Ma
     const stability=ship.rotation.angleTo(q),turnCost=(Math.abs(yaw)+Math.abs(pitch)+Math.abs(roll))*.025;
     const bow=vec(0,0,1).applyQuaternion(q),movement=ship.velocity.lengthSq()>1e-5?ship.velocity.clone().normalize():vec(0,0,1).applyQuaternion(base);
     const score=fire-.08*stability-turnCost-.05*(1-bow.dot(movement));
-    candidates.push({q,score,angles:new THREE.Vector3(pitch,yaw,roll)});
+    candidates.push({q,score,fire,angles:new THREE.Vector3(pitch,yaw,roll)});
   }
-  candidates.sort((a,b)=>b.score-a.score);const chosen=candidates[0]?.q||null;
+  candidates.sort((a,b)=>b.score-a.score);const chosen=candidates.find(candidate=>candidate.fire>0)?.q??(base.angleTo(ship.rotation)<=allowedAngle?ship.rotation.clone():base.clone());
   ship.aimPlannedRevision=ship.aimRevision;ship.aimConstrained=constrained;ship.aimAllowedAngle=allowedAngle;ship.aimRelative=chosen?base.clone().invert().multiply(chosen):null;ship.aimDesiredAngles=candidates[0]?.angles||null;return chosen;
 }
 
@@ -918,7 +918,7 @@ export function step(state,dt=CONFIG.dt){
         if(radial.lengthSq()>1e-8)face=radial.normalize();
       }
       let up=vec(0,1,0);if(Math.abs(face.clone().normalize().dot(up))>.999)up=vec(1,0,0);
-      const base=facing(face.clone().normalize(),up),aimStart=state.profile?performance.now():null,stable=(f.tactics.policy==='COLUMN'&&f.columnMode==='HOLD'||s.position.distanceTo(target)<=.8)&&s.velocity.length()<=.1,allowAim=stable&&(f.tactics.policy==='COLUMN'?(f.columnMode==='HOLD'||f.arrived):f.tactics.policy==='LINE'?f.encounter.lineEngaged:f.tactics.policy==='POINT_DEFENSE'?f.encounter.arrived:false),aimLimit=f.tactics.policy==='POINT_DEFENSE'?Math.acos(.9):f.tactics.policy==='LINE'?Math.PI/6:Math.PI/2,aimRotation=allowAim?aimFromBase(s,base,snapshot.get(s.id),true,aimLimit):null;addProfile(state,'aimPlan',aimStart);
+      const base=facing(face.clone().normalize(),up),aimStart=state.profile?performance.now():null,stable=(f.tactics.policy==='COLUMN'&&f.columnMode==='HOLD'||s.position.distanceTo(target)<=.8||s.positionSettled&&!separating&&f.assembly?.phase!=='ASSEMBLE'&&slotVelocities[i].length()<=.1)&&s.velocity.length()<=.1,allowAim=stable&&(f.tactics.policy==='COLUMN'?(f.columnMode==='HOLD'||f.arrived):f.tactics.policy==='LINE'?f.encounter.lineEngaged:f.tactics.policy==='POINT_DEFENSE'?f.encounter.arrived:false),aimLimit=f.tactics.policy==='POINT_DEFENSE'?Math.acos(.9):f.tactics.policy==='LINE'?Math.PI/6:Math.PI/2,aimRotation=allowAim?aimFromBase(s,base,snapshot.get(s.id),true,aimLimit):null;addProfile(state,'aimPlan',aimStart);
     const slotVelocity=slotVelocities[i],column=f.tactics.policy==='COLUMN',leader=column&&s.id===f.columnLeaderId,braking=column&&(f.safetyStop||f.columnGoalBlocked)&&f.columnMode!=='HOLD',movingSlot=slotVelocity.length()>.1,holdKey=[f.tactics.revision,f.movement.revision,f.destinationIndex&&pointKey(f.destinationIndex),separating,s.evasion?.threatId??''].join('|');if(s.settleKey!==holdKey){s.settleKey=holdKey;s.positionSettled=false;}const error=s.position.distanceTo(target),precision=separating||leader||f.assembly?.phase==='ASSEMBLE'||!!s.evasion;if(s.positionSettled&&error>.6&&!precision&&!movingSlot)s.settleOutside=(s.settleOutside||0)+dt;else s.settleOutside=0;if(s.positionSettled&&(movingSlot||separating||error>1.2||error>.6&&(precision||s.settleOutside>=.5)))s.positionSettled=false;else if(!s.positionSettled&&!movingSlot&&!separating&&error<=.3&&s.velocity.length()<=.1)s.positionSettled=true;const track=!separating&&!leader&&!s.positionSettled&&(!column||!f.safetyStop&&!f.columnFoldedIds?.has(s.id))&&(movingSlot||!column&&!f.referenceArrived&&!f.tacticalAnchor);steerShip(s,braking?snapshot.get(s.id):target,dt,{mode:braking?'BRAKE':recovery&&recovery.mode==='HOLD'?(s.velocity.length()>.1?'BRAKE':'HOLD'):s.positionSettled?'HOLD':track?'TRACK':'STOP',targetVelocity:track?slotVelocity:null,face:s.positionSettled||stable?face:null,aimRotation:separating?null:aimRotation,speedLimit:separating?s.forwardSpeed:Math.min(leader?f.columnSpeed:s.forwardSpeed,s.coopSpeedLimit??Infinity),compositeLimit:s.forwardSpeed,accelerationLimit:leader?f.motionLimits.acceleration:Infinity,brakeLimit:leader?f.motionLimits.brake:Infinity,correctionRadius:!separating&&f.assembly?.phase!=='ASSEMBLE'?.5:0});
       s.position.clamp(vec(BATTLEFIELD.min.x,BATTLEFIELD.min.y,BATTLEFIELD.min.z),vec(BATTLEFIELD.max.x,BATTLEFIELD.max.y,BATTLEFIELD.max.z));
     });
@@ -953,7 +953,7 @@ function combatTick(state,ships,dt){
   const indexStart=state.profile?performance.now():null,index=legacy?new ShipSpatialIndex(ships):new ShipSpatialIndex(ships,undefined,8,1.1,combatHitRadius);addProfile(state,'combatIndex',indexStart);
   const weaponStart=state.profile?performance.now():null,shots=state.combat?.(state,ships,dt,index)||[],damage=new Map(),visual=typeof state.onCombatVisual==='function'?new Map():null;addProfile(state,'weapons',weaponStart);if(state.profile)state.profile.shots+=shots.length;
   const teamByFleet=new Map(state.fleets.map(f=>[f.id,f.team]));
-  state.shotEffects=state.shotEffects.filter(p=>(p.life-=dt)>0);
+
   state.attackEvents=[];
   const stats={shotCandidates:shots.length,rayCandidates:0,ownSafetyChecks:0,attackEvents:0};
   for(const shot of shots){
@@ -968,7 +968,7 @@ function combatTick(state,ships,dt){
     const position=shot.position.clone().lerp(end,first.fraction),id=state.nextAttackId++;if(!shot.isRayPulse)shot.onHit?.(position);shot.onResolved?.(position,'hit');
     if(visual){let group=visual.get(first.ship);if(!group){group={shieldBefore:first.ship.shield??0,hpBefore:first.ship.hp,aliveBefore:first.ship.alive,attacks:[]};visual.set(first.ship,group);}group.attacks.push({id,tickTime:state.time,ownerShipId:shot.ownerShipId,weaponId:shot.weapon.id,muzzleId:shot.muzzleId,weaponType:shot.visualType??(shot.isRayPulse?'RAY':undefined),rayActivationId:shot.rayActivationId,rayInterval:shot.rayInterval,origin:shot.position.clone(),impact:position.clone(),direction:shot.direction.clone(),damage:shot.damage});}
     state.attackEvents.push({id,tickTime:state.time,ownerShipId:shot.ownerShipId,weaponId:shot.weapon.id,muzzleId:shot.muzzleId,receiverShipId:first.ship.id,origin:shot.position.clone(),impact:position.clone(),damage:shot.damage});
-    if(!shot.isRayPulse&&!shot.onHit){state.shotEffects.push({id,origin:shot.position.clone(),position,life:({BOLT01:.65,BOLT02:.85,BOLT03:1.10,BOLT04:1.40}[shot.visualType]??.65)});state.fxRequests??=[];state.fxRequests.push({id,tickTime:state.time,type:shot.visualType,team:shot.team,origin:shot.position.clone(),impact:position.clone()});}stats.attackEvents++;
+    if(!shot.isRayPulse&&!shot.onHit){state.fxRequests??=[];state.fxRequests.push({id,tickTime:state.time,type:shot.visualType,team:shot.team,origin:shot.position.clone(),impact:position.clone()});}stats.attackEvents++;
   }
   state.combatStats=stats;
   // Apply after every shot has been resolved against the same live-ship snapshot.

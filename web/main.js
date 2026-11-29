@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, gridToWorld as patrolPointWorld, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=maneuver-20261130a';
+import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, gridToWorld as patrolPointWorld, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=combatfix-20261130a';
 import { approximateMoveBatch } from './ship-rig-adapter.js?v=groups-20261129a';
-import { loadShipViews } from './ship-view.js?v=maneuver-20261130a';
-import { loadBalance } from './balance.js?v=maneuver-20261130a';
-import { createBattleCombat } from './weapon-combat.js?v=maneuver-20261130a';
-import { createEffects } from './effects.js?v=maneuver-20261130a';
+import { loadShipViews } from './ship-view.js?v=combatfix-20261130a';
+import { loadBalance } from './balance.js?v=combatfix-20261130a';
+import { createBattleCombat } from './weapon-combat.js?v=combatfix-20261130a';
+import { createEffects } from './effects.js?v=combatfix-20261130a';
 import { createCameraInput } from './camera-input.js?v=refactor-20261127c';
 import { createStatusUI } from './status-ui.js?v=fleet-20261129k';
 
