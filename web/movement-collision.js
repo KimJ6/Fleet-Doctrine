@@ -13,7 +13,7 @@ function resolveShipCollisions(ships,index,snapshot,priority=null){
   }
   const fractions=new Map(sorted.map(s=>[s.id,1]));for(const ship of sorted)ship.blockedBy=null;let converged=false;
   // Stopping one participant may create a new conflict with a third; repeat conservatively.
-  for(let iteration=0;iteration<Math.max(2,pairs.length+1);iteration++){
+  for(let iteration=0;iteration<4;iteration++){
     let changed=false;
     for(const [a,b] of pairs){
       const start=snapshot.get(a.id).clone().sub(snapshot.get(b.id)),
@@ -37,7 +37,8 @@ function resolveShipCollisions(ships,index,snapshot,priority=null){
     }
     if(!changed){converged=true;break;}
   }
-  // No speculative move is safer than accepting a conflicting, unconverged chain.
+  if(!converged){converged=true;for(const [a,b] of pairs){const start=snapshot.get(a.id).clone().sub(snapshot.get(b.id)),relative=proposed.get(a.id).clone().multiplyScalar(fractions.get(a.id)).addScaledVector(proposed.get(b.id),-fractions.get(b.id)),radius=(a.collisionRadius??1.1)+(b.collisionRadius??1.1),inside=start.lengthSq()<=radius*radius+1e-9,hit=inside?(start.dot(relative)<-1e-10?0:null):relative.lengthSq()>1e-16?segmentSphere(start,start.clone().add(relative),vec(),radius):null;if(hit!==null&&hit<1){converged=false;break;}}}
+  // If a chain remains unsafe, stop every candidate participant conservatively.
   if(!converged)for(const [a,b] of pairs){fractions.set(a.id,0);fractions.set(b.id,0);}
   for(const ship of sorted){const fraction=fractions.get(ship.id);ship.collisionLimited=fraction<1;ship.collisionFraction=fraction;if(!ship.collisionLimited)ship.blockedBy=null;ship.position.copy(snapshot.get(ship.id)).addScaledVector(proposed.get(ship.id),fraction);if(fraction<1){ship.velocity.multiplyScalar(fraction);if(Number.isFinite(ship.propulsionForward))ship.propulsionForward*=fraction;if(Number.isFinite(ship.propulsionVertical))ship.propulsionVertical*=fraction;}}
   return {pairs:pairs.length,converged};

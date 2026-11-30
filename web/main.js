@@ -1,17 +1,17 @@
-import {createCommandPicker} from './command-picker.js?v=runtime-20261201b';
-import {createFleetPanel} from './fleet-panel.js?v=runtime-20261201b';
-import {createCommandEditor} from './command-editor.js?v=runtime-20261201b';
-import { createBattleMinimap } from './battle-minimap.js?v=runtime-20261201b';
-import { createTacticalGuides } from './tactical-guides.js?v=runtime-20261201b';
-import { getRoster, invalidateRoster, setFleetSpacing, nextShipDisplayName, swapFleetShips, transferFleetShip, removeEmptyFleet as removeEmptyFleetFromState } from './roster.js?v=runtime-20261201b';
+import {createCommandPicker} from './command-picker.js?v=runtime-20261201e';
+import {createFleetPanel} from './fleet-panel.js?v=runtime-20261201e';
+import {createCommandEditor} from './command-editor.js?v=runtime-20261201e';
+import { createBattleMinimap } from './battle-minimap.js?v=runtime-20261201e';
+import { createTacticalGuides } from './tactical-guides.js?v=runtime-20261201e';
+import { getRoster, invalidateRoster, setFleetSpacing, nextShipDisplayName, swapFleetShips, transferFleetShip, removeEmptyFleet as removeEmptyFleetFromState } from './roster.js?v=runtime-20261201e';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=runtime-20261201b';
-import { approximateMoveBatch } from './ship-rig-adapter.js?v=runtime-20261201b';
-import { loadShipViews } from './ship-view.js?v=runtime-20261201b';
+import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=runtime-20261201e';
+import { approximateMoveBatch } from './ship-rig-adapter.js?v=runtime-20261201e';
+import { loadShipViews } from './ship-view.js?v=runtime-20261201e';
 import { loadBalance } from './balance.js?v=command-20261130d';
-import { createBattleCombat } from './weapon-combat.js?v=runtime-20261201b';
-import { createEffects } from './effects.js?v=runtime-20261201b';
+import { createBattleCombat } from './weapon-combat.js?v=runtime-20261201e';
+import { createEffects } from './effects.js?v=runtime-20261201e';
 import { createCameraInput } from './camera-input.js?v=refactor-20261127c';
 import { createStatusUI } from './status-ui.js?v=ui-20261130f';
 

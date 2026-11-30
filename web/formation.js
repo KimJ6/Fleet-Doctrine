@@ -141,7 +141,7 @@ function updateColumnPath(f){
   }
   if(path.ranksRevision!==layout.rosterRevision){path.previousRanks=new Map([...layout.byId].map(([id,slot])=>[id,slot.rank]));path.ranksRevision=layout.rosterRevision;}
   if(path.forming){path.lastLeader.copy(leader.position);if(leader.position.distanceTo(f.columnGoal)<.3)path.forming=false;return;}
-  if(leader.yieldState){if(!path.yielding){path.returnPoint=path.lastLeader.clone();path.yielding=true;}path.lastLeader.copy(leader.position);return;}
+  if(leader.yieldState||leader.motionOwner==='COMBAT'||leader.motionOwner==='RECOVERY'||leader.motionOwner==='EVADE'){if(!path.yielding){path.returnPoint=path.lastLeader.clone();path.yielding=true;}path.lastLeader.copy(leader.position);return;}
   if(path.yielding){path.yielding=false;path.returning=true;f.slotVelocityHistory=null;}
   if(path.returning){path.lastLeader.copy(leader.position);if(leader.position.distanceTo(path.returnPoint)>.6)return;path.returning=false;path.lastLeader.copy(leader.position);f.slotVelocityHistory=null;return;}
   const delta=leader.position.clone().sub(path.lastLeader);if(delta.lengthSq()<1e-10)return;
