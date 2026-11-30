@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, gridToWorld as patrolPointWorld, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=combatfix-20261130a';
+import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, gridToWorld as patrolPointWorld, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=command-20261130d';
 import { approximateMoveBatch } from './ship-rig-adapter.js?v=groups-20261129a';
-import { loadShipViews } from './ship-view.js?v=combatfix-20261130a';
-import { loadBalance } from './balance.js?v=combatfix-20261130a';
-import { createBattleCombat } from './weapon-combat.js?v=combatfix-20261130a';
-import { createEffects } from './effects.js?v=combatfix-20261130a';
+import { loadShipViews } from './ship-view.js?v=command-20261130d';
+import { loadBalance } from './balance.js?v=command-20261130d';
+import { createBattleCombat } from './weapon-combat.js?v=command-20261130d';
+import { createEffects } from './effects.js?v=command-20261130d';
 import { createCameraInput } from './camera-input.js?v=refactor-20261127c';
-import { createStatusUI } from './status-ui.js?v=fleet-20261129k';
+import { createStatusUI } from './status-ui.js?v=command-20261130d';
 
 
 const $ = id => document.getElementById(id);
@@ -32,6 +32,7 @@ let shipMode=null,manualPaused=false;
 const tacticLabels={COLUMN:'단종진',LINE:'일자진',BREAKTHROUGH:'어린진',POINT_DEFENSE:'원형진'};
 const tacticDescriptions={COLUMN:'종렬로 이동하며 경로가 막히면 정지하고, 경로가 열리면 재개합니다.',LINE:'적을 향해 전면을 전개하고 교전합니다.',BREAKTHROUGH:'어린진을 형성해 전방의 적 진형을 돌파합니다.',POINT_DEFENSE:'조우 시 거점에 구형 진형을 구축합니다.'};
 const viewport=$('viewport');
+const sidebar=document.createElement('aside');sidebar.id='battle-sidebar';$('layout').prepend(sidebar);sidebar.append(document.querySelector('.header'),$('camera-panel'),$('minimap-panel'));$('command-dock').append($('toggle-economy'),$('economy-menu'));
 const viewportSize=()=>({width:Math.max(1,viewport.clientWidth),height:Math.max(1,viewport.clientHeight)});
 let activeCamera;
 let pickingCamera;
@@ -41,7 +42,7 @@ viewport.prepend(renderer.domElement);
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x080e1b);
 const camera=new THREE.PerspectiveCamera(45,viewportSize().width/viewportSize().height,0.1,1000);camera.position.set(48,40,65);
 activeCamera=camera; pickingCamera=new THREE.OrthographicCamera(-75,75,75,-75,0.1,1000);
-const orbit=new OrbitControls(camera,renderer.domElement);orbit.enableDamping=true;orbit.target.set(0,0,4);orbit.minDistance=4;orbit.maxDistance=160;
+const orbit=new OrbitControls(camera,renderer.domElement);orbit.enableDamping=true;orbit.target.set(0,0,4);orbit.minDistance=4;orbit.maxDistance=160;orbit.mouseButtons.LEFT=THREE.MOUSE.ROTATE;orbit.mouseButtons.MIDDLE=THREE.MOUSE.PAN;orbit.mouseButtons.RIGHT=null;
 const {cameraKeys,moveCamera}=createCameraInput({camera,orbit,isPicking:()=>!!draft});
 scene.add(new THREE.HemisphereLight(0xddeaff,0x44536c,2));const light=new THREE.DirectionalLight(0xffffff,2.2);light.position.set(-20,40,30);scene.add(light);
 const markerGeometry=new THREE.SphereGeometry(.24,12,8), markerMaterial=new THREE.MeshBasicMaterial({color:0x54dbff});
@@ -60,7 +61,7 @@ const setError=text=>{$('error').textContent=text};
 const battleSize = new THREE.Vector3(BATTLEFIELD.max.x-BATTLEFIELD.min.x, BATTLEFIELD.max.y-BATTLEFIELD.min.y, BATTLEFIELD.max.z-BATTLEFIELD.min.z);
 const battleBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...battleSize.toArray())),new THREE.LineBasicMaterial({color:0x304c65,transparent:true,opacity:0.55}));
 battleBox.position.set((BATTLEFIELD.min.x+BATTLEFIELD.max.x)/2,(BATTLEFIELD.min.y+BATTLEFIELD.max.y)/2,(BATTLEFIELD.min.z+BATTLEFIELD.max.z)/2);scene.add(battleBox);
-const pickGrid = new THREE.GridHelper(120,120 / COMMAND_GRID.spacing,0x527b91,0x263d50);pickGrid.visible=false;scene.add(pickGrid);
+const pickGrid = new THREE.GridHelper(120,15,0x527b91,0x263d50);pickGrid.visible=false;scene.add(pickGrid);
 const pickMarker = new THREE.Mesh(new THREE.OctahedronGeometry(.65),new THREE.MeshBasicMaterial({color:0xffe08a,wireframe:true,depthTest:false}));pickMarker.visible=false;pickMarker.renderOrder=3;scene.add(pickMarker);
 const pickGuide = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0xffd46a,depthTest:false}));pickGuide.visible=false;pickGuide.renderOrder=3;scene.add(pickGuide);
 const pickRay = new THREE.Raycaster(),pickNdc = new THREE.Vector2(),pickPlane = new THREE.Plane(),pickWorld = new THREE.Vector3();
@@ -70,8 +71,8 @@ function resizePickingCamera(){
 function setPickingView(){
   if(!draft)return;resizePickingCamera();
   if(draft.phase==='PICK_XZ'){
-    const a=selected.anchor,c=draft.xzCenter||{x:a.x,z:a.z};pickingCamera.position.set(c.x,a.y+300,c.z);pickingCamera.up.set(0,0,-1);pickingCamera.lookAt(c.x,a.y,c.z);
-    pickGrid.rotation.set(0,0,0);pickGrid.position.set(0,a.y,0);pickGuide.visible=false;$('pick-title').textContent=selected.id+' 함대 · '+({MOVE:'목적지',PATROL:'경유점 추가',DEFENSE:'방어 거점'}[draft.kind])+' · ① 수평 위치';
+    const a=selected.anchor,c=draft.xzCenter||{x:a.x,z:a.z};pickingCamera.position.set(c.x,300,c.z);pickingCamera.up.set(0,0,-1);pickingCamera.lookAt(c.x,0,c.z);
+    pickGrid.rotation.set(0,0,0);pickGrid.position.set(0,0,0);pickGuide.visible=false;$('pick-title').textContent=selected.id+' 함대 · '+({MOVE:'목적지',PATROL:'경유점 추가',DEFENSE:'방어 거점'}[draft.kind])+' · ① 수평 위치';
   }else{
     const x=COMMAND_GRID.origin.x+draft.ix*COMMAND_GRID.spacing,z=COMMAND_GRID.origin.z+draft.iz*COMMAND_GRID.spacing,y=selected.anchor.y;
     pickingCamera.position.set(x-300,y,z);pickingCamera.up.set(0,1,0);pickingCamera.lookAt(x,y,z);
@@ -80,7 +81,7 @@ function setPickingView(){
   pickingCamera.updateMatrixWorld(true);$('pick-back').disabled=draft.phase==='PICK_XZ';
   $('pick-info').textContent=draft.phase==='PICK_XZ'?'수평 위치를 클릭하세요. WASD·드래그로 이동할 수 있습니다.':'높이를 클릭하면 위치가 확정됩니다.';
 }
-function startPicking(kind='MOVE'){
+function startPicking(kind='MOVE',center=null){
   if(state.phase!=='PREPARATION'||draft||(kind==='PATROL'&&!patrolEdit)||(kind!=='PATROL'&&patrolEdit))return;
   // Match the perspective view's visible height at its orbit target. The two
   // projections differ away from that plane, so this is an approximate match.
@@ -88,9 +89,9 @@ function startPicking(kind='MOVE'){
   const visibleHeight=2*Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV())/2)*viewDistance;
   pickingCamera.zoom=THREE.MathUtils.clamp(150/Math.max(visibleHeight,1e-6),1.25,8);
   document.body.classList.add('picking');resizeViewport();
-  draft={kind,phase:'PICK_XZ',fleetId:selected.id,ix:null,iz:null,hover:null,snapshot:{position:camera.position.clone(),quaternion:camera.quaternion.clone(),zoom:camera.zoom,target:orbit.target.clone(),enabled:orbit.enabled}};
+  draft={kind,phase:'PICK_XZ',fleetId:selected.id,ix:null,iz:null,hover:null,xzCenter:center,point:selected.movement.movePoint?{...selected.movement.movePoint}:null,points:selected.movement.patrolPoints.map(p=>({...p})),defense:selected.tactics.defenseAnchor?{...selected.tactics.defenseAnchor}:null,moveChoice:selected.movement.policy==='PATROL'?'PATROL':selected.movement.movePoint?'MOVE':'HOLD',tactic:selected.tactics.policy,changedPoint:false,snapshot:{position:camera.position.clone(),quaternion:camera.quaternion.clone(),zoom:camera.zoom,target:orbit.target.clone(),enabled:orbit.enabled}};
   cameraKeys.clear();if(document.activeElement instanceof HTMLElement)document.activeElement.blur();orbit.enabled=false;activeCamera=pickingCamera;pickGrid.visible=true;pickMarker.visible=false;$('pick-panel').hidden=false;
-  setPickingView();syncUI();setError('');
+  setPickingView();refreshDraft();syncUI();setError('');
 }
 function endPicking(){
   if(!draft)return;const snap=draft.snapshot;draft=null;activeCamera=camera;document.body.classList.remove('picking');resizeViewport();
@@ -100,41 +101,49 @@ function endPicking(){
 function samplePick(event){
   if(!draft)return null;const rect=renderer.domElement.getBoundingClientRect();if(rect.width<=0||rect.height<=0)return null;
   pickNdc.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);pickRay.setFromCamera(pickNdc,pickingCamera);
-  if(draft.phase==='PICK_XZ')pickPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0,1,0),new THREE.Vector3(0,selected.anchor.y,0));
+  if(draft.phase==='PICK_XZ')pickPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,0));
   else pickPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(1,0,0),new THREE.Vector3(COMMAND_GRID.origin.x+draft.ix*COMMAND_GRID.spacing,0,0));
   if(!pickRay.ray.intersectPlane(pickPlane,pickWorld))return null;
-  const snapped=worldToNearestGrid(pickWorld);
-  const point=draft.phase==='PICK_XZ'?{ix:snapped.ix,iy:worldToNearestGrid(selected.anchor).iy,iz:snapped.iz}:{ix:draft.ix,iy:snapped.iy,iz:draft.iz};
+  if(!insideBattlefield(pickWorld))return null;const center=v=>-60+(Math.min(14,Math.max(0,Math.floor((v+60)/8)))+.5)*8;const snapped=worldToNearestGrid(new THREE.Vector3(center(pickWorld.x),center(pickWorld.y),center(pickWorld.z)));
+  const point=draft.phase==='PICK_XZ'?{ix:snapped.ix,iy:draft.point?.iy??worldToNearestGrid(selected.anchor).iy,iz:snapped.iz}:{ix:draft.ix,iy:snapped.iy,iz:draft.iz};
   const world=gridToWorld(point);if(!insideBattlefield(world))return null;
   return {point,world};
 }
 function showPick(event){
   if(!draft)return;let sample;try{sample=samplePick(event);}catch{sample=null;}
   draft.hover=sample;pickMarker.visible=!!sample;if(!sample){$('pick-info').textContent='전장 안의 격자 교차점을 선택하세요.';return;}
-  pickMarker.position.copy(sample.world);if(draft.phase==='PICK_XZ'){pickMarker.position.y=selected.anchor.y;$('pick-info').textContent='수평 위치 선택 · 다음은 높이를 지정합니다.';}
+  pickMarker.position.copy(sample.world);if(draft.phase==='PICK_XZ'){pickMarker.position.y=0;$('pick-info').textContent='수평 위치 선택 · 다음은 높이를 지정합니다.';}
   else $('pick-info').textContent='높이를 클릭해 위치 지정을 마칩니다.';
 }
 function commitPick(event){
   if(!draft)return;let sample;try{sample=samplePick(event);}catch{sample=null;}
   if(!sample){setError('전장 안의 유효한 격자 교차점을 선택하세요.');return;}
-  if(draft.phase==='PICK_XZ'){draft.xzCenter={x:pickingCamera.position.x,z:pickingCamera.position.z};draft.ix=sample.point.ix;draft.iz=sample.point.iz;draft.phase='PICK_Y';draft.hover=null;pickMarker.visible=false;setPickingView();setError('');return;}
+  if(draft.phase==='PICK_XZ'){draft.point={...sample.point};draft.changedPoint=true;refreshDraft();draft.xzCenter={x:pickingCamera.position.x,z:pickingCamera.position.z};draft.ix=sample.point.ix;draft.iz=sample.point.iz;draft.phase='PICK_Y';draft.hover=null;pickMarker.visible=false;setPickingView();setError('');return;}
   if(state.phase!=='PREPARATION'||selected.id!==draft.fleetId){setError('선택 함대 또는 준비 단계가 변경되어 목표를 지정할 수 없습니다.');return;}
-  try{if(draft.kind==='PATROL'){if(!patrolEdit||patrolEdit.fleetId!==selected.id)throw Error('순찰 편집 상태가 변경되었습니다.');patrolEdit.points.push({...sample.point});}else if(draft.kind==='DEFENSE')setDefenseAnchor(selected,sample.point);else setDestination(selected,sample.point);setError('');endPicking();refreshInputs();refreshPatrolEditor();updatePreview();}catch(e){setError(e.message);}
+  try{if(draft.kind==='PATROL'){if(!patrolEdit||patrolEdit.fleetId!==selected.id)throw Error('순찰 편집 상태가 변경되었습니다.');patrolEdit.points.push({...sample.point});setError('');endPicking();refreshPatrolEditor();}else{draft.point={...sample.point};draft.changedPoint=true;refreshDraft();$('pick-info').textContent='선택 위치: '+sample.world.toArray().join(', ')+' · 명령 적용을 누르세요.';setError('');}}catch(e){setError(e.message);}
 }
-$('pick-position').addEventListener('click',()=>selected.movement.policy==='PATROL'?beginPatrolEdit():startPicking('MOVE'));
+$('pick-position').addEventListener('click',()=>startPicking('MOVE'));
 $('pick-defense').addEventListener('click',()=>{if(selected.tactics.policy==='POINT_DEFENSE')startPicking('DEFENSE');});
 $('defense-auto').addEventListener('click',()=>{if(state.phase!=='PREPARATION'||draft||patrolEdit)return;setDefenseAnchor(selected,null);syncUI();updatePreview();});
 for(const button of document.querySelectorAll('[data-tactic]'))button.addEventListener('click',()=>{if(state.phase!=='PREPARATION'||draft||patrolEdit)return;try{setCombatPolicy(selected,button.dataset.tactic);setError('');syncUI();updatePreview();}catch(e){setError(e.message);}});
 $('pick-cancel').addEventListener('click',()=>{endPicking();setError('');});
 $('pick-back').addEventListener('click',()=>{if(draft?.phase==='PICK_Y'){draft.phase='PICK_XZ';draft.ix=null;draft.iz=null;draft.hover=null;pickMarker.visible=false;setPickingView();setError('');}});
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&draft){event.preventDefault();endPicking();setError('');}else if(event.key==='Escape'&&patrolEdit){event.preventDefault();cancelPatrolEdit();}});
-renderer.domElement.addEventListener('pointermove',showPick);
+function refreshDraft(){if(!draft)return;document.querySelectorAll('[data-draft-move]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.draftMove===draft.moveChoice)));document.querySelectorAll('[data-draft-tactic]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.draftTactic===draft.tactic)));const list=$('draft-patrol-list');list.replaceChildren();draft.points.forEach((point,i)=>{const button=document.createElement('button');button.textContent=(i+1)+': '+gridToWorld(point).toArray().join(',');button.setAttribute('aria-pressed',String(draft.selectedPoint===i));button.title='두 경유점을 차례로 선택해 순서를 바꿉니다';button.onclick=()=>{if(draft.selectedPoint==null)draft.selectedPoint=i;else{const [p]=draft.points.splice(draft.selectedPoint,1);draft.points.splice(i,0,p);draft.selectedPoint=null;}refreshDraft();};const remove=document.createElement('button');remove.textContent='×';remove.title='경유점 삭제';remove.onclick=()=>{draft.points.splice(i,1);draft.selectedPoint=null;refreshDraft();};list.append(button,remove);});$('draft-defense-info').textContent=draft.defense?'거점 지정됨':'거점 자동';}
+document.querySelectorAll('[data-draft-move]').forEach(b=>b.addEventListener('click',()=>{if(draft){draft.moveChoice=b.dataset.draftMove;refreshDraft();}}));document.querySelectorAll('[data-draft-tactic]').forEach(b=>b.addEventListener('click',()=>{if(draft){draft.tactic=b.dataset.draftTactic;refreshDraft();}}));
+$('draft-patrol-add').addEventListener('click',()=>{if(draft?.point&&draft.points.length<32){draft.points.push({...draft.point});draft.moveChoice='PATROL';refreshDraft();}});
+$('draft-patrol-remove').addEventListener('click',()=>{if(draft){draft.points.pop();refreshDraft();}});
+$('draft-defense-pick').addEventListener('click',()=>{if(draft?.point){draft.defense={...draft.point};refreshDraft();}});
+$('draft-defense-auto').addEventListener('click',()=>{if(draft){draft.defense=null;refreshDraft();}});
+$('pick-height').addEventListener('click',()=>{if(!draft)return;const p=draft.point??worldToNearestGrid(selected.anchor);draft.ix=p.ix;draft.iz=p.iz;draft.phase='PICK_Y';setPickingView();});
+$('pick-apply').addEventListener('click',()=>{if(!draft||draft.kind==='PATROL')return;try{if(draft.moveChoice==='MOVE'&&!draft.point)throw Error('목적지 위치를 선택하세요.');if(draft.moveChoice==='PATROL'&&(draft.points.length<2||new Set(draft.points.map(p=>JSON.stringify(p))).size<2))throw Error('서로 다른 경유점 두 개 이상을 선택하세요.');if(draft.moveChoice==='HOLD')setDestination(selected,null);else if(draft.moveChoice==='PATROL'){setPatrolRoute(selected,draft.points);setMovementPolicy(selected,'PATROL');}else{if(draft.changedPoint||!selected.movement.movePoint)setDestination(selected,draft.point);setMovementPolicy(selected,'MOVE');}setCombatPolicy(selected,draft.tactic);setDefenseAnchor(selected,draft.defense);endPicking();syncUI();updatePreview();}catch(e){setError(e.message);}});renderer.domElement.addEventListener('contextmenu',event=>{event.preventDefault();if(draft||state.phase!=='PREPARATION')return;const rect=renderer.domElement.getBoundingClientRect();pickNdc.set((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1);pickRay.setFromCamera(pickNdc,camera);pickPlane.set(new THREE.Vector3(0,1,0),0);const hit=pickRay.ray.intersectPlane(pickPlane,pickWorld);startPicking('MOVE',hit?{x:THREE.MathUtils.clamp(hit.x,-60,60),z:THREE.MathUtils.clamp(hit.z,-60,60)}:{x:orbit.target.x,z:orbit.target.z});});renderer.domElement.addEventListener('pointermove',showPick);
 renderer.domElement.addEventListener('wheel',event=>{if(!draft)return;event.preventDefault();pickingCamera.zoom=THREE.MathUtils.clamp(pickingCamera.zoom*Math.exp(-event.deltaY*0.001),1.25,8);pickingCamera.updateProjectionMatrix();},{passive:false});
 
 const indicatorPoints = Array.from({ length: 48 }, (_, i) => { const a = i * Math.PI * 2 / 48; return new THREE.Vector3(Math.cos(a) * 1.3, Math.sin(a) * 1.3, 0); });
 const selectedIndicator = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(indicatorPoints), new THREE.LineBasicMaterial({ color: 0x74dcff, depthTest: false }));
-selectedIndicator.renderOrder = 2; scene.add(selectedIndicator);
+selectedIndicator.renderOrder = 2; selectedIndicator.visible=false;scene.add(selectedIndicator);const referenceGrid=new THREE.GridHelper(120,15,0x45687c,0x253c4b);referenceGrid.material.transparent=true;referenceGrid.material.opacity=.45;referenceGrid.material.depthWrite=false;scene.add(referenceGrid);const guideBuffer=(color,capacity)=>{const geo=new THREE.BufferGeometry(),array=new Float32Array(capacity*6);geo.setAttribute("position",new THREE.BufferAttribute(array,3).setUsage(THREE.DynamicDrawUsage));const lines=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({color,transparent:true,opacity:.7,depthTest:false}));lines.frustumCulled=false;scene.add(lines);return {geo,array,lines};};const brackets=guideBuffer(0x74dcff,512),moveLines=guideBuffer(0x55ccbb,128),targetLines=guideBuffer(0xffcb70,128);function updateShipGuides(){for(const b of [brackets,moveLines,targetLines])b.count=0;const right=new THREE.Vector3(1,0,0).applyQuaternion(activeCamera.quaternion),up=new THREE.Vector3(0,1,0).applyQuaternion(activeCamera.quaternion),all=new Map(state.fleets.flatMap(f=>f.ships).filter(s=>s.alive).map(s=>[s.id,s]));const add=(b,a,c)=>{if((b.count+1)*6>b.array.length)return;b.array.set([a.x,a.y,a.z,c.x,c.y,c.z],b.count++*6);};for(const ship of selected.ships){if(!ship.alive)continue;const center=ship.position,r=Math.max(1.5,(ship.collisionRadius??1.1)*1.4);for(const x of [-1,1])for(const y of [-1,1]){const p=center.clone().addScaledVector(right,x*r).addScaledVector(up,y*r);add(brackets,p,p.clone().addScaledVector(right,-x*r*.35));add(brackets,p,p.clone().addScaledVector(up,-y*r*.35));}if($("show-movement").checked&&state.phase==="RUNNING"&&ship.displayMoveMode==="MOVE"&&ship.displayMoveTarget?.distanceToSquared(center)>.25){const goal=ship.displayMoveTarget;add(moveLines,center,goal);add(moveLines,goal.clone().addScaledVector(right,-.5),goal.clone().addScaledVector(right,.5));add(moveLines,goal.clone().addScaledVector(up,-.5),goal.clone().addScaledVector(up,.5));}if($("show-targets").checked){const counts=new Map();for(const w of ship.weapons??[])if(w.targetId&&all.has(w.targetId))counts.set(w.targetId,(counts.get(w.targetId)||0)+1);const ids=[...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));for(const [id] of (chosenShip===ship.id?ids:ids.slice(0,1)))add(targetLines,center,all.get(id).position);}}for(const b of [brackets,moveLines,targetLines]){b.geo.setDrawRange(0,b.count*2);b.geo.attributes.position.needsUpdate=true;b.lines.visible=!draft;}}
 const mapCanvas = $('minimap');
+const fleetLabels=new Map();function updateFleetLabels(){for(const f of state.fleets){let el=fleetLabels.get(f.id);if(!el){el=document.createElement('span');el.style.cssText='position:absolute;pointer-events:none;color:#a8d8dc;background:#101e2dbb;font:11px system-ui;padding:2px 4px;border-radius:3px';viewport.append(el);fleetLabels.set(f.id,el);}const p=f.anchor.clone().project(activeCamera),e=f.encounter;const stateLabel=e.active?(e.breakthrough?({FORMATION:'돌파 준비',CHARGE:'돌파 진입',TRANSIT:'돌파'}[e.breakthrough.phase]??'교전'):e.policy==='LINE'?'대치':'거점 방어'):f.pathBlockId?'대치':f.assembly?.phase==='ASSEMBLE'?'구성':f.movement.movePoint||f.movement.policy==='PATROL'?'항행':'정지';el.textContent=f.id+' · '+tacticLabels[f.tactics.policy]+' / '+stateLabel;el.hidden=!!draft||!$('show-formations').checked||!f.ships.some(s=>s.alive)||p.z< -1||p.z>1||Math.abs(p.x)>1||Math.abs(p.y)>1;el.style.left=((p.x*.5+.5)*viewport.clientWidth)+'px';el.style.top=((-p.y*.5+.5)*viewport.clientHeight)+'px';}for(const [id,el] of fleetLabels)if(!state.fleets.some(f=>f.id===id)){el.remove();fleetLabels.delete(id);}}
 const mapContext = mapCanvas.getContext('2d');
 let mapPlane = 'XZ';
 let mapHitTargets = [];
@@ -222,13 +231,14 @@ renderer.domElement.addEventListener('pointerup',event=>{
   const liveIds=new Set(state.fleets.flatMap(f=>f.ships.filter(ship=>ship.alive).map(ship=>ship.id)));const hit=picker.intersectObjects([...views.entries()].filter(([id])=>liveIds.has(id)).map(([,view])=>view),true)[0];if(!hit)return;let object=hit.object;while(object&&!object.userData.shipId)object=object.parent;if(object){const fleet=state.fleets.find(f=>f.ships.some(ship=>ship.id===object.userData.shipId&&ship.alive));if(fleet)selectFleet(fleet);}
 });
 renderer.domElement.addEventListener('pointercancel',()=>{pointerStart=null;});
+let previewKey='',previewPositions=[];
 function updatePreview(){
   const showGuides=$('show-guides').checked;slotGroup.visible=showGuides;waypointGroup.visible=showGuides;tacticalGroup.visible=showGuides;route.visible=showGuides;targetMarker.visible=showGuides;
-  const positions=slots(selected);
+  const key=[selected.id,selected.tactics.revision,selected.movement.revision,...Object.values(selected.spacingLevels),...selected.ships.map(s=>s.id+':'+s.alive),...selected.anchor.toArray(),...selected.rotation.toArray()].join('|');if(state.phase!=='RUNNING'&&key!==previewKey){previewKey=key;previewPositions=slots(selected);}const positions=state.phase==='RUNNING'?(selected.preparedMovement?.points??[]):previewPositions;
   while(slotGroup.children.length>positions.length)slotGroup.remove(slotGroup.children[slotGroup.children.length-1]);
   while(slotGroup.children.length<positions.length)slotGroup.add(new THREE.Mesh(markerGeometry,markerMaterial));
   positions.forEach((p,i)=>slotGroup.children[i].position.copy(p));
-  targetMarker.position.copy(selected.destination);
+  targetMarker.visible=showGuides&&!!selected.destinationIndex;targetMarker.position.copy(selected.destination);
   const tactical=selected.encounter.active?(selected.encounter.breakthrough?[selected.encounter.breakthrough.entry,selected.encounter.breakthrough.exit]:[]):[];while(tacticalGroup.children.length>tactical.length)tacticalGroup.remove(tacticalGroup.children.at(-1));while(tacticalGroup.children.length<tactical.length){const marker=new THREE.Mesh(tacticalGeometry,tacticalMaterial);marker.renderOrder=4;tacticalGroup.add(marker);}tactical.forEach((p,i)=>tacticalGroup.children[i].position.copy(p));
   const defense=selected.encounter.active&&selected.encounter.policy==='POINT_DEFENSE'?selected.encounter.defensePoint:selected.tactics.policy==='POINT_DEFENSE'?(selected.tactics.defenseAnchor?gridToWorld(selected.tactics.defenseAnchor):selected.destination):null;defenseMarker.visible=!!defense&&showGuides;if(defense)defenseMarker.position.copy(defense);
   const path=patrolEdit?.fleetId===selected.id?patrolEdit.points:selected.movement.policy==='PATROL'?selected.movement.patrolPoints:[];
@@ -239,7 +249,7 @@ function updatePreview(){
 }
 function refreshInputs(){
   $('destination-info').textContent=selected.movement.policy==='PATROL'?'경유점 '+selected.movement.patrolPoints.length+'개':'';
-  $('pick-position').textContent=selected.movement.policy==='PATROL'?'경로 편집':'위치 변경';
+  $('pick-position').textContent='명령 편집';
   const levels=Object.values(selected.spacingLevels),common=levels.every(x=>x===levels[0])?levels[0]:null;$('spacing-label').textContent=common?({tight:'좁게',normal:'보통',wide:'넓게'}[common]):'개별 설정';
   for(const button of document.querySelectorAll('[data-spacing]')){const checked=button.dataset.spacing===common;button.setAttribute('aria-checked',String(checked));button.tabIndex=checked||(!common&&button.dataset.spacing==='normal')?0:-1;button.disabled=state.phase!=='PREPARATION'||!!draft||!!patrolEdit||selected.ships.length<=1;}
   const counts=dimensions(selected.ships.length);
@@ -265,11 +275,11 @@ function swapShips(a,b){if(state.phase!=='PREPARATION'||draft||patrolEdit||a===b
 function refreshShips(){
   const list=$('ships'),focused=document.activeElement?.dataset?.shipId,scroll=list.scrollTop;list.replaceChildren();const offsets=grid(selected.ships.length,selected.size),layers=new Map();offsets.forEach((p,i)=>{const key=p.y.toFixed(6);if(!layers.has(key))layers.set(key,[]);layers.get(key).push(selected.ships[i]);});
   const ordered=[...layers.entries()].sort((a,b)=>Number(b[0])-Number(a[0]));ordered.forEach(([,entries],layer)=>{const line=document.createElement('div');line.className='ship-layer';const label=document.createElement('span');label.className='layer-label';label.textContent=ordered.length===1?'중층':layer===0?'상층':layer===ordered.length-1?'하층':'중층';line.append(label);const cards=document.createElement('div');cards.className='layer-cards';line.append(cards);
-    for(const ship of entries){const card=document.createElement('button');card.type='button';card.className='ship'+(ship.alive?'':' dead')+(chosenShip===ship.id?' selected':'');card.dataset.shipId=ship.id;card.draggable=state.phase==='PREPARATION'&&!draft&&!patrolEdit&&ship.alive;card.setAttribute('aria-pressed',String(chosenShip===ship.id));card.setAttribute('aria-label',ship.id+' · '+(ship.alive?'체력 '+ship.hp+'/'+ship.maxHp:'격침'));const name=document.createElement('span');name.className='ship-name';name.textContent=ship.id;const hp=document.createElement('span');hp.className='hp-value';hp.textContent=ship.alive?ship.hp:'격침';card.append(name,hp);const health=document.createElement('span');health.className='ship-health';const fill=document.createElement('i');fill.style.width=Math.max(0,ship.hp/ship.maxHp*100)+'%';health.append(fill);card.append(health);
+    for(const ship of entries){const card=document.createElement('button');card.type='button';card.className='ship'+(ship.alive?'':' dead')+(chosenShip===ship.id?' selected':'');card.dataset.shipId=ship.id;card.draggable=state.phase==='PREPARATION'&&!draft&&!patrolEdit&&ship.alive;card.setAttribute('aria-pressed',String(chosenShip===ship.id));card.setAttribute('aria-label',ship.id+' · '+(ship.alive?'체력 '+ship.hp+'/'+ship.maxHp:'격침'));const name=document.createElement('span');name.className='ship-name';name.textContent=ship.id+' '+ship.shipType;const hp=document.createElement('span');hp.className='hp-value';hp.textContent=ship.alive?'HP '+ship.hp+'/'+ship.maxHp:'격침';const shield=document.createElement('span');shield.className='shield-value';shield.textContent='실드 '+(ship.shield??0)+'/'+(ship.maxShield??0);card.append(name,hp,shield);const health=document.createElement('span');health.className='ship-health';const fill=document.createElement('i');fill.style.width=Math.max(0,ship.hp/ship.maxHp*100)+'%';health.append(fill);card.append(health);
       card.addEventListener('click',()=>{if(draft||patrolEdit)return;if(shipMode==='reorder'&&chosenShip&&chosenShip!==ship.id){swapShips(chosenShip,ship.id);return;}chosenShip=chosenShip===ship.id?null:ship.id;shipMode=null;refreshShips();});
       card.addEventListener('dragstart',e=>{draggedShip={id:ship.id,fleetId:selected.id};shipMode=null;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',ship.id);});card.addEventListener('dragover',e=>{if(draggedShip&&draggedShip.id!==ship.id){e.preventDefault();card.classList.add('drop-target');}});card.addEventListener('dragleave',()=>card.classList.remove('drop-target'));card.addEventListener('drop',e=>{e.preventDefault();if(draggedShip&&draggedShip.fleetId===selected.id)swapShips(draggedShip.id,ship.id);draggedShip=null;});card.addEventListener('dragend',()=>{draggedShip=null;document.querySelectorAll('.drop-target').forEach(n=>n.classList.remove('drop-target'));});cards.append(card);
     }list.append(line);
-  });const ship=selected.ships.find(s=>s.id===chosenShip);$('ship-details').hidden=!ship;if(ship){$('ship-detail-text').textContent=shipMode==='reorder'?'교환할 배치 카드를 선택하세요.':shipMode==='transfer'?'위의 함대 목록에서 이동할 함대를 선택하세요.':ship.id+' · 경순양함 · '+(ship.alive?'체력 '+ship.hp+' / '+ship.maxHp+' · 실드 '+(ship.shield??0)+' / '+(ship.maxShield??0):'격침');const editable=state.phase==='PREPARATION'&&!draft&&!patrolEdit&&ship.alive;$('reorder-ship').disabled=!editable;$('move-ship').disabled=!editable;}$('ship-actions').hidden=state.phase!=='PREPARATION';list.scrollTop=scroll;if(focused)list.querySelector('[data-ship-id="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});
+  });const ship=selected.ships.find(s=>s.id===chosenShip);$('ship-details').hidden=!ship;if(ship){$('ship-detail-text').textContent=shipMode==='reorder'?'교환할 배치 카드를 선택하세요.':shipMode==='transfer'?'위의 함대 목록에서 이동할 함대를 선택하세요.':ship.id+' · '+(balance?.shipSpecs.get(ship.shipType)?.display_name??ship.shipType)+' · '+(ship.alive?'체력 '+ship.hp+' / '+ship.maxHp+' · 실드 '+(ship.shield??0)+' / '+(ship.maxShield??0):'격침');const editable=state.phase==='PREPARATION'&&!draft&&!patrolEdit&&ship.alive;$('reorder-ship').disabled=!editable;$('move-ship').disabled=!editable;}$('ship-actions').hidden=state.phase!=='PREPARATION';list.scrollTop=scroll;if(focused)list.querySelector('[data-ship-id="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});
 }
 function removeEmptyFleet(fleet){
   if(fleet.ships.some(s=>s.alive))return false;
@@ -317,7 +327,7 @@ function syncUI(){
   $('toggle-economy').disabled=editing;$('toggle-fleet').disabled=editing;$('start').disabled=!prep||editing||!prepareUnitView||!state.assetsAvailable||!!state.result||!!balanceError;$('start').title=balanceError?'밸런스 데이터: '+balanceError:!prepareUnitView?'함선 모델을 불러오는 중입니다.':!state.assetsAvailable?'사용 가능한 함선 모델을 확인하세요.':'';$('pause').disabled=state.phase!=='RUNNING';$('start').hidden=state.phase==='RUNNING';$('pause').hidden=state.phase!=='RUNNING';$('start').textContent=editing?'편집 중':state.time===0?'전투 시작':state.remaining<=0?'다음 전투':'전투 재개';
   refreshInputs();refreshShips();refreshEconomy();refreshPatrolEditor();updateStatus();
 }
-const {updateEconomySummary,updateStatus}=createStatusUI({$,state,SCORE_CONFIG,ECONOMY_CONFIG,tacticLabels,getSlots:slots,getContext:()=>({selected,draft,patrolEdit,manualPaused}),getShipPrice:()=>balance?.shipSpecs.get($('ship-type').value)?.price});
+const {updateEconomySummary,updateStatus}=createStatusUI({$,state,SCORE_CONFIG,ECONOMY_CONFIG,tacticLabels,getSlots:f=>f.preparedMovement?.points??[],getContext:()=>({selected,draft,patrolEdit,manualPaused}),getShipPrice:()=>balance?.shipSpecs.get($('ship-type').value)?.price});
 function refreshEconomy(){
   const prep=state.phase==='PREPARATION'&&!draft&&!patrolEdit,price=balance?.shipSpecs.get($('ship-type').value)?.price??ECONOMY_CONFIG.price;$('buy-ship').disabled=!prep||state.scores.ALLY<price||!prepareUnitView||!state.assetsAvailable;
   $('buy-ship').title=!state.assetsAvailable?'사용 가능한 함선 모델이 없습니다.':state.scores.ALLY<price?'점수가 부족합니다.':'';
@@ -330,7 +340,7 @@ function refreshEconomy(){
 $('ship-type').addEventListener('change',()=>refreshEconomy());
 if(balance)for(const spec of balance.shipSpecs.values())if(spec.enabled){const name=/[�?]/.test(spec.display_name)?(spec.id.startsWith('LC')?'경순양함 ':'구축함 ')+spec.id.slice(-2):spec.display_name;$('ship-type').add(new Option(spec.id+' · '+name,spec.id));}
 if(balance?.shipSpecs.get('LC01')?.enabled)$('ship-type').value='LC01';
-$('buy-ship').addEventListener('click',()=>{const result=purchaseShip(state,'ALLY',$('ship-type').value,'ui-'+(++purchaseCounter));setError(result.ok?'':result.reason);refreshEconomy();syncUI();});
+$('buy-ship').addEventListener('click',()=>{const result=purchaseShip(state,'ALLY',$('ship-type').value,'ui-'+(++purchaseCounter));if(result.ok)assignReserve(state,'ALLY',result.shipId,selected.id);setError(result.ok?'':result.reason);refreshEconomy();syncUI();});
 $('start').addEventListener('click',()=>{
   if(state.phase!=='PREPARATION'||draft||patrolEdit||!prepareUnitView||balanceError)return;
   for(const fleet of [...friendly])if(fleet.emptyDraft&&!fleet.ships.length&&!state.reserves.some(r=>r.status==='ASSIGNED'&&r.fleetId===fleet.id)){removeEmptyFleet(fleet);if(selected===fleet)selected=friendly[0];}
@@ -362,14 +372,14 @@ renderer.setAnimationLoop(ms=>{
     if(steps===CONFIG.maxSteps&&acc>=CONFIG.dt){if(state.profile)state.profile.droppedStepMs+=acc*1000;acc=0;}
   }else acc=0;
   if(lastPhase!==state.phase){lastPhase=state.phase;syncUI();}
-  const fleetStatus=friendly.flatMap(f=>f.ships.map(s=>s.id+':'+s.hp+':'+s.alive)).join('|');if(fleetStatus!==lastFleetStatus&&!draggedShip&&!shipMode){lastFleetStatus=fleetStatus;refreshFleetTabs();refreshShips();}
+  const fleetStatus=friendly.flatMap(f=>f.ships.map(s=>s.id+':'+s.alive)).join('|');if(fleetStatus!==lastFleetStatus&&!draggedShip&&!shipMode){lastFleetStatus=fleetStatus;refreshFleetTabs();refreshShips();}if(ms-(state.lastRosterRefresh??0)>=100){state.lastRosterRefresh=ms;for(const ship of selected.ships){const card=$('ships').querySelector('[data-ship-id="'+CSS.escape(ship.id)+'"]');if(!card)continue;card.querySelector('.hp-value').textContent=ship.alive?'HP '+ship.hp+'/'+ship.maxHp:'격침';card.querySelector('.shield-value').textContent='실드 '+(ship.shield??0)+'/'+(ship.maxShield??0);const fill=card.querySelector('.ship-health i');if(fill)fill.style.width=Math.max(0,ship.hp/ship.maxHp*100)+'%';}const unit=selected.ships.find(s=>s.id===chosenShip);if(unit&&!$('ship-details').hidden&&!shipMode){const counts=new Map();for(const weapon of unit.weapons??[])if(weapon.targetId)counts.set(weapon.targetId,(counts.get(weapon.targetId)||0)+1);$('ship-detail-text').textContent=unit.id+' · '+unit.shipType+' · HP '+unit.hp+'/'+unit.maxHp+' · 실드 '+(unit.shield??0)+'/'+(unit.maxShield??0)+' · 표적 '+([...counts].map(([id,n])=>id+' ('+n+'문)').join(', ')||'없음');}}
   updateStatus();
   const visualStart=state.profile?performance.now():null;updateVisualEffects(elapsed,manualPaused);
   for(const f of state.fleets)for(const s of f.ships){const view=views.get(s.id);if(view)impactEffects.syncShipView(s,view,rawElapsed>=.12&&!manualPaused?previousVisualTime:null);}
   updateRays();if(visualStart!==null&&measuredFrame){state.profile.ms.visualEffects=(state.profile.ms.visualEffects||0)+performance.now()-visualStart;state.profile.frames++;}
-  updatePreview();
+  updatePreview();updateShipGuides();updateFleetLabels();
   selectedIndicator.position.copy(selected.anchor);
   selectedIndicator.quaternion.copy(activeCamera.quaternion);
   // Status text is updated without replacing interactive controls.
-  if(draft)movePicking(elapsed);else{orbit.update();moveCamera(elapsed);}$('zoom-debug').textContent=draft?'입력 줌 '+pickingCamera.zoom.toFixed(2)+'×':'카메라 거리 '+camera.position.distanceTo(orbit.target).toFixed(1);const renderStart=state.profile&&measuredFrame?performance.now():null;renderer.render(scene,activeCamera);drawMinimap();if(renderStart!==null)state.profile.ms.renderSubmit=(state.profile.ms.renderSubmit||0)+performance.now()-renderStart;
+  if(draft)movePicking(elapsed);else{orbit.update();moveCamera(elapsed);}$('zoom-debug').textContent=draft?'입력 줌 '+pickingCamera.zoom.toFixed(2)+'×':'카메라 거리 '+camera.position.distanceTo(orbit.target).toFixed(1);const renderStart=state.profile&&measuredFrame?performance.now():null;renderer.render(scene,activeCamera);if(ms-(state.lastMapRefresh??0)>=100){state.lastMapRefresh=ms;drawMinimap();}if(renderStart!==null)state.profile.ms.renderSubmit=(state.profile.ms.renderSubmit||0)+performance.now()-renderStart;
 });

@@ -17,7 +17,7 @@ const onCombatVisual=event=>{
 };state.onCombatVisual=onCombatVisual;
 const rayViews=new Map(),shotMaterial=new THREE.LineBasicMaterial({color:0xffd87a,transparent:true,opacity:.9});
 // Visual-only effects. Combat remains authoritative in simulation.js.
-const boltSpecs={BOLT01:{width:.030,length:.25,speed:100},BOLT02:{width:.038,length:.35,speed:100},BOLT03:{width:.053,length:.50,speed:100},BOLT04:{width:.075,length:.70,speed:100}};
+const boltSpecs={BOLT01:{width:.030,length:.25,speed:80},BOLT02:{width:.038,length:.35,speed:80},BOLT03:{width:.053,length:.50,speed:80},BOLT04:{width:.075,length:.70,speed:80}};
 const fxStats={requested:0,accepted:0,rendered:0,expiredBeforeRender:0,droppedCapacity:0,invalid:0,peakActive:0};
 const activeBolts=[], engineEffects=new Map(), FX_MAX=4096;
 const boltPlane=new THREE.PlaneGeometry(1,1);

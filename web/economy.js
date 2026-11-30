@@ -38,7 +38,7 @@ function deployReserves(state,prepareView){
     const unit=ship(reserve.id,nextFleet.id,reserve.typeId||'LC01');unit.position.copy(position);if(reserve.team==='ALLY')unit.rotation.setFromAxisAngle(vec(0,1,0),Math.PI);
     let view;try{view=prepareView(unit);if(!view||typeof view.commit!=='function'||typeof view.rollback!=='function')throw Error('모델을 준비할 수 없습니다.');view.commit();}
     catch(error){try{view?.rollback();}catch{}reserve.reason='모델 준비 실패: '+error.message;waiting++;continue;}
-    if(!target){state.nextFleetId++;state.fleets.push(nextFleet);target=nextFleet;}
+    if(!target){state.nextFleetId++;state.fleets.push(nextFleet);target=nextFleet;target.movement.movePoint=null;target.destinationIndex=null;target.destination.copy(position);}else if(!target.ships.some(s=>s.alive)){target.anchor.copy(position);if(!target.movement.movePoint){target.destination.copy(position);target.destinationIndex=null;}}
     target.ships.push(unit);target.size.copy(sizeForSpacing(target.ships.length,target.spacingLevels,target.tactics.policy));reserve.status='ACTIVE';reserve.fleetId=target.id;reserve.reason='';deployed++;
   }
   const pending=state.reserves.filter(r=>r.status==='ASSIGNED');

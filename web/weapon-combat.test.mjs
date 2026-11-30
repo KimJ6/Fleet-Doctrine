@@ -4,7 +4,7 @@ import {runtime} from '../rigging-test/node-runtime.mjs';
 const rt=await runtime(),T=rt.THREE,url=text=>'data:text/javascript;base64,'+Buffer.from(text).toString('base64'),read=name=>readFile(new URL('./'+name,import.meta.url),'utf8');
 const spatial=url(await read('spatial-index.js')),hit=url(await read('hit-resolution.js')),economy=url(await read('economy.js'));
 const scoring=url((await read('scoring.js')).replace("from 'three'","from '"+rt.threeURL+"'"));
-const sim=url((await read('simulation.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace('./spatial-index.js?v=compound-20261129b',spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace('./economy.js?v=fleet-20261129k',economy).replace('./scoring.js?v=refactor-20261127c',scoring));
+const sim=url((await read('simulation.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace('./spatial-index.js?v=compound-20261129b',spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace('./economy.js?v=command-20261130d',economy).replace('./scoring.js?v=refactor-20261127c',scoring));
 const rig=url((await readFile(new URL('../rigging-test/rig-control.js',import.meta.url),'utf8')).replace("from 'three'","from '"+rt.threeURL+"'"));
 const weaponSource=(await read('weapon-combat.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace(/\.\/simulation\.js\?v=[\w-]+/,sim).replace('../rigging-test/rig-control.js',rig);
 const {createBattleCombat,synchronizeBroadsideProposals,attackRadiusFor}=await import(url(weaponSource));

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CONFIG, muzzlePoseFromData, chooseCombatTarget } from './simulation.js?v=combatfix-20261130a';
+import { CONFIG, muzzlePoseFromData, chooseCombatTarget } from './simulation.js?v=command-20261130d';
 import { applyPose, pitchRange, legacyWeaponKey } from '../rigging-test/rig-control.js';
 
 export function attackRadiusFor(type){return type==='BOLT04' ? .0375 : .1;}
