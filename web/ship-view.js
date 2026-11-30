@@ -1,8 +1,9 @@
+import { invalidateRoster } from './roster.js?v=runtime-20261130j';
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { discoverRig, initializeWeapons, pitchRange } from '../rigging-test/rig-control.js';
-import { captureMuzzleChain, muzzlePoseFromData, buildWeaponAimSamples } from './simulation.js?v=ui-20261130f';
-import { GameRigSafety } from './ship-rig-adapter.js?v=groups-20261129a';
+import { captureMuzzleChain, muzzlePoseFromData, buildWeaponAimSamples } from './simulation.js?v=runtime-20261130j';
+import { GameRigSafety } from './ship-rig-adapter.js?v=runtime-20261130j';
 import { validateColliderProfile } from './collider-profile.js?v=compound-20261129b';
 
 export async function loadShipViews({state,balance,scene,views,rigs}){
@@ -11,7 +12,7 @@ manager.setURLModifier(url=>/\.(png|jpe?g)(\?.*)?$/i.test(url)?`${assetRoot}Text
   const report=await fetch('../rigging-test/rig-analysis.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('리깅 분석 자료 없음');return r.json();});
   const colliderData=await fetch('../data/colliders/ship-colliders.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('함선 피격 프로필이 없습니다.');return r.json();});
   if(colliderData.schemaVersion!==1||!colliderData.profiles)throw Error('함선 피격 프로필 형식이 올바르지 않습니다.');
-  const models=new Map();state.shipSpawnRadii=new Map();
+  const models=new Map(),aimSamplesByType=new Map(),muzzleChainsByType=new Map();state.shipSpawnRadii=new Map();
   await Promise.all([...balance.shipSpecs.values()].filter(spec=>spec.enabled).map(async spec=>{
     const url=assetRoot+encodeURIComponent(spec.model_path),response=await fetch(url);
     if(!response.ok)throw Error(spec.id+' FBX 로딩 실패');
@@ -30,12 +31,12 @@ manager.setURLModifier(url=>/\.(png|jpe?g)(\?.*)?$/i.test(url)?`${assetRoot}Text
   state.spawnRadius=models.get('LC01')?.radius;
   const prepareUnitView=(s,options={})=>{
     const shipType=s.shipType||'LC01',asset=models.get(shipType);if(!asset)throw Error(shipType+' 모델이 비활성 또는 누락되었습니다.');const {corrected,digest,confirmed}=asset;
-    s.collisionRadius=asset.radius;s.colliderProfile=asset.profile;const view=new THREE.Group();view.userData.shipId=s.id;view.add(corrected.clone(true));if((state.fleets.find(f=>f.id===s.fleetId)?.team||state.reserves.find(r=>r.id===s.id)?.team)==='ALLY')view.traverse(node=>{if(node.isMesh&&node.material)node.material=Array.isArray(node.material)?node.material.map(allyMaterial):allyMaterial(node.material);});view.position.copy(s.position);view.quaternion.copy(s.rotation);view.updateWorldMatrix(true,true);
-    const rig=discoverRig(view),weapons=initializeWeapons(view,rig);if(balance){const mounts=balance.mountsByShip.get(shipType),found=new Set();if(!mounts)throw Error(shipType+' 무장 설정이 없습니다.');for(const weapon of weapons){const id=weapon.key.match(/(?:^|_)(W\d{2})(?:_B\d+)?$/)?.[1],mount=id&&mounts.get(id);if(!mount||found.has(id)||mount.muzzles!==weapon.muzzleNodes.length||(weapon.pivot?'turret':'fixed')!==mount.kind)throw Error(shipType+' 모델과 CSV의 포 불일치: '+weapon.key);found.add(id);weapon.balance=mount.type;}if(found.size!==mounts.size)throw Error(shipType+' CSV 포 누락');}s.weapons=weapons.map((weapon,i)=>({id:s.id+':'+i,shipId:s.id,yaw:weapon.yaw,pitch:weapon.pitch,cooldown:0,cooldownSec:weapon.balance?.cooldown,range:weapon.balance?.range,targetId:null}));for(let i=0;i<weapons.length;i++){const weapon=weapons[i];weapon.combatState=s.weapons[i];weapon.muzzleChains=weapon.muzzleNodes.map(muzzle=>captureMuzzleChain(view,weapon,muzzle));
+    const radiusChanged=s.collisionRadius!==asset.radius;s.collisionRadius=asset.radius;s.colliderProfile=asset.profile;if(radiusChanged){const owner=state.fleets.find(f=>f.id===s.fleetId&&f.ships.includes(s));if(owner)invalidateRoster(state,owner);}const view=new THREE.Group();view.userData.shipId=s.id;view.add(corrected.clone(true));if((state.fleets.find(f=>f.id===s.fleetId)?.team||state.reserves.find(r=>r.id===s.id)?.team)==='ALLY')view.traverse(node=>{if(node.isMesh&&node.material)node.material=Array.isArray(node.material)?node.material.map(allyMaterial):allyMaterial(node.material);});view.position.copy(s.position);view.quaternion.copy(s.rotation);view.updateWorldMatrix(true,true);
+    const rig=discoverRig(view),weapons=initializeWeapons(view,rig);if(balance){const mounts=balance.mountsByShip.get(shipType),found=new Set();if(!mounts)throw Error(shipType+' 무장 설정이 없습니다.');for(const weapon of weapons){const id=weapon.key.match(/(?:^|_)(W\d{2})(?:_B\d+)?$/)?.[1],mount=id&&mounts.get(id);if(!mount||found.has(id)||mount.muzzles!==weapon.muzzleNodes.length||(weapon.pivot?'turret':'fixed')!==mount.kind)throw Error(shipType+' 모델과 CSV의 포 불일치: '+weapon.key);found.add(id);weapon.balance=mount.type;}if(found.size!==mounts.size)throw Error(shipType+' CSV 포 누락');}s.weapons=weapons.map((weapon,i)=>({id:s.id+':'+i,shipId:s.id,yaw:weapon.yaw,pitch:weapon.pitch,cooldown:0,cooldownSec:weapon.balance?.cooldown,range:weapon.balance?.range,targetId:null}));for(let i=0;i<weapons.length;i++){const weapon=weapons[i];weapon.combatState=s.weapons[i];const chainKey=shipType+':'+weapon.key;let chains=muzzleChainsByType.get(chainKey);if(!chains){chains=weapon.muzzleNodes.map(muzzle=>captureMuzzleChain(view,weapon,muzzle));muzzleChainsByType.set(chainKey,chains);}weapon.muzzleChains=chains;
       if(weapon.muzzleChains.length){
         const pose=muzzlePoseFromData(weapon.muzzleChains[0],weapon,new THREE.Vector3(),new THREE.Quaternion(),0,0),settings=weapon.settings;
         weapon.combatState.aimDirection=pose.direction;
-        weapon.combatState.aimSamples=buildWeaponAimSamples(weapon,yaw=>pitchRange({...weapon,yaw}));
+        const aimKey=shipType+':'+weapon.key;let samples=aimSamplesByType.get(aimKey);if(!samples){samples=buildWeaponAimSamples(weapon,yaw=>pitchRange({...weapon,yaw}));aimSamplesByType.set(aimKey,samples);}weapon.combatState.aimSamples=samples;
         weapon.combatState.aimTolerance=weapon.pivot?Math.PI/6:.1;
         weapon.combatState.aimCone=weapon.pivot?Math.min(Math.PI,THREE.MathUtils.degToRad(Math.max(...settings.yaw.map(Math.abs))+Math.max(...settings.pitch.map(Math.abs)))):.1;
         weapon.combatState.damage=weapon.balance?.damage??20;

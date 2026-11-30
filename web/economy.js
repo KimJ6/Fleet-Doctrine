@@ -1,4 +1,4 @@
-export function createEconomy({ECONOMY_CONFIG,BATTLEFIELD,ShipSpatialIndex,axes,vec,ship,fleet,sizeForSpacing,getShipSpec}){
+export function createEconomy({ECONOMY_CONFIG,BATTLEFIELD,ShipSpatialIndex,axes,vec,ship,fleet,sizeForSpacing,invalidateRoster,nextFleetDisplayName,nextShipDisplayName,getShipSpec}){
 function purchaseShip(state,team,typeId=ECONOMY_CONFIG.typeId,requestId){
   if(typeof requestId!=='string'||!requestId)return {ok:false,reason:'구매 요청이 올바르지 않습니다.'};
   const key=team+':'+requestId;if(state.purchaseResults[key])return state.purchaseResults[key];
@@ -8,7 +8,7 @@ function purchaseShip(state,team,typeId=ECONOMY_CONFIG.typeId,requestId){
   else if(!state.assetsAvailable)reason='사용 가능한 함선 모델이 없습니다.';
   else if(!Number.isSafeInteger(state.scores[team])||state.scores[team]<price)reason='점수가 부족합니다.';
   else if(state.reserves.filter(r=>r.team===team&&(r.status==='OWNED'||r.status==='ASSIGNED')).length+state.fleets.filter(f=>f.team===team).flatMap(f=>f.ships).filter(s=>s.alive).length>=ECONOMY_CONFIG.maxOwned)reason='함선 보유 한도에 도달했습니다.';
-  const result=reason?{ok:false,reason}:(()=>{const reserve={id:team+'-R'+state.nextShipId++,team,typeId:shipType,status:'OWNED',fleetId:null,reason:''};const nameKey=team+':'+shipType;state.displayShipSerial??={};reserve.displayName=(team==='ENEMY'?'적 ':'')+shipType+'-'+String(state.displayShipSerial[nameKey]=(state.displayShipSerial[nameKey]||0)+1).padStart(2,'0');state.scores[team]-=price;state.reserves.push(reserve);state.stalledDeployments=0;return {ok:true,shipId:reserve.id};})();
+  const result=reason?{ok:false,reason}:(()=>{const reserve={id:team+'-R'+state.nextShipId++,team,typeId:shipType,status:'OWNED',fleetId:null,reason:''};state.displayShipSerial??={};reserve.displayName=nextShipDisplayName(state.displayShipSerial,team,shipType);state.scores[team]-=price;state.reserves.push(reserve);state.stalledDeployments=0;return {ok:true,shipId:reserve.id};})();
   state.purchaseResults[key]=result;return result;
 }
 function assignReserve(state,team,shipId,fleetId){
@@ -38,8 +38,8 @@ function deployReserves(state,prepareView){
     const unit=ship(reserve.id,nextFleet.id,reserve.typeId||'LC01');unit.displayName=reserve.displayName;unit.position.copy(position);if(reserve.team==='ALLY')unit.rotation.setFromAxisAngle(vec(0,1,0),Math.PI);
     let view;try{view=prepareView(unit);if(!view||typeof view.commit!=='function'||typeof view.rollback!=='function')throw Error('모델을 준비할 수 없습니다.');view.commit();}
     catch(error){try{view?.rollback();}catch{}reserve.reason='모델 준비 실패: '+error.message;waiting++;continue;}
-    if(!target){state.nextFleetId++;state.displayFleetSerial??={ALLY:0,ENEMY:0};nextFleet.displayName=(reserve.team==='ENEMY'?'적 ':'')+(++state.displayFleetSerial[reserve.team]);state.fleets.push(nextFleet);target=nextFleet;target.movement.movePoint=null;target.destinationIndex=null;target.destination.copy(position);}else if(!target.ships.some(s=>s.alive)){target.anchor.copy(position);if(!target.movement.movePoint){target.destination.copy(position);target.destinationIndex=null;}}
-    target.ships.push(unit);target.size.copy(sizeForSpacing(target.ships.length,target.spacingLevels,target.tactics.policy));reserve.status='ACTIVE';reserve.fleetId=target.id;reserve.reason='';deployed++;
+    if(!target){state.nextFleetId++;state.displayFleetSerial??={ALLY:0,ENEMY:0};nextFleet.displayName=nextFleetDisplayName(state.displayFleetSerial,reserve.team);state.fleets.push(nextFleet);target=nextFleet;target.movement.movePoint=null;target.destinationIndex=null;target.destination.copy(position);}else if(!target.ships.some(s=>s.alive)){target.anchor.copy(position);if(!target.movement.movePoint){target.destination.copy(position);target.destinationIndex=null;}}
+    target.ships.push(unit);invalidateRoster?.(state,target);target.size.copy(sizeForSpacing(target.ships.length,target.spacingLevels,target.tactics.policy));reserve.status='ACTIVE';reserve.fleetId=target.id;reserve.reason='';deployed++;
   }
   const pending=state.reserves.filter(r=>r.status==='ASSIGNED');
   if(deployed)state.stalledDeployments=0;else if(waiting&&!state.fleets.some(f=>f.ships.some(s=>s.alive))&&pending.length&&pending.every(r=>r.reason==='시작 면에 배치 공간이 없습니다.'))state.stalledDeployments++;else state.stalledDeployments=0;

@@ -76,6 +76,16 @@ const LC01_NEUTRAL_CONTACT_POLICY = {
 
 // Game-only broad phase. The reference rigging tool and its hashed analysis remain unchanged.
 export class GameRigSafety extends RigSafety {
+  update(){
+    // A muzzle check immediately performs a swept check at the same pose.
+    // Reuse only inside that synchronous operation; all motion checks refresh normally.
+    if(this._withinMuzzleCheck&&this._muzzlePoseUpdated)return;
+    super.update();if(this._withinMuzzleCheck)this._muzzlePoseUpdated=true;
+  }
+  muzzleBlocked(node,options){
+    this._withinMuzzleCheck=true;this._muzzlePoseUpdated=false;
+    try{return super.muzzleBlocked(node,options);}finally{this._withinMuzzleCheck=false;this._muzzlePoseUpdated=false;}
+  }
   constructor(root,weapons,options){
     super(root,weapons,options);
     this.assetHash=options?.assetHash ?? null;

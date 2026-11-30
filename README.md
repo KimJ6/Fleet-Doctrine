@@ -89,3 +89,5 @@ uv run --no-project --python 3.12 python -m http.server 8001 --bind 127.0.0.1
 현재 함선 원본 및 리깅 파일은 저장소 밖 상위 폴더의 `ship assets/`에 있습니다. GitHub에서 저장소만 내려받으면 이 프로젝트의 리깅 모델이 포함되지 않으므로 기본 모델을 이용한 게임 및 리깅 테스트를 바로 실행할 수 없습니다. [ASSETS.md](ASSETS.md)는 스타터 팩 에셋 목록이며 CraftPix 함선에 적용되는 라이선스 목록이 아닙니다.
 
 함선 기동은 정상 가감속과 긴급 제동을 구분하며, 함대의 미세한 위치·방향 변화는 완화합니다. 5초 동안 적이 탐색되지 않으면 가동 포탑과 포신이 안전 검사 후 기본 자세로 복귀합니다.
+
+현재 함대 게임의 실행 코드는 `web/main.js`와 연결된 모듈이다. `web/actors.js`, `web/physics.js`, `web/minimap.js`, `web/sound.js`는 기존 스타터 데모 코드이며 함대 게임의 미니맵은 `web/battle-minimap.js`가 담당한다.

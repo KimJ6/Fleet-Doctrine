@@ -138,5 +138,5 @@ export function createImpactEffects({scene,rigs=new Map(),getActiveCamera=()=>nu
   }
   function syncShipView(ship,view,missedFrameBefore=null){const death=deathByShip.get(ship);if(death&&missedFrameBefore!==null&&death.start<missedFrameBefore-1e-9)death.hidden=true;if(ship.alive){view.position.copy(ship.position);view.quaternion.copy(ship.rotation);view.visible=true;}else if(death&&!death.hidden&&time.value-death.start<.12){view.position.copy(death.center);view.quaternion.copy(death.rotation);view.visible=true;}else view.visible=false;}
   shields.upload();impacts.upload();deaths.upload();
-  return {consume,prepareBolt,boltEndpoint,showBolt,syncRays,stopRay,update,syncShipView,now:()=>time.value,stats:()=>({shields:shields.count,impacts:impacts.count,deaths:deaths.count,rays:raySlots.size,dropped,merged}),dispose(){raySlots.clear();shieldByShip.clear();deathByShip.clear();shields.dispose();impacts.dispose();deaths.dispose();}};
+  return {consume,prepareBolt,boltEndpoint,showBolt,syncRays,stopRay,update,syncShipView,deathFinished:ship=>handledDeaths.has(ship)&&!deathByShip.has(ship),now:()=>time.value,stats:()=>({shields:shields.count,impacts:impacts.count,deaths:deaths.count,rays:raySlots.size,dropped,merged}),dispose(){raySlots.clear();shieldByShip.clear();deathByShip.clear();shields.dispose();impacts.dispose();deaths.dispose();}};
 }

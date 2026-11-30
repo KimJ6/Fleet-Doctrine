@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runtime} from '../rigging-test/node-runtime.mjs';
+import {rewriteGameImports} from './test-runtime.mjs';
 const rt=await runtime(),T=rt.THREE,url=text=>'data:text/javascript;base64,'+Buffer.from(text).toString('base64'),read=name=>readFile(new URL('./'+name,import.meta.url),'utf8');
 const spatial=url(await read('spatial-index.js')),hit=url(await read('hit-resolution.js')),economy=url(await read('economy.js'));
 const scoring=url((await read('scoring.js')).replace("from 'three'","from '"+rt.threeURL+"'"));
-const sim=url((await read('simulation.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace('./spatial-index.js?v=compound-20261129b',spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace('./economy.js?v=command-20261130d',economy).replace('./scoring.js?v=refactor-20261127c',scoring));
+const sim=url(rewriteGameImports(await read('simulation.js'),economy,rt.threeURL).replace("from 'three'","from '"+rt.threeURL+"'").replace(/\.\/spatial-index\.js\?v=[\w-]+/,spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace('./scoring.js?v=refactor-20261127c',scoring));
 const rig=url((await readFile(new URL('../rigging-test/rig-control.js',import.meta.url),'utf8')).replace("from 'three'","from '"+rt.threeURL+"'"));
 const weaponSource=(await read('weapon-combat.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace(/\.\/simulation\.js\?v=[\w-]+/,sim).replace('../rigging-test/rig-control.js',rig);
 const {createBattleCombat,synchronizeBroadsideProposals,attackRadiusFor}=await import(url(weaponSource));
@@ -170,7 +171,7 @@ console.log('PASS D04 fixed muzzle allowance for bolt and ray; other ship exclud
  for(let tick=0;tick<=288;tick++){world.time=tick/60;run(world,[owner,enemy],1/60,index);}assert.equal(data.yaw,24);assert.equal(data.pitch,12);
  for(let tick=289;tick<=480;tick++){world.time=tick/60;run(world,[owner,enemy],1/60,index);}assert(Math.abs(data.yaw)<.02&&Math.abs(data.pitch)<.02);const atRest=checks;
  for(let tick=481;tick<=540;tick++){world.time=tick/60;run(world,[owner,enemy],1/60,index);}assert.equal(checks,atRest);
- visible=true;world.time=9.2;run(world,[owner,enemy],1/60,index);assert.equal(data.returning,false);assert.equal(data.targetId,enemy.id);
+ visible=true;for(let tick=541;tick<=552;tick++){world.time=tick/60;run(world,[owner,enemy],1/60,index);}assert.equal(data.returning,false);assert.equal(data.targetId,enemy.id);
  console.log('PASS noncombat turret grace, return, rest and reacquisition');
 }
 

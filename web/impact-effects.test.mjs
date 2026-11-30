@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runtime} from '../rigging-test/node-runtime.mjs';
+import {rewriteGameImports} from './test-runtime.mjs';
 const rt=await runtime(),T=rt.THREE,read=name=>readFile(new URL('./'+name,import.meta.url),'utf8');
 const data=text=>'data:text/javascript;base64,'+Buffer.from(text).toString('base64');
 const spatial=data(await read('spatial-index.js')),hit=data(await read('hit-resolution.js')),economy=data(await read('economy.js'));
 const score=data((await read('scoring.js')).replace("from 'three'",`from '${rt.threeURL}'`));
-const simulation=(await read('simulation.js')).replace('./spatial-index.js?v=compound-20261129b',spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace('./economy.js?v=fleet-20261129k',economy).replace('./scoring.js?v=refactor-20261127c',score)+'\nexport {combatTick};';
+const simulation=rewriteGameImports(await read('simulation.js'),economy,rt.threeURL).replace(/\.\/spatial-index\.js\?v=[\w-]+/,spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace('./scoring.js?v=refactor-20261127c',score)+'\nexport {combatTick};';
 const game=await rt.module(simulation),impactURL=data((await read('impact-effects.js')).replace("from 'three'",`from '${rt.threeURL}'`));
 const effectsSource=(await read('effects.js')).replace(/\.\/impact-effects\.js\?v=[\w-]+/,impactURL),{createEffects}=await rt.module(effectsSource);
 window.addEventListener=()=>{};

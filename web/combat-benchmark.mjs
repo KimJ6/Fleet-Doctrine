@@ -4,13 +4,14 @@ import {createHash} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
 import os from 'node:os';
 import {runtime} from '../rigging-test/node-runtime.mjs';
+import {rewriteGameImports} from './test-runtime.mjs';
 const arg=(name,fallback)=>{const raw=process.argv.find(x=>x.startsWith('--'+name+'='));const n=raw?Number(raw.split('=')[1]):fallback;if(!Number.isSafeInteger(n)||n<1)throw Error('invalid '+name);return n;};
 const warmup=arg('warmup',300),ticks=arg('ticks',1800),repeats=arg('repeats',5),rt=await runtime(),T=rt.THREE;
 const dataURL=text=>'data:text/javascript;base64,'+Buffer.from(text).toString('base64');
 const read=name=>readFile(new URL('./'+name,import.meta.url),'utf8');
 const spatialURL=dataURL(await read('spatial-index.js')),hitURL=dataURL(await read('hit-resolution.js'));
 const scoreURL=dataURL((await read('scoring.js')).replace("from 'three'","from '"+rt.threeURL+"'")),economyURL=dataURL(await read('economy.js'));
-let source=await read('simulation.js');source=source.replace('./spatial-index.js?v=compound-20261129b',spatialURL).replace('./hit-resolution.js?v=compound-20261129b',hitURL).replace('./scoring.js?v=refactor-20261127c',scoreURL).replace('./economy.js?v=fleet-20261129k',economyURL)+'\nexport {combatTick};';
+let source=rewriteGameImports(await read('simulation.js'),economyURL,rt.threeURL);source=source.replace(/\.\/spatial-index\.js\?v=[\w-]+/,spatialURL).replace('./hit-resolution.js?v=compound-20261129b',hitURL).replace('./scoring.js?v=refactor-20261127c',scoreURL)+'\nexport {combatTick};';
 const S=await rt.module(source),seed=20261127,sha=x=>createHash('sha256').update(x).digest('hex'),rng=s=>()=>{s^=s<<13;s^=s>>>17;s^=s<<5;return(s>>>0)/4294967296;};
 const scenarios=[['S16_AXIS_SPARSE',16,16,32,false],['S32_DIAGONAL_SPARSE',32,32,32,true],['S64_AXIS_DENSE',64,64,12,false],['S64_DIAGONAL_DENSE',64,64,12,true],['S128_DIAGONAL_DENSE',128,128,12,true]];
 function data(q){const [name,n,b,spread,diag]=q,r=rng(seed+n+(diag?100:0)+(spread===12?1000:0)),ships=[];for(let i=0;i<n;i++){const side=i%2;ships.push({id:'S'+String(i).padStart(3,'0'),fleetId:side?'E':'A',position:new T.Vector3((r()-.5)*spread,(r()-.5)*spread,(r()-.5)*spread+(side?-14:14)),collisionRadius:1.1,alive:true,hp:1e12,shield:0});}const shots=[];for(let i=0;i<b;i++){const owner=ships[i%n],sign=owner.fleetId==='A'?-1:1,dir=(diag?new T.Vector3((r()-.5)*.9,(r()-.5)*.9,sign):new T.Vector3(0,0,sign)).normalize();shots.push({ownerShipId:owner.id,muzzleId:'M'+i,team:sign===-1?'ALLY':'ENEMY',position:owner.position.clone().addScaledVector(dir,1.2),direction:dir,range:diag?48:32,radius:.1,damage:1,weapon:{id:'W'+i},isRayPulse:true});}return {ships,shots};}

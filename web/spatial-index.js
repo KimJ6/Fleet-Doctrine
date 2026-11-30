@@ -2,10 +2,13 @@
 // Register the entire collision bound, including cells at negative coordinates.
 export class ShipSpatialIndex {
   constructor(ships, positions, cellSize=8, radius=1.1, radiusFor=null){
-    this.cells=new Map();this.cellSize=cellSize;this.radius=radius;
-    for(const ship of ships){const p=positions?.get(ship.id)||ship.position,r=radiusFor?radiusFor(ship):(ship.collisionRadius??radius);if(!Number.isFinite(r)||r<=0)throw new Error("함선 피격 반경이 올바르지 않습니다.");this.visit(p.x-r,p.y-r,p.z-r,p.x+r,p.y+r,p.z+r,key=>{
-      let cell=this.cells.get(key);if(!cell)this.cells.set(key,cell=[]);cell.push(ship);
-    });}
+    this.cells=new Map();this.cellPool=[];this.cellSize=cellSize;this.radius=radius;this.rebuild(ships,positions,radiusFor);
+  }
+  rebuild(ships,positions,radiusFor=null){
+    for(const cell of this.cells.values()){cell.length=0;this.cellPool.push(cell);}this.cells.clear();const radius=this.radius;
+    for(const ship of ships){const p=positions?.get(ship.id)||ship.position,r=radiusFor?radiusFor(ship):(ship.collisionRadius??radius);if(!Number.isFinite(r)||r<=0)throw new Error('함선 피격 반경이 올바르지 않습니다.');this.visit(p.x-r,p.y-r,p.z-r,p.x+r,p.y+r,p.z+r,key=>{
+      let cell=this.cells.get(key);if(!cell)this.cells.set(key,cell=this.cellPool.pop()??[]);cell.push(ship);
+    });}return this;
   }
   visit(minX,minY,minZ,maxX,maxY,maxZ,fn){const n=this.cellSize;
     for(let x=Math.floor(minX/n);x<=Math.floor(maxX/n);x++)for(let y=Math.floor(minY/n);y<=Math.floor(maxY/n);y++)for(let z=Math.floor(minZ/n);z<=Math.floor(maxZ/n);z++)fn(x+','+y+','+z);
