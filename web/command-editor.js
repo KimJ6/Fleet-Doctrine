@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {applyFleetDraft} from './command-draft.js?v=runtime-20261201e';
+import {applyFleetDraft} from './command-draft.js?v=runtime-20261201g';
 export function createCommandEditor(ctx,{state,renderer,camera,orbit,pickingCamera,cameraKeys,resizeViewport,resizePickingCamera,setPickingView,samplePick,showPick,pickGrid,pickMarker,pickGuide,pickColumn,pickRow,pickNdc,pickRay,pickPlane,pickWorld,gridToWorld,worldToNearestGrid,setDestination,setMovementPolicy,setPatrolRoute,setCombatPolicy,setDefenseAnchor,setError,syncUI,updatePreview,$}){
 let menuOpen=false;
 function closeMenu(){menuOpen=false;$('pick-panel').hidden=true;}

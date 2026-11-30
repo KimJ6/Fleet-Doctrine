@@ -1,21 +1,21 @@
-import {createTactics} from './tactics.js?v=runtime-20261201e';
-import {createMovementCollision} from './movement-collision.js?v=runtime-20261201e';
-import {createCooperation} from './cooperation.js?v=runtime-20261201e';
-import { createCombatResolution } from './combat-resolution.js?v=runtime-20261201e';
-import { createFormation } from './formation.js?v=runtime-20261201e';
-import { selectMoveTarget, planCombatMoves, executeMotion, resolveAimPermission } from './movement-control.js?v=runtime-20261201e';
-import { createNavigation } from './navigation.js?v=runtime-20261201e';
-export { captureMuzzleChain, muzzlePoseFromData, buildWeaponAimSamples } from './muzzle-pose.js?v=runtime-20261201e';
-import { getRoster, rebuildRoster, invalidateRoster, invalidateAliveChange, nextFleetDisplayName, nextShipDisplayName } from './roster.js?v=runtime-20261201e';
+import {createTactics} from './tactics.js?v=runtime-20261201g';
+import {createMovementCollision} from './movement-collision.js?v=runtime-20261201g';
+import {createCooperation} from './cooperation.js?v=runtime-20261201g';
+import { createCombatResolution } from './combat-resolution.js?v=runtime-20261201g';
+import { createFormation } from './formation.js?v=runtime-20261201g';
+import { selectMoveTarget, planCombatMoves, executeMotion, resolveAimPermission } from './movement-control.js?v=runtime-20261201g';
+import { createNavigation } from './navigation.js?v=runtime-20261201g';
+export { captureMuzzleChain, muzzlePoseFromData, buildWeaponAimSamples } from './muzzle-pose.js?v=runtime-20261201g';
+import { getRoster, rebuildRoster, invalidateRoster, invalidateAliveChange, nextFleetDisplayName, nextShipDisplayName } from './roster.js?v=runtime-20261201g';
 export { invalidateRoster, invalidateAliveChange };
 import * as THREE from 'three';
-import { ShipSpatialIndex } from './spatial-index.js?v=runtime-20261201e';
+import { ShipSpatialIndex } from './spatial-index.js?v=runtime-20261201g';
 export { ShipSpatialIndex };
 import { segmentSphere, findFirstContact, findFirstCompoundContact } from './hit-resolution.js?v=compound-20261129b';
 export { segmentSphere };
 import { ZONES, SCORE_CONFIG, zoneCounts, scoreZones } from './scoring.js?v=refactor-20261127c';
 export { ZONES, SCORE_CONFIG, zoneCounts, scoreZones };
-import { createEconomy } from './economy.js?v=runtime-20261201e';
+import { createEconomy } from './economy.js?v=runtime-20261201g';
 
 // Prototype values: finite symmetric battlefield, command grid, and movement tuning.
 export const CONFIG = Object.freeze({ dt: 1/60, duration: 30, maxFrame: 0.25, maxSteps: 12, spacing: 4, weaponRange: 45, arrivalDistance: 0.04, arrivalSpeed: 0.1, shipSpeed: 5, acceleration: 4, turnRate: 1.4 });
@@ -71,7 +71,7 @@ function advanceColumnLoop(f,leader,loop){if(!loop?.valid||f.safetyStop||leader.
 
 let balanceConfig=null;
 export function configureBalance(balance){balanceConfig=balance;Object.assign(SCORE_CONFIG,{tickCount:balance.rules.score_interval_sec/CONFIG.dt,base:balance.rules.score_base,cap:balance.rules.score_advantage_cap,victory:balance.rules.victory_score});Object.assign(ECONOMY_CONFIG,{price:balance.ship.price});for(const z of ZONES)z.multiplier=z.id.startsWith('Z4')||z.id==='Z5'||z.id==='Z6'?balance.rules.center_zone_multiplier:balance.rules.side_zone_multiplier;}
-export const ship=(id,fleetId,shipType='LC01')=>{const spec=balanceConfig?.shipSpecs?.get(shipType)??(shipType==='LC01'?balanceConfig?.ship:null);if(balanceConfig&&!spec)throw Error('함선 기동 설정을 찾을 수 없습니다: '+shipType);return {id,fleetId,shipType,position:vec(),velocity:vec(),rotation:new THREE.Quaternion(),hp:spec?.max_hp??1000,maxHp:spec?.max_hp??1000,shield:spec?.max_shield??0,maxShield:spec?.max_shield??0,forwardSpeed:spec?.forward_speed??CONFIG.shipSpeed,maneuver:spec?.maneuver??null,propulsionForward:0,propulsionVertical:0,yawVelocity:0,pitchVelocity:0,rollVelocity:0,alive:true,weapons:[]};};
+export const ship=(id,fleetId,shipType='LC01')=>{const spec=balanceConfig?.shipSpecs?.get(shipType)??(shipType==='LC01'?balanceConfig?.ship:null);if(balanceConfig&&!spec)throw Error('함선 기동 설정을 찾을 수 없습니다: '+shipType);return {id,fleetId,shipType,position:vec(),velocity:vec(),rotation:new THREE.Quaternion(),hp:spec?.max_hp??1000,maxHp:spec?.max_hp??1000,shield:spec?.max_shield??0,maxShield:spec?.max_shield??0,forwardSpeed:spec?.forward_speed??CONFIG.shipSpeed,maneuver:spec?.maneuver??null,propulsionForward:0,propulsionVertical:0,propulsionLateral:0,propulsionMode:'MAIN',yawVelocity:0,pitchVelocity:0,rollVelocity:0,alive:true,weapons:[]};};
 function fleet(id,team,anchor,destination,count){
   const ships=Array.from({length:count},(_,i)=>ship(`${id}-${i+1}`,id));
   const f={id,team,formationRevision:0,rosterRevision:0,anchor:anchor.clone(),velocity:vec(),rotation:new THREE.Quaternion(),destination:vec(),destinationIndex:null,movement:{policy:'MOVE',movePoint:null,patrolPoints:[],revision:0,activeIndex:0},tactics:{policy:'COLUMN',revision:0,defenseAnchor:null,anchorRevision:0},encounter:{active:false,enemyId:null,policy:null,revision:0,anchorRevision:0,outside:0,defensePoint:null,defenseSource:null,arrived:false,mode:'HOLD'},size:vec(8,8,8),spacingLevels:{x:'normal',y:'normal',z:'normal'},ships,arrived:false,lastHorizontal:vec(0,0,1),posture:'MOVING',pathBlockId:null};
@@ -79,7 +79,7 @@ function fleet(id,team,anchor,destination,count){
 }
 const {dimensions,grid,SPACING_LEVELS,FORMATION_CONFIG,effectiveSpacing,columnDimensions,columnLayout,columnLeader,sizeForSpacing,validateSize,rawSlotsInOrder,assignSlots,rawSlots,chooseDefenseRotation,updateColumnPath,sampleColumnPath,columnPathSlots,slots,formationSlotVelocities,constrainedColumnSlots}=createFormation({CONFIG,BATTLEFIELD,axes,vec,pointKey,resetColumnRoute,insideBattlefield});
 export {dimensions,grid,SPACING_LEVELS,FORMATION_CONFIG,effectiveSpacing,columnDimensions,sizeForSpacing,validateSize,slots,formationSlotVelocities};
-const {NAVIGATION_CONFIG,navigateShip,integrateManeuver,steerShip,cloneManeuverState,predictManeuver}=createNavigation({CONFIG,BATTLEFIELD,axes,vec,facing});
+const {NAVIGATION_CONFIG,choosePropulsion,navigateShip,integrateManeuver,steerShip,cloneManeuverState,predictManeuver}=createNavigation({CONFIG,BATTLEFIELD,axes,vec,facing});
 export {NAVIGATION_CONFIG,navigateShip,integrateManeuver,steerShip,cloneManeuverState,predictManeuver};
 const approach=(a,b,step)=>a+THREE.MathUtils.clamp(b-a,-step,step);
 export function initialState(){
@@ -243,7 +243,7 @@ export function step(state,dt=CONFIG.dt){
   for(const f of state.fleets){if(!f.preparedMovement||!f.motionLimits)continue;const {points,aliveIndices,slotVelocities}=f.preparedMovement;const breakthrough=f.encounter.breakthrough;if(breakthrough?.phase==='CHARGE'&&f.ships.some(ship=>ship.alive&&(ship.yieldState||ship.recoveryCommand||ship.blockedBy))){breakthrough.phase='FORMATION';breakthrough.readyTime=0;}
     f.ships.forEach((s,i)=>{
       if(!s.alive)return;if(s.aimRecoveryPolicy!==f.tactics.policy){s.aimRecoveryPolicy=f.tactics.policy;s.aimRecoveryActive=false;s.aimRecoveryStage=0;s.aimRecoveryTarget=null;s.aimPlannedRevision=undefined;}
-      const {target,recovery,separating,owner}=selectMoveTarget(f,s,points[i],snapshot);
+      const {target,recovery,separating,owner}=selectMoveTarget(f,s,points[i],snapshot);choosePropulsion(s,target,(owner==='BASE'||owner==='COMBAT')&&!(f.tactics.policy==='COLUMN'&&s.id===f.columnLeaderId)?slotVelocities[i]:null);
       let face=vec(0,0,1).applyQuaternion(f.rotation);
       if(f.tactics.policy==='POINT_DEFENSE'){
         const radial=points[i].clone().sub(f.anchor);radial.y=0;

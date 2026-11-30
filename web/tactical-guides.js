@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getRoster } from './roster.js?v=runtime-20261201e';
+import { getRoster } from './roster.js?v=runtime-20261201g';
 import { fleetActivity } from './status-ui.js?v=ui-20261130f';
 export function createTacticalGuides({state,scene,viewport,$,tacticLabels,isEditing,getSelected,getCamera,getChosenShip}){
 const guideBuffer=(color,capacity)=>{const geo=new THREE.BufferGeometry(),array=new Float32Array(capacity*6);geo.setAttribute('position',new THREE.BufferAttribute(array,3).setUsage(THREE.DynamicDrawUsage));const lines=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({color,transparent:true,opacity:.7,depthTest:false}));lines.frustumCulled=false;scene.add(lines);return {geo,array,lines};};
