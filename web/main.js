@@ -1,17 +1,17 @@
-import {createCommandPicker} from './command-picker.js?v=runtime-20261130j';
-import {createFleetPanel} from './fleet-panel.js?v=runtime-20261130j';
-import {createCommandEditor} from './command-editor.js?v=runtime-20261130j';
-import { createBattleMinimap } from './battle-minimap.js?v=runtime-20261130j';
-import { createTacticalGuides } from './tactical-guides.js?v=runtime-20261130j';
-import { getRoster, invalidateRoster, setFleetSpacing, nextShipDisplayName, swapFleetShips, transferFleetShip, removeEmptyFleet as removeEmptyFleetFromState } from './roster.js?v=runtime-20261130j';
+import {createCommandPicker} from './command-picker.js?v=runtime-20261201b';
+import {createFleetPanel} from './fleet-panel.js?v=runtime-20261201b';
+import {createCommandEditor} from './command-editor.js?v=runtime-20261201b';
+import { createBattleMinimap } from './battle-minimap.js?v=runtime-20261201b';
+import { createTacticalGuides } from './tactical-guides.js?v=runtime-20261201b';
+import { getRoster, invalidateRoster, setFleetSpacing, nextShipDisplayName, swapFleetShips, transferFleetShip, removeEmptyFleet as removeEmptyFleetFromState } from './roster.js?v=runtime-20261201b';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=runtime-20261130j';
-import { approximateMoveBatch } from './ship-rig-adapter.js?v=runtime-20261130j';
-import { loadShipViews } from './ship-view.js?v=runtime-20261130j';
+import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=runtime-20261201b';
+import { approximateMoveBatch } from './ship-rig-adapter.js?v=runtime-20261201b';
+import { loadShipViews } from './ship-view.js?v=runtime-20261201b';
 import { loadBalance } from './balance.js?v=command-20261130d';
-import { createBattleCombat } from './weapon-combat.js?v=runtime-20261130j';
-import { createEffects } from './effects.js?v=runtime-20261130j';
+import { createBattleCombat } from './weapon-combat.js?v=runtime-20261201b';
+import { createEffects } from './effects.js?v=runtime-20261201b';
 import { createCameraInput } from './camera-input.js?v=refactor-20261127c';
 import { createStatusUI } from './status-ui.js?v=ui-20261130f';
 
@@ -35,7 +35,7 @@ const friendly = state.fleets.filter(f => f.team === 'ALLY');
 let prepareUnitView=null;state.rayEffects=[];
 let selected = friendly[0];
 let draft = null;
-let manualPaused=false,fleetPanelOpen=true;
+let manualPaused=false,fleetPanelOpen=false;
 const tacticLabels={COLUMN:'단종진',LINE:'일자진',BREAKTHROUGH:'어린진',POINT_DEFENSE:'원형진'};
 const tacticDescriptions={COLUMN:'종렬로 이동하며 경로가 막히면 정지하고, 경로가 열리면 재개합니다.',LINE:'적을 향해 전면을 전개하고 교전합니다.',BREAKTHROUGH:'어린진을 형성해 전방의 적 진형을 돌파합니다.',POINT_DEFENSE:'조우 시 거점에 구형 진형을 구축합니다.'};
 const viewport=$('viewport');
@@ -54,7 +54,7 @@ const {cameraKeys,moveCamera}=createCameraInput({camera,orbit,isPicking:()=>!!dr
 scene.add(new THREE.HemisphereLight(0xddeaff,0x44536c,2));const light=new THREE.DirectionalLight(0xffffff,2.2);light.position.set(-20,40,30);scene.add(light);
 const defenseMarker=new THREE.Mesh(new THREE.OctahedronGeometry(1),new THREE.MeshBasicMaterial({color:0xb8ff91,wireframe:true,depthTest:false}));defenseMarker.renderOrder=3;scene.add(defenseMarker);
 
-const lineMaterial=new THREE.LineBasicMaterial({color:0x51b7a2});const lineGeometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]);const route=new THREE.Line(lineGeometry,lineMaterial);scene.add(route);
+const lineMaterial=new THREE.LineBasicMaterial({color:0x51b7a2});const lineGeometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]);const route=new THREE.LineSegments(lineGeometry,lineMaterial);scene.add(route);
 const views=new Map(), rigs=new Map();
 for(const zone of ZONES){const size=zone.max.clone().sub(zone.min),center=zone.min.clone().add(zone.max).multiplyScalar(.5);const box=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x,size.y,size.z)),new THREE.LineBasicMaterial({color:zone.multiplier===2?0xc69b51:0x3d7388,transparent:true,opacity:.36}));box.position.copy(center);scene.add(box);}
 
@@ -70,7 +70,7 @@ const pickBandMaterial=new THREE.MeshBasicMaterial({color:0x51b7a2,transparent:t
 const pickGuide = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0xffd46a,depthTest:false}));pickGuide.visible=false;pickGuide.renderOrder=3;scene.add(pickGuide);
 const pickRay = new THREE.Raycaster(),pickNdc = new THREE.Vector2(),pickPlane = new THREE.Plane(),pickWorld = new THREE.Vector3();
 const {resizePickingCamera,setPickingView,samplePick,showPick}=createCommandPicker({viewportSize,pickingCamera,getDraft:()=>draft,getSelected:()=>selected,pickGrid,pickMarker,pickGuide,pickColumn,pickRow,$,COMMAND_GRID,BATTLEFIELD,gridToWorld,worldToNearestGrid,insideBattlefield,renderer,pickNdc,pickRay,pickPlane,pickWorld});
-const {startPicking,endPicking,commitPick,refreshDraft}=createCommandEditor({get draft(){return draft;},set draft(value){draft=value;},get selected(){return selected;},get activeCamera(){return activeCamera;},set activeCamera(value){activeCamera=value;},get previewKey(){return previewKey;},set previewKey(value){previewKey=value;}},{state,renderer,camera,orbit,pickingCamera,cameraKeys,resizeViewport,resizePickingCamera,setPickingView,samplePick,showPick,pickGrid,pickMarker,pickGuide,pickColumn,pickRow,pickNdc,pickRay,pickPlane,pickWorld,gridToWorld,worldToNearestGrid,setDestination,setMovementPolicy,setPatrolRoute,setCombatPolicy,setDefenseAnchor,setError,syncUI,updatePreview,$});
+const {startPicking,endPicking,commitPick,refreshDraft,isMenuOpen}=createCommandEditor({get draft(){return draft;},set draft(value){draft=value;},get selected(){return selected;},get activeCamera(){return activeCamera;},set activeCamera(value){activeCamera=value;},get previewKey(){return previewKey;},set previewKey(value){previewKey=value;}},{state,renderer,camera,orbit,pickingCamera,cameraKeys,resizeViewport,resizePickingCamera,setPickingView,samplePick,showPick,pickGrid,pickMarker,pickGuide,pickColumn,pickRow,pickNdc,pickRay,pickPlane,pickWorld,gridToWorld,worldToNearestGrid,setDestination,setMovementPolicy,setPatrolRoute,setCombatPolicy,setDefenseAnchor,setError,syncUI,updatePreview,$});
 const referenceGrid=new THREE.GridHelper(120,15,0x45687c,0x253c4b);referenceGrid.material.transparent=true;referenceGrid.material.opacity=.45;referenceGrid.material.depthWrite=false;scene.add(referenceGrid);
 const tacticalGuides=createTacticalGuides({state,scene,viewport,$,tacticLabels,isEditing:()=>!!draft,getSelected:()=>selected,getCamera:()=>activeCamera,getChosenShip:()=>chosenShip});
 const mapCanvas=$('minimap');
@@ -108,8 +108,8 @@ const drawMinimap=createBattleMinimap({state,mapCanvas,mapContext,planeDefinitio
 let pointerStart=null;
 function panPicking(dx,dy){if(!draft)return;const scale=150/(Math.max(1,renderer.domElement.clientHeight)*pickingCamera.zoom);if(draft.phase==='PICK_XZ'){pickingCamera.position.x=THREE.MathUtils.clamp(pickingCamera.position.x-dx*scale,BATTLEFIELD.min.x,BATTLEFIELD.max.x);pickingCamera.position.z=THREE.MathUtils.clamp(pickingCamera.position.z-dy*scale,BATTLEFIELD.min.z,BATTLEFIELD.max.z);}else{pickingCamera.position.z=THREE.MathUtils.clamp(pickingCamera.position.z-dx*scale,BATTLEFIELD.min.z,BATTLEFIELD.max.z);pickingCamera.position.y=THREE.MathUtils.clamp(pickingCamera.position.y+dy*scale,BATTLEFIELD.min.y,BATTLEFIELD.max.y);}pickingCamera.updateMatrixWorld(true);pickMarker.visible=false;}
 function movePicking(dt){if(!draft)return;const dx=(cameraKeys.has('KeyD')?1:0)-(cameraKeys.has('KeyA')?1:0),dy=(cameraKeys.has('KeyW')?1:0)-(cameraKeys.has('KeyS')?1:0);if(dx||dy){const speed=18*dt,scale=150/(Math.max(1,renderer.domElement.clientHeight)*pickingCamera.zoom);panPicking(-dx*speed/scale,dy*speed/scale);}}
-renderer.domElement.addEventListener('pointerdown',event=>{if(event.button!==0)return;pointerStart={x:event.clientX,y:event.clientY,lastX:event.clientX,lastY:event.clientY,dragged:false};if(draft)renderer.domElement.setPointerCapture(event.pointerId);});
-renderer.domElement.addEventListener('pointermove',event=>{if(!draft||!pointerStart)return;const distance=Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y);if(distance>4)pointerStart.dragged=true;if(pointerStart.dragged){panPicking(event.clientX-pointerStart.lastX,event.clientY-pointerStart.lastY);pointerStart.lastX=event.clientX;pointerStart.lastY=event.clientY;}});
+renderer.domElement.addEventListener('pointerdown',event=>{if(event.button!==0||isMenuOpen())return;pointerStart={x:event.clientX,y:event.clientY,lastX:event.clientX,lastY:event.clientY,dragged:false};if(draft)renderer.domElement.setPointerCapture(event.pointerId);});
+renderer.domElement.addEventListener('pointermove',event=>{if(!draft||isMenuOpen()||!pointerStart)return;const distance=Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y);if(distance>4)pointerStart.dragged=true;if(pointerStart.dragged){panPicking(event.clientX-pointerStart.lastX,event.clientY-pointerStart.lastY);pointerStart.lastX=event.clientX;pointerStart.lastY=event.clientY;}});
 renderer.domElement.addEventListener('pointerup',event=>{
   if(!pointerStart||pointerStart.dragged||Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4){pointerStart=null;return;}
   pointerStart=null;if(draft){commitPick(event);return;}
@@ -118,7 +118,7 @@ renderer.domElement.addEventListener('pointercancel',()=>{pointerStart=null;});
 let previewKey='';
 function updatePreview(){
   defenseMarker.visible=!!draft?.defense&&draft.tactic==='POINT_DEFENSE';if(defenseMarker.visible)defenseMarker.position.copy(gridToWorld(draft.defense));route.visible=!!draft?.target;referenceGrid.visible=!draft;
-  if(!draft||!draft.target||previewKey==='ready')return;previewKey='ready';const start=selected.anchor,end=gridToWorld(draft.target),direction=end.clone().sub(start).normalize(),side=direction.clone().cross(new THREE.Vector3(0,1,0));if(side.lengthSq()<1e-6)side.set(1,0,0);side.normalize();const arrow=(p,sign)=>[p.clone().addScaledVector(direction,-sign*2).addScaledVector(side,1),p,p.clone().addScaledVector(direction,-sign*2).addScaledVector(side,-1)];const points=[start,end,...arrow(end,1)];if(draft.roundTrip)points.push(start,...arrow(start,-1));lineGeometry.setFromPoints(points);
+  if(!draft||!draft.target||previewKey==='ready')return;previewKey='ready';const unchanged=draft.roundTrip&&draft.originalRoundTrip&&JSON.stringify(draft.target)===draft.originalTarget,start=unchanged&&selected.movement.patrolPoints[1]?gridToWorld(selected.movement.patrolPoints[1]):draft.roundTrip?gridToWorld(worldToNearestGrid(selected.anchor)):selected.anchor,end=gridToWorld(draft.target),direction=end.clone().sub(start).normalize(),side=direction.clone().cross(new THREE.Vector3(0,1,0));if(side.lengthSq()<1e-6)side.set(1,0,0);side.normalize();const arrow=(p,sign)=>[p,p.clone().addScaledVector(direction,-sign*2).addScaledVector(side,1),p,p.clone().addScaledVector(direction,-sign*2).addScaledVector(side,-1)];const points=[start,end,...arrow(end,1)];if(draft.roundTrip)points.push(...arrow(start,-1));lineGeometry.setFromPoints(points);
   if(draft.defense)defenseMarker.position.copy(gridToWorld(draft.defense));
 }let draggedShip=null,draggedReserve=null,chosenShip=null;
 function swapShips(a,b){if(state.phase!=='PREPARATION'||draft||!swapFleetShips(state,selected,a,b))return;chosenShip=null;refreshShips();updatePreview();}
@@ -189,5 +189,5 @@ renderer.setAnimationLoop(ms=>{
 
 
   // Status text is updated without replacing interactive controls.
-  if(draft)movePicking(elapsed);else{orbit.update();moveCamera(elapsed);}if(state.profile)$('zoom-debug').textContent=draft?'입력 줌 '+pickingCamera.zoom.toFixed(2)+'×':'카메라 거리 '+camera.position.distanceTo(orbit.target).toFixed(1);const renderStart=state.profile&&measuredFrame?performance.now():null;renderer.render(scene,activeCamera);if(ms-(state.lastMapRefresh??0)>=100){state.lastMapRefresh=ms;drawMinimap();}if(renderStart!==null)state.profile.ms.renderSubmit=(state.profile.ms.renderSubmit||0)+performance.now()-renderStart;
+  if(draft){if(!isMenuOpen())movePicking(elapsed);}else{orbit.update();moveCamera(elapsed);}if(state.profile)$('zoom-debug').textContent=draft?'입력 줌 '+pickingCamera.zoom.toFixed(2)+'×':'카메라 거리 '+camera.position.distanceTo(orbit.target).toFixed(1);const renderStart=state.profile&&measuredFrame?performance.now():null;renderer.render(scene,activeCamera);if(ms-(state.lastMapRefresh??0)>=100){state.lastMapRefresh=ms;drawMinimap();}if(renderStart!==null)state.profile.ms.renderSubmit=(state.profile.ms.renderSubmit||0)+performance.now()-renderStart;
 });

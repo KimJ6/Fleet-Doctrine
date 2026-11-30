@@ -1,6 +1,6 @@
 export function createCombatResolution({ShipSpatialIndex,findFirstContact,findFirstCompoundContact,addProfile,invalidateAliveChange,SCORE_CONFIG,scoreZones}){
 function applyCombatDamage(state,damage){
-  for(const [ship,value] of damage){const absorbed=Math.min(ship.shield??0,value);ship.shield=(ship.shield??0)-absorbed;ship.hp=Math.max(0,ship.hp-(value-absorbed));if(ship.hp===0){ship.alive=false;invalidateAliveChange(state,state.roster?.fleetById.get(ship.fleetId)??state.fleets.find(f=>f.id===ship.fleetId));const record=state.reserves.find(r=>r.id===ship.id);if(record)record.status='DESTROYED';}}
+  for(const [ship,value] of damage){const absorbed=Math.min(ship.shield??0,value);ship.shield=(ship.shield??0)-absorbed;ship.hp=Math.max(0,ship.hp-(value-absorbed));if(ship.hp===0){ship.alive=false;ship.activeRayCount=0;invalidateAliveChange(state,state.roster?.fleetById.get(ship.fleetId)??state.fleets.find(f=>f.id===ship.fleetId));const record=state.reserves.find(r=>r.id===ship.id);if(record)record.status='DESTROYED';}}
 }
 // Visual allocation follows the already-approved stable attack order; it never
 // applies damage and is bounded by the actual aggregate state change.

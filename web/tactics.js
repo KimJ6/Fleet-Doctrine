@@ -106,7 +106,7 @@ function updateEncounters(state,dt,movementIndex){
       e.target=e.defensePoint.clone();e.face=null;
       if(!e.arrived){
         const goals=slots(f),living=f.ships.map((ship,i)=>({ship,i})).filter(x=>x.ship.alive);
-        const headingError=Math.max(0,...living.map(({ship,i})=>{const radial=goals[i].clone().sub(f.anchor);radial.y=0;if(radial.lengthSq()<1e-8)return 0;const bow=vec(0,0,1).applyQuaternion(ship.rotation);bow.y=0;return bow.lengthSq()<1e-8?Math.PI:bow.angleTo(radial);}));
+        const headingError=Math.max(0,...living.map(({ship,i})=>{if(ship.combatPosture)return 0;const radial=goals[i].clone().sub(f.anchor);radial.y=0;if(radial.lengthSq()<1e-8)return 0;const bow=vec(0,0,1).applyQuaternion(ship.rotation);bow.y=0;return bow.lengthSq()<1e-8?Math.PI:bow.angleTo(radial);}));
         const positionReady=f.anchor.distanceTo(e.defensePoint)<=CONFIG.arrivalDistance&&f.velocity.length()<=CONFIG.arrivalSpeed&&living.length>0&&living.every(({ship,i})=>ship.position.distanceTo(goals[i])<=.8&&ship.velocity.length()<=.5);
         {const ready=positionReady&&headingError<=Math.acos(.9);e.defenseReadyTime=ready?(e.defenseReadyTime||0)+dt:0;e.arrived=ready&&e.defenseReadyTime>=.3;}
         if(!e.arrived&&living.length){

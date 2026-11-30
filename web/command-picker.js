@@ -5,7 +5,7 @@ function resizePickingCamera(){
 }
 function setPickingView(){
   const draft=getDraft(),selected=getSelected();
-  if(!draft)return;resizePickingCamera();
+  if(!draft)return;resizePickingCamera();$('pick-stage').textContent=(draft.phase==='PICK_Y'?'YZ · 높이 선택':draft.defenseMode?'XZ · 방어 거점 선택':'XZ · 이동 목표 선택')+' · 우클릭 명령 메뉴';
   if(draft.phase==='PICK_XZ'){
     const a=selected.anchor,c=draft.xzCenter||{x:a.x,z:a.z};pickingCamera.position.set(c.x,300,c.z);pickingCamera.up.set(0,0,-1);pickingCamera.lookAt(c.x,0,c.z);
     pickGrid.rotation.set(0,0,0);pickGrid.position.set(0,0,0);pickMarker.rotation.set(-Math.PI/2,0,0);pickGuide.visible=false;pickColumn.visible=pickRow.visible=false;$('pick-title').textContent=selected.displayName+' 함대 · ① 수평 위치';
