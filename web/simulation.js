@@ -5,7 +5,7 @@ import { segmentSphere, findFirstContact, findFirstCompoundContact } from './hit
 export { segmentSphere };
 import { ZONES, SCORE_CONFIG, zoneCounts, scoreZones } from './scoring.js?v=refactor-20261127c';
 export { ZONES, SCORE_CONFIG, zoneCounts, scoreZones };
-import { createEconomy } from './economy.js?v=command-20261130d';
+import { createEconomy } from './economy.js?v=ui-20261130f';
 
 // Prototype values: finite symmetric battlefield, command grid, and movement tuning.
 export const CONFIG = Object.freeze({ dt: 1/60, duration: 30, maxFrame: 0.25, maxSteps: 12, spacing: 4, weaponRange: 45, arrivalDistance: 0.04, arrivalSpeed: 0.1, shipSpeed: 5, acceleration: 4, turnRate: 1.4 });
@@ -307,7 +307,8 @@ export function predictManeuver(ship,target,ticks,options={}){
 }
 export function initialState(){
   const fleets=[fleet('A','ALLY',vec(-8,0,46),vec(-8,0,0),4),fleet('B','ALLY',vec(8,0,46),vec(8,0,0),4),fleet('E','ENEMY',vec(-8,0,-46),vec(-8,0,0),4),fleet('F','ENEMY',vec(8,0,-46),vec(8,0,0),4)];
-  for(const f of fleets){const forward=vec(0,0,f.team==='ALLY'?-1:1);f.rotation.copy(facing(forward,vec(0,1,0)));f.lastHorizontal.copy(vec(forward.x,0,forward.z).normalize());const points=slots(f);f.ships.forEach((s,i)=>{s.position.copy(points[i]);s.rotation.copy(f.rotation);});if(f.team==='ALLY')setDestination(f,null);}return {phase:'PREPARATION',time:0,remaining:CONFIG.duration,fleets,shotEffects:[],fxRequests:[],attackEvents:[],nextAttackId:1,combatStats:{},scores:{ALLY:0,ENEMY:0},scoreTicks:0,result:null,combat:null,reserves:[],purchaseResults:{},nextShipId:1,nextFleetId:1,preparationId:0,aiPrepared:-1,assetsAvailable:true,stalledDeployments:0};
+  const names={ALLY:0,ENEMY:0},shipNames={};for(const f of fleets){f.displayName=(f.team==='ENEMY'?'적 ':'')+(++names[f.team]);for(const unit of f.ships){const key=f.team+':'+unit.shipType;unit.displayName=(f.team==='ENEMY'?'적 ':'')+unit.shipType+'-'+String(shipNames[key]=(shipNames[key]||0)+1).padStart(2,'0');}}
+  for(const f of fleets){const forward=vec(0,0,f.team==='ALLY'?-1:1);f.rotation.copy(facing(forward,vec(0,1,0)));f.lastHorizontal.copy(vec(forward.x,0,forward.z).normalize());const points=slots(f);f.ships.forEach((s,i)=>{s.position.copy(points[i]);s.rotation.copy(f.rotation);});if(f.team==='ALLY')setDestination(f,null);}return {phase:'PREPARATION',time:0,remaining:CONFIG.duration,fleets,shotEffects:[],fxRequests:[],attackEvents:[],nextAttackId:1,combatStats:{},scores:{ALLY:0,ENEMY:0},scoreTicks:0,result:null,combat:null,reserves:[],purchaseResults:{},nextShipId:1,nextFleetId:1,displayFleetSerial:names,displayShipSerial:shipNames,preparationId:0,aiPrepared:-1,assetsAvailable:true,stalledDeployments:0};
 }
 // User-created empty fleets are drafts until a ship or reserve is assigned.
 export function createEmptyFleet(state,sourceId){
@@ -315,7 +316,7 @@ export function createEmptyFleet(state,sourceId){
   const source=state.fleets.find(f=>f.id===sourceId&&f.team==='ALLY');if(!source)return {ok:false,reason:'선택한 함대를 찾을 수 없습니다.'};
   if(state.fleets.some(f=>f.team==='ALLY'&&f.emptyDraft&&f.ships.length===0))return {ok:false,reason:'먼저 빈 함대에 함선을 배치하세요.'};
   let id;do{id='ALLY-F'+state.nextFleetId++;}while(state.fleets.some(f=>f.id===id));
-  const created=fleet(id,'ALLY',source.anchor,source.anchor,0);setDestination(created,null);created.emptyDraft=true;created.rotation.copy(source.rotation);created.lastHorizontal.copy(source.lastHorizontal);created.spacingLevels={...source.spacingLevels};created.size.copy(sizeForSpacing(0,created.spacingLevels));state.fleets.push(created);return {ok:true,fleet:created};
+  const created=fleet(id,'ALLY',source.anchor,source.anchor,0);state.displayFleetSerial??={ALLY:state.fleets.filter(f=>f.team==='ALLY').length,ENEMY:state.fleets.filter(f=>f.team==='ENEMY').length};created.displayName=String(++state.displayFleetSerial.ALLY);setDestination(created,null);created.emptyDraft=true;created.rotation.copy(source.rotation);created.lastHorizontal.copy(source.lastHorizontal);created.spacingLevels={...source.spacingLevels};created.size.copy(sizeForSpacing(0,created.spacingLevels));state.fleets.push(created);return {ok:true,fleet:created};
 }
 // Phase 3 prototype: values are tuning settings, not final game balance.
 export const ECONOMY_CONFIG={typeId:'light-cruiser-01',price:30,maxOwned:32,spawnSpacing:4,spawnDepth:4,spawnRadius:1.1};

@@ -1,11 +1,10 @@
 export function fleetActivity(f,state){
   const e=f.encounter;
   if(f.columnGoalBlocked)return '전장 경계로 진형 배치 불가';
-  if(e.active){const activity=e.breakthrough?({FORMATION:'돌파 준비 중',CHARGE:'돌파 진입 중',TRANSIT:'돌파 중'}[e.breakthrough.phase]||'돌파 중'):e.policy==='LINE'?(f.safetyStop?'대치 사격 중':'적 함대 접근 중'):e.arrived?'거점 방어 중':'거점 이동 중';return activity+(e.enemyId?' · 적 '+e.enemyId+' 함대':'');}
+  if(e.active){const activity=e.breakthrough?({FORMATION:'돌파 준비 중',CHARGE:'돌파 진입 중',TRANSIT:'돌파 중'}[e.breakthrough.phase]||'돌파 중'):e.policy==='LINE'?(e.lineEngaged||f.safetyStop?'대치 사격 중':'적 함대 접근 중'):e.arrived?'거점 방어 중':f.assembly?.phase==='ASSEMBLE'?'원형진 구성 중':'거점 이동 중';const enemy=state.fleets.find(other=>other.id===e.enemyId);return activity+(enemy?' · '+enemy.displayName+' 함대':'');}
   if(f.pathBlockId)return '대치 사격 중';
   if(state.recoveryResult?.result==='BLOCKED'&&f.ships.some(ship=>ship.id===state.recoveryResult.requester||ship.id===state.recoveryResult.other))return '아군 교착: 이동 공간을 확보하지 못함';
   if(f.assembly?.phase==='ASSEMBLE')return '어린진 구성 중';
-  if(e.reason)return e.reason;
   if(f.arrived&&f.movement.movePoint)return '목적지 도착';
   return f.movement.policy==='PATROL'?'순찰 중':f.movement.movePoint?'이동 중':'제자리 대기';
 }
@@ -21,17 +20,13 @@ function formationDiagnostic(f){
   else diagnosticText=' · 거점진단 거리='+(e.defensePoint?f.anchor.distanceTo(e.defensePoint).toFixed(2):'--')+' 정체시간='+(e.defenseStallTime??0).toFixed(1)+'초'+common;
   return diagnosticText;
 }
-function updateEconomySummary(){
-  return;
-}
+
 function updateStatus(){
   const {selected,draft,manualPaused}=getContext();
-  updateEconomySummary();
   $('ally-score').textContent=state.scores.ALLY;$('enemy-score').textContent=state.scores.ENEMY;$('victory-score').textContent=SCORE_CONFIG.victory;
   $('hud').textContent=state.phase==='RESULT'?(state.result==='DRAW'?'무승부':state.result==='ALLY'?'아군 승리':'적군 승리'):state.phase==='RUNNING'?'전투 중 · '+state.remaining.toFixed(1)+'초':draft?'위치 지정 중':state.time===0?'전투 준비':manualPaused?'일시정지':'다음 전투 준비';
-  $('fleet-title').textContent=selected.id+' 함대 · '+selected.ships.filter(s=>s.alive).length+'척';const levels=Object.values(selected.spacingLevels),spacing=levels.every(x=>x===levels[0])?({tight:'좁게',normal:'보통',wide:'넓게'}[levels[0]]):'개별';$('command-summary').textContent=(selected.movement.policy==='PATROL'?'순찰':'목적지 이동')+' · '+tacticLabels[selected.tactics.policy]+' · '+spacing+' 간격';
-  const e=selected.encounter;let activity=fleetActivity(selected,state);if(state.phase==='PREPARATION')activity=state.time===0?'준비 중':(manualPaused?'일시정지 · ':'준비 중 · ')+activity;$('fleet-info').textContent=tacticLabels[selected.tactics.policy]+' · '+activity;$('fleet-info').hidden=false;
-  if($('debug-menu').open){const p=state.profile,frame=p?.frameSummary;const metrics=p?' · PROFILE ticks='+p.ticks+' shots='+p.shots+' frames='+p.frames+' wall='+p.wallMs.toFixed(0)+'ms capped='+p.cappedMs.toFixed(1)+'ms dropped='+p.droppedStepMs.toFixed(1)+'ms'+(frame?' frame-p50/p95/p99='+[frame.p50,frame.p95,frame.p99].map(v=>v.toFixed(1)).join('/')+'ms samples='+frame.samples:'')+' '+Object.entries(p.ms).map(([k,v])=>k+'='+v.toFixed(1)+'ms').join(' '):'';$('debug-target').textContent='이동 목표 '+selected.destination.toArray().map(x=>x.toFixed(1)).join(', ')+' · '+(e.policy||'MOVEMENT')+(p?formationDiagnostic(selected):'')+metrics;}
+  const e=selected.encounter;
+  if(state.profile&&$('debug-menu').open){const p=state.profile,frame=p?.frameSummary;const metrics=p?' · PROFILE ticks='+p.ticks+' shots='+p.shots+' frames='+p.frames+' wall='+p.wallMs.toFixed(0)+'ms capped='+p.cappedMs.toFixed(1)+'ms dropped='+p.droppedStepMs.toFixed(1)+'ms'+(frame?' frame-p50/p95/p99='+[frame.p50,frame.p95,frame.p99].map(v=>v.toFixed(1)).join('/')+'ms samples='+frame.samples:'')+' '+Object.entries(p.ms).map(([k,v])=>k+'='+v.toFixed(1)+'ms').join(' '):'';$('debug-target').textContent='이동 목표 '+selected.destination.toArray().map(x=>x.toFixed(1)).join(', ')+' · '+(e.policy||'MOVEMENT')+(p?formationDiagnostic(selected):'')+metrics;}
 }
-return {updateEconomySummary,updateStatus};
+return {updateStatus};
 }
