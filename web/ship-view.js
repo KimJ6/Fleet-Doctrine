@@ -2,7 +2,7 @@ import { invalidateRoster } from './roster.js?v=runtime-20261201g';
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { discoverRig, initializeWeapons, pitchRange } from '../rigging-test/rig-control.js';
-import { captureMuzzleChain, muzzlePoseFromData, buildWeaponAimSamples } from './simulation.js?v=runtime-20261201g';
+import { captureMuzzleChain, muzzlePoseFromData, buildWeaponAimSamples } from './simulation.js?v=aim-20261201a';
 import { GameRigSafety } from './ship-rig-adapter.js?v=runtime-20261201g';
 import { validateColliderProfile } from './collider-profile.js?v=compound-20261129b';
 

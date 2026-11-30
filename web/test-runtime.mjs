@@ -4,11 +4,12 @@ const combat=data(readFileSync(new URL('./combat-resolution.js',import.meta.url)
 const control=data(readFileSync(new URL('./movement-control.js',import.meta.url),'utf8'));
 const roster=data(readFileSync(new URL('./roster.js',import.meta.url),'utf8'));
 const formation=readFileSync(new URL('./formation.js',import.meta.url),'utf8');
+const balance=data(readFileSync(new URL('./balance.js',import.meta.url),'utf8'));
 const navigation=readFileSync(new URL('./navigation.js',import.meta.url),'utf8');
 const muzzle=readFileSync(new URL('./muzzle-pose.js',import.meta.url),'utf8');
 const tactics=readFileSync(new URL('./tactics.js',import.meta.url),'utf8');
 const cooperation=readFileSync(new URL('./cooperation.js',import.meta.url),'utf8');
 const collision=data(readFileSync(new URL('./movement-collision.js',import.meta.url),'utf8'));
 export function rewriteGameImports(source,economy,threeURL){
-  return source.replace(/\.\/tactics\.js\?v=[\w-]+/,data(tactics.replace("from 'three'",`from '${threeURL}'`))).replace(/\.\/cooperation\.js\?v=[\w-]+/,data(cooperation.replace("from 'three'",`from '${threeURL}'`))).replace(/\.\/movement-collision\.js\?v=[\w-]+/,collision).replace(/\.\/economy\.js\?v=[\w-]+/,economy).replace(/\.\/roster\.js\?v=[\w-]+/,roster).replace(/\.\/movement-control\.js\?v=[\w-]+/,control).replace(/\.\/combat-resolution\.js\?v=[\w-]+/,combat).replace(/\.\/muzzle-pose\.js\?v=[\w-]+/,data(muzzle.replace("from 'three'",`from '${threeURL}'`))).replace(/\.\/navigation\.js\?v=[\w-]+/,data(navigation.replace("from 'three'",`from '${threeURL}'`))).replace(/\.\/formation\.js\?v=[\w-]+/,data(formation.replace("from 'three'",`from '${threeURL}'`)));
+  return source.replace(/\.\/tactics\.js\?v=[\w-]+/,data(tactics.replace("from 'three'",`from '${threeURL}'`))).replace(/\.\/cooperation\.js\?v=[\w-]+/,data(cooperation.replace("from 'three'",`from '${threeURL}'`))).replace(/\.\/movement-collision\.js\?v=[\w-]+/,collision).replace(/\.\/economy\.js\?v=[\w-]+/,economy).replace(/\.\/roster\.js\?v=[\w-]+/,roster).replace(/\.\/movement-control\.js\?v=[\w-]+/,control).replace(/\.\/combat-resolution\.js\?v=[\w-]+/,combat).replace(/\.\/muzzle-pose\.js\?v=[\w-]+/,data(muzzle.replace("from 'three'",`from '${threeURL}'`))).replace(/\.\/navigation\.js\?v=[\w-]+/,data(navigation.replace("from 'three'",`from '${threeURL}'`).replace(/\.\/balance\.js\?v=[\w-]+/,balance))).replace(/\.\/formation\.js\?v=[\w-]+/,data(formation.replace("from 'three'",`from '${threeURL}'`)));
 }
