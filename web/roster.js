@@ -5,7 +5,7 @@ export function setFleetSpacing(fleet,levels,size){if(['x','y','z'].some(axis=>f
 export function rebuildRoster(state){
   const roster=state.roster??={fleetById:new Map(),shipById:new Map(),liveShips:[],teamByFleet:new Map()};roster.fleetById.clear();roster.shipById.clear();roster.teamByFleet.clear();roster.liveShips.length=0;(roster.liveShipById??=new Map()).clear();
   for(const fleet of state.fleets){roster.fleetById.set(fleet.id,fleet);roster.teamByFleet.set(fleet.id,fleet.team);for(const ship of fleet.ships){roster.shipById.set(ship.id,ship);if(ship.alive){roster.liveShips.push(ship);roster.liveShipById.set(ship.id,ship);}}}
-  state.rosterDirty=false;return roster;
+  roster.orderedLiveShips=roster.liveShips.slice().sort((a,b)=>a.id.localeCompare(b.id));state.rosterDirty=false;return roster;
 }
 export function getRoster(state){return !state.roster||state.rosterDirty?rebuildRoster(state):state.roster;}
 export function swapFleetShips(state,fleet,a,b){const from=fleet.ships.findIndex(s=>s.id===a&&s.alive),to=fleet.ships.findIndex(s=>s.id===b&&s.alive);if(from<0||to<0||from===to)return false;[fleet.ships[from],fleet.ships[to]]=[fleet.ships[to],fleet.ships[from]];invalidateRoster(state,fleet);return true;}

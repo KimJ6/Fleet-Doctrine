@@ -167,7 +167,7 @@ function updateColumnStop(f,index,snapshot,teams,scan){
   else{f.pathBlockId=null;f.columnSafetyReason='CLEAR';f.columnMode='TRAVEL';}
 }
 function updateSafety(state,index,snapshot,dt){
-  const teams=new Map(state.fleets.map(f=>[f.id,f.team]));
+  const teams=state.roster.teamByFleet;
   const scan=Math.round(state.time/CONFIG.dt)%ENCOUNTER_CONFIG.scanTicks===0;
   for(const f of state.fleets){if(f.tactics.policy==='COLUMN'){updateColumnStop(f,index,snapshot,teams,scan);continue;}if(f.tactics.policy!=='LINE'){f.safetyStop=false;f.pathBlockId=null;continue;}if(f.encounter.active&&f.encounter.lineEngaged){f.safetyStop=true;continue;}const separation=24;const target=f.encounter.active?f.encounter.target:f.destination,dir=target?target.clone().sub(f.anchor):vec();if(dir.lengthSq()>1e-9)dir.normalize();let stop=false,blocking=null;
     for(const ship of f.ships){if(!ship.alive)continue;if(!ship.safetyCandidates||Math.round(state.time/CONFIG.dt)%ENCOUNTER_CONFIG.scanTicks===0)ship.safetyCandidates=index.near(snapshot.get(ship.id),SAFETY_SEARCH);for(const enemy of ship.safetyCandidates){if(!enemy.alive||!snapshot.has(enemy.id))continue;
@@ -179,9 +179,9 @@ function updateSafety(state,index,snapshot,dt){
 function updateLineOffsets(f,state,index,snapshot){
   const e=f.encounter;if(!e.active||e.policy!=='LINE'||!e.lineEngaged)return;
   if(Math.round(state.time/CONFIG.dt)%ENCOUNTER_CONFIG.scanTicks!==0)return;
-  const enemy=state.fleets.find(x=>x.id===e.enemyId);if(!enemy)return;
+  const enemy=state.roster.fleetById.get(e.enemyId);if(!enemy)return;
   e.lineOffsets??=new Map();
-  const forward=vec(0,0,1).applyQuaternion(f.rotation).normalize(),base=assignSlots(f,rawSlotsInOrder(f),false);
+  const forward=vec(0,0,1).applyQuaternion(f.rotation).normalize(),base=assignSlots(f,rawSlotsInOrder(f),false),inverse=f.rotation.clone().invert(),localBases=base.map(point=>point.clone().sub(f.anchor).applyQuaternion(inverse)),adjusted=base.map((point,i)=>point.clone().add(e.lineOffsets.get(f.ships[i].id)||vec())),localAdjusted=adjusted.map(point=>point.clone().sub(f.anchor).applyQuaternion(inverse));
   const ranges=getBalance()?.mounts?[...getBalance().mounts.values()].map(m=>m.type.range):[];
   const fallbackRange=ranges.length?Math.max(...ranges):(getBalance()?.maxRange??CONFIG.weaponRange);
   const pathClear=(ship,candidate)=>{
@@ -196,43 +196,43 @@ function updateLineOffsets(f,state,index,snapshot){
   };
   f.ships.forEach((ship,i)=>{
     if(!ship.alive)return;
-    const shipRanges=ship.weapons.map(w=>w.range??w.balance?.range).filter(Number.isFinite),range=shipRanges.length?Math.max(...shipRanges):fallbackRange;
+    let range=0;for(const w of ship.weapons)range=Math.max(range,w.range??w.balance?.range??0);if(!range)range=fallbackRange;const rangeSq=range*range;
     let current=e.lineOffsets.get(ship.id)||vec();const actual=ship.position;
-    if(current.lengthSq()>1e-10&&!pathClear(ship,base[i].clone().add(current))){e.lineOffsets.delete(ship.id);current=vec();f.slotVelocityHistory=null;}
-    if(enemy.ships.some(o=>o.alive&&actual.distanceTo(o.position)<=range))return;
+    if(current.lengthSq()>1e-10&&!pathClear(ship,base[i].clone().add(current))){e.lineOffsets.delete(ship.id);current=vec();adjusted[i].copy(base[i]);localAdjusted[i].copy(localBases[i]);f.slotVelocityHistory=null;}
+    if(enemy.ships.some(o=>o.alive&&actual.distanceToSquared(o.position)<=rangeSq))return;
     const inward=f.anchor.clone().sub(base[i]);inward.addScaledVector(forward,-inward.dot(forward));if(inward.lengthSq()>1e-8)inward.normalize();
     let best=null,bestCost=Infinity;
     for(const other of enemy.ships){if(!other.alive)continue;
       for(const shift of [0,SPACING_LEVELS[f.spacingLevels.x]*.25,SPACING_LEVELS[f.spacingLevels.x]*.5]){
         const lateral=inward.clone().multiplyScalar(shift),v=other.position.clone().sub(base[i]).sub(lateral),along=v.dot(forward),side=v.clone().addScaledVector(forward,-along),sideSq=side.lengthSq();
-        if(along<=0||sideSq>=range*range)continue;
-        const advance=Math.max(0,along-Math.sqrt(range*range-sideSq)+.25);
+        if(along<=0||sideSq>=rangeSq)continue;
+        const advance=Math.max(0,along-Math.sqrt(rangeSq-sideSq)+.25);
         if(advance>10)continue;
-        const offset=lateral.addScaledVector(forward,advance),candidate=base[i].clone().add(offset);
+        const offset=lateral.addScaledVector(forward,advance),cost=offset.lengthSq()+offset.distanceToSquared(current)*.1;if(cost>=bestCost)continue;const candidate=base[i].clone().add(offset);
         if(!insideBattlefield(candidate))continue;
-        let valid=true;const inverse=f.rotation.clone().invert(),localBase=base[i].clone().sub(f.anchor).applyQuaternion(inverse),localCandidate=candidate.clone().sub(f.anchor).applyQuaternion(inverse);
+        let valid=true;const localBase=localBases[i],localCandidate=candidate.clone().sub(f.anchor).applyQuaternion(inverse);
         for(let j=0;j<f.ships.length;j++){
           if(i===j||!f.ships[j].alive)continue;
-          const neighbor=base[j].clone().add(e.lineOffsets.get(f.ships[j].id)||vec()),neighborBase=base[j].clone().sub(f.anchor).applyQuaternion(inverse),neighborLocal=neighbor.clone().sub(f.anchor).applyQuaternion(inverse);
-          if(candidate.distanceTo(neighbor)<CONFIG.spacing){valid=false;break;}
+          const neighbor=adjusted[j],neighborBase=localBases[j],neighborLocal=localAdjusted[j];
+          if(candidate.distanceToSquared(neighbor)<CONFIG.spacing*CONFIG.spacing){valid=false;break;}
           for(const axis of ['x','y']){const delta=localBase[axis]-neighborBase[axis];if(Math.abs(delta)>1e-5&&(localCandidate[axis]-neighborLocal[axis])*delta<0){valid=false;break;}}
           if(!valid)break;
         }
         if(!valid)continue;
         if(!pathClear(ship,candidate))continue;
-        const cost=offset.lengthSq()+offset.distanceToSquared(current)*.1;if(cost<bestCost){bestCost=cost;best=offset;}
+        if(cost<bestCost){bestCost=cost;best=offset;}
       }
     }
-    if(best&&best.distanceTo(current)>.25){e.lineOffsets.set(ship.id,best);}
+    if(best&&best.distanceTo(current)>.25){e.lineOffsets.set(ship.id,best);adjusted[i].copy(base[i]).add(best);localAdjusted[i].copy(adjusted[i]).sub(f.anchor).applyQuaternion(inverse);}
   });
 }
 
 // Predict intrusion into a charging ship's forward corridor from one shared snapshot.
 // The offset is temporary: it never mutates formation slots or player commands.
 function updateBreakthroughEvasion(state,index,snapshot){
-  const fleetById=new Map(state.fleets.map(f=>[f.id,f]));
   const scan=Math.round(state.time/CONFIG.dt)%ENCOUNTER_CONFIG.scanTicks===0;
   if(!scan)return;
+  const fleetById=state.roster.fleetById;
   if(!state.fleets.some(f=>f.encounter.active&&['CHARGE','TRANSIT'].includes(f.encounter.breakthrough?.phase))){
     for(const f of state.fleets)for(const ship of f.ships)ship.evasion=null;
     return;

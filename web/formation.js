@@ -58,7 +58,7 @@ function sizeForSpacing(n,levels,policy=null){
 }
 function validateSize(n,size,policy=null){const counts=dimensions(n);return axes.every((axis,i)=>Number.isFinite(size[axis])&&size[axis]>=0&&(policy!=null||counts[i]<=1||size[axis]/(counts[i]-1)>=CONFIG.spacing));}
 // Local XY is transverse to the bow; local YZ is the longitudinal plane.
-function planarSlots(f,longitudinal){const n=f.ships.length;if(!n)return [];const columns=Math.ceil(Math.sqrt(n)),rows=Math.ceil(n/columns),horizontal=SPACING_LEVELS[f.spacingLevels[longitudinal?'z':'x']],vertical=SPACING_LEVELS[f.spacingLevels.y],points=[];for(let i=0;i<n;i++){const a=(i%columns-(columns-1)/2)*horizontal,b=(Math.floor(i/columns)-(rows-1)/2)*vertical;points.push(longitudinal?vec(0,b,a):vec(a,b,0));}const center=new THREE.Box3().setFromPoints(points).getCenter(vec());return points.map(p=>p.sub(center));}
+function planarSlots(f,longitudinal){const n=f.ships.length;if(!n)return [];const key=[n,longitudinal,f.spacingLevels.x,f.spacingLevels.y,f.spacingLevels.z].join('|');if(f.planarTemplateKey===key)return f.planarTemplate.map(point=>point.clone());const columns=Math.ceil(Math.sqrt(n)),rows=Math.ceil(n/columns),horizontal=SPACING_LEVELS[f.spacingLevels[longitudinal?'z':'x']],vertical=SPACING_LEVELS[f.spacingLevels.y],points=[];for(let i=0;i<n;i++){const a=(i%columns-(columns-1)/2)*horizontal,b=(Math.floor(i/columns)-(rows-1)/2)*vertical;points.push(longitudinal?vec(0,b,a):vec(a,b,0));}const center=new THREE.Box3().setFromPoints(points).getCenter(vec());for(const point of points)point.sub(center);f.planarTemplateKey=key;f.planarTemplate=points;return points.map(point=>point.clone());}
 // Formation geometry is available before contact. Existing positions are never teleported.
 function rawSlotsInOrder(f){
   const n=f.ships.length;if(!n)return [];
@@ -157,7 +157,7 @@ function sampleColumnPath(path,distance){
   let remaining=distance;for(let i=1;i<path.points.length;i++){const a=path.points[i-1],b=path.points[i],length=a.distanceTo(b);if(length>1e-9&&remaining<=length)return {position:a.clone().lerp(b,remaining/length),frame:path.frames[i-1].clone().slerp(path.frames[i],remaining/length)};remaining-=length;}
   const last=path.points.length-1,frame=path.frames[last].clone(),back=vec(0,0,-1).applyQuaternion(frame);return {position:path.points[last].clone().addScaledVector(back,Math.max(0,remaining)),frame};
 }
-function columnPathSlots(f){
+function columnPathSlots(f,commitFold=false,metadata=null){
   const path=f.columnPath;if(!path?.points.length)return null;const layout=columnLayout(f),gap=SPACING_LEVELS[f.spacingLevels.z]*layout.scale,leader=columnLeader(f),rows=new Map();
   let segment=1,traversed=0,length=path.points.length>1?path.points[0].distanceTo(path.points[1]):0;for(let rank=0;rank<=layout.maxRank;rank++){
     const distance=rank*gap;while(segment<path.points.length){if(traversed+length>=distance&&length>1e-9)break;traversed+=length;segment++;if(segment<path.points.length)length=path.points[segment-1].distanceTo(path.points[segment]);}
@@ -167,16 +167,29 @@ function columnPathSlots(f){
   // A folded offset lane is temporarily held; the actual leader remains free to turn.
   const proposed=new Map(),folded=new Set(),alive=f.ships.filter(ship=>ship.alive&&layout.byId.has(ship.id));
   for(const ship of alive){const slot=layout.byId.get(ship.id),row=rows.get(slot.rank);proposed.set(ship.id,row.position.clone().add(vec(slot.x*layout.scale,slot.y*layout.scale,0).applyQuaternion(row.frame)));}
-  for(let i=0;i<alive.length;i++)for(let j=0;j<i;j++){
-    const a=alive[i],b=alive[j],sa=layout.byId.get(a.id),sb=layout.byId.get(b.id),pa=proposed.get(a.id),pb=proposed.get(b.id),same=sa.ix===sb.ix&&sa.iy===sb.iy,front=sa.rank<sb.rank?a:b,back=front===a?b:a,sf=layout.byId.get(front.id),distance=pa.distanceTo(pb),required=(a.collisionRadius??1.1)+(b.collisionRadius??1.1);
-    let reverse=false;if(same&&sa.rank!==sb.rank){const direction=vec(0,0,1).applyQuaternion(rows.get(sf.rank).frame);reverse=proposed.get(front.id).clone().sub(proposed.get(back.id)).dot(direction)<=0;}
-    if(reverse||distance<required-1e-7){const hold=back===leader?front:back;if(hold!==leader)folded.add(hold.id);}
+  // Same-lane order and spatial overlap are independent: folded paths can bring
+  // distant ranks together, so spatial candidates use their own virtual-slot grid.
+  const laneMembers=new Map(),laneNeighbors=new Map(),cells=new Map(),cellSize=Math.max(1,...alive.map(ship=>(ship.collisionRadius??1.1)*2));
+  for(let i=0;i<alive.length;i++){const slot=layout.byId.get(alive[i].id),key=slot.ix+','+slot.iy,list=laneMembers.get(key)??[];list.push(i);laneMembers.set(key,list);}
+  for(const list of laneMembers.values()){list.sort((a,b)=>layout.byId.get(alive[a].id).rank-layout.byId.get(alive[b].id).rank);for(let i=1;i<list.length;i++){const later=Math.max(list[i],list[i-1]),earlier=Math.min(list[i],list[i-1]),neighbors=laneNeighbors.get(later)??[];neighbors.push(earlier);laneNeighbors.set(later,neighbors);}}
+  for(let i=0;i<alive.length;i++){
+    const a=alive[i],sa=layout.byId.get(a.id),pa=proposed.get(a.id),candidates=new Set(laneNeighbors.get(i)??[]);
+    const x=Math.floor(pa.x/cellSize),y=Math.floor(pa.y/cellSize),z=Math.floor(pa.z/cellSize);
+    if(alive.length<=12){for(let j=0;j<i;j++)candidates.add(j);}else for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)for(let dz=-1;dz<=1;dz++){const list=cells.get((x+dx)+','+(y+dy)+','+(z+dz));if(list)for(const j of list)candidates.add(j);}
+    for(const j of candidates){const b=alive[j],sb=layout.byId.get(b.id),pb=proposed.get(b.id),same=sa.ix===sb.ix&&sa.iy===sb.iy,front=sa.rank<sb.rank?a:b,back=front===a?b:a,sf=layout.byId.get(front.id),required=(a.collisionRadius??1.1)+(b.collisionRadius??1.1);let reverse=false;
+      if(same&&sa.rank!==sb.rank){const direction=vec(0,0,1).applyQuaternion(rows.get(sf.rank).frame);reverse=proposed.get(front.id).clone().sub(proposed.get(back.id)).dot(direction)<=0;}
+      if(reverse||pa.distanceToSquared(pb)<(required-1e-7)**2){const hold=back===leader?front:back;if(hold!==leader)folded.add(hold.id);}}
+    const key=x+','+y+','+z,list=cells.get(key)??[];list.push(i);cells.set(key,list);
   }
-  const key=[...folded].sort().join('|');if(key!==(f.columnFoldKey??'')){f.columnFoldKey=key;f.slotVelocityHistory=null;}f.columnFoldedIds=folded;
+  if(metadata)metadata.folded=folded;if(commitFold)commitColumnFold(f,folded);
   return f.ships.map(ship=>{if(!ship.alive)return ship.position.clone();const slot=layout.byId.get(ship.id);if(!slot)throw Error('생존 함선의 단종진 슬롯이 없습니다: '+ship.id);if(ship===leader)return f.columnGoal?.clone()??ship.position.clone();return proposed.get(ship.id);});
 }
 // Goals are available immediately; movement, not interpolation of goals, forms the fleet.
-function slots(f){return f.tactics.policy==='COLUMN'?(columnPathSlots(f)||rawSlots(f)):rawSlots(f);}
+function commitColumnFold(f,folded){const key=[...folded].sort().join('|');if(key!==(f.columnFoldKey??'')){f.columnFoldKey=key;f.slotVelocityHistory=null;}f.columnFoldedIds=folded;}
+// A phase owns its read-only result. Callers start a new phase after references change.
+function beginSlotRead(f){f.slotReadCache=null;f.slotReadActive=true;}
+function endSlotRead(f){f.slotReadActive=false;f.slotReadCache=null;}
+function slots(f,commitFold=false){let cache=f.slotReadActive?f.slotReadCache:null;if(!cache){const metadata={folded:null},points=f.tactics.policy==='COLUMN'?(columnPathSlots(f,false,metadata)||rawSlots(f)):rawSlots(f);cache={points,folded:metadata.folded};if(f.slotReadActive)f.slotReadCache=cache;}if(commitFold&&cache.folded)commitColumnFold(f,cache.folded);return cache.points;}
 // Consecutive slots of the same formation are differentiated; revisions must
 // never turn reassignment into an artificial high-speed goal.
 function formationSlotVelocities(f,points,dt){
@@ -188,8 +201,8 @@ function formationSlotVelocities(f,points,dt){
 }
 // During constrained movement, history describes the last resolved positions. Only
 // the leader's virtual goal may change before the next collision resolution.
-function constrainedColumnSlots(f){if(!f.columnPath)updateColumnPath(f);return slots(f);}
+function constrainedColumnSlots(f){if(!f.columnPath)updateColumnPath(f);return slots(f,true);}
 // TRACK follows a moving reference; STOP brakes against a fixed destination.
 
-return {dimensions,grid,SPACING_LEVELS,FORMATION_CONFIG,effectiveSpacing,columnDimensions,columnLayout,columnLeader,sizeForSpacing,validateSize,rawSlotsInOrder,assignSlots,rawSlots,chooseDefenseRotation,updateColumnPath,sampleColumnPath,columnPathSlots,slots,formationSlotVelocities,constrainedColumnSlots};
+return {dimensions,grid,SPACING_LEVELS,FORMATION_CONFIG,effectiveSpacing,columnDimensions,columnLayout,columnLeader,sizeForSpacing,validateSize,rawSlotsInOrder,assignSlots,rawSlots,chooseDefenseRotation,updateColumnPath,sampleColumnPath,columnPathSlots,slots,beginSlotRead,endSlotRead,formationSlotVelocities,constrainedColumnSlots};
 }
