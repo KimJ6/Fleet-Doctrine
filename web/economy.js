@@ -14,6 +14,7 @@ function purchaseShip(state,team,typeId=ECONOMY_CONFIG.typeId,requestId){
 function assignReserve(state,team,shipId,fleetId){
   if(state.phase!=='PREPARATION'||state.result)return {ok:false,reason:'준비 단계에서만 배정할 수 있습니다.'};
   const reserve=state.reserves.find(r=>r.id===shipId&&r.team===team&&(r.status==='OWNED'||r.status==='ASSIGNED'));if(!reserve)return {ok:false,reason:'예비 함선을 찾을 수 없습니다.'};
+  const source=state.fleets.find(f=>f.id===reserve.fleetId);if(source?.jump&&!['FAILED','COMPLETE'].includes(source.jump.phase))return {ok:false,reason:'도약이 확정된 함대는 편성을 변경할 수 없습니다.'};
   if(fleetId==='NEW')return {ok:false,reason:'먼저 새 함대를 생성하세요.'};const destination=state.fleets.find(f=>f.id===fleetId);if(destination?.jump&&!['FAILED','COMPLETE'].includes(destination.jump.phase))return {ok:false,reason:'도약이 확정된 함대는 편성을 변경할 수 없습니다.'};
   if(fleetId!==null&&!state.fleets.some(f=>f.id===fleetId&&f.team===team))return {ok:false,reason:'같은 진영의 함대를 선택하세요.'};
   reserve.fleetId=fleetId;reserve.status=fleetId===null?'OWNED':'ASSIGNED';reserve.reason='';state.stalledDeployments=0;return {ok:true};
@@ -34,6 +35,7 @@ function deployReserves(state,prepareView){
   for(const reserve of assigned){const key=reserve.team+':'+reserve.fleetId;let group=groups.get(key);if(!group)groups.set(key,group=[]);group.push(reserve);}
   for(const group of groups.values()){
     const first=group[0],target=state.fleets.find(f=>f.id===first.fleetId&&f.team===first.team);if(!target){for(const r of group)r.reason='대상 함대를 찾을 수 없습니다.';waiting+=group.length;continue;}
+    if(target.jump&&!['FAILED','COMPLETE'].includes(target.jump.phase)){for(const r of group)r.reason='도약이 확정된 함대는 편성을 변경할 수 없습니다.';waiting+=group.length;continue;}
     const isNew=!!target.emptyDraft&&!target.ships.some(s=>s.alive);if(isNew&&group.length<4){for(const r of group)r.reason='최초 투입에는 함선 4척이 필요합니다.';waiting+=group.length;continue;}
     const batches=isNew?[group]:group.map(r=>[r]);
     for(const batch of batches){const reserved=[],prepared=[];let error=null;

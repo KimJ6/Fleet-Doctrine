@@ -1,3 +1,5 @@
+> 현재 도약 및 작전 메뉴의 UI 배치는 [함대 지휘 UI 재설계 명세](fleet-doctrine-ui-redesign-spec.md)를 따른다. 이 문서의 게임 규칙은 유지한다.
+
 # Fleet Doctrine — 게임 규칙·전장·초공간 도약 개편 설계 명세
 
 - 문서 상태: 준최종 구현 기준안

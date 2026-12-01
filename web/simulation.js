@@ -17,7 +17,7 @@ import { segmentSphere, findFirstContact, findFirstCompoundContact } from './hit
 export { segmentSphere };
 import { ZONES, SCORE_CONFIG, zoneCounts, scoreZones, createZones, updateZones } from './scoring.js?v=jump-20261201f';
 export { ZONES, SCORE_CONFIG, zoneCounts, scoreZones };
-import { createEconomy } from './economy.js?v=jump-20261201f';
+import { createEconomy } from './economy.js?v=ui-20261201e';
 
 // Prototype values: finite symmetric battlefield, command grid, and movement tuning.
 export const CONFIG = Object.freeze({ dt: 1/60, duration: 30, maxFrame: 0.25, maxSteps: 12, spacing: 4, weaponRange: 45, arrivalDistance: 0.04, arrivalSpeed: 0.1, shipSpeed: 5, acceleration: 4, turnRate: 1.4 });

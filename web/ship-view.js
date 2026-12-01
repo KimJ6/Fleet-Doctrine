@@ -4,7 +4,7 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { discoverRig, initializeWeapons, pitchRange } from '../rigging-test/rig-control.js';
 import { captureMuzzleChain, muzzlePoseFromData, buildWeaponAimSamples } from './simulation.js?v=jump-20261201f';
 import { GameRigSafety } from './ship-rig-adapter.js?v=runtime-20261201g';
-import { validateColliderProfile } from './collider-profile.js?v=compound-20261129b';
+import { validateColliderProfile } from './collider-profile.js?v=sharedscale-20261201';
 
 export async function loadShipViews({state,balance,scene,views,rigs}){
 const manager=new THREE.LoadingManager();const assetRoot='../../ship%20assets/rigged/';
@@ -13,17 +13,21 @@ manager.setURLModifier(url=>/\.(png|jpe?g)(\?.*)?$/i.test(url)?`${assetRoot}Text
   const colliderData=await fetch('../data/colliders/ship-colliders.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error('함선 피격 프로필이 없습니다.');return r.json();});
   if(colliderData.schemaVersion!==1||!colliderData.profiles)throw Error('함선 피격 프로필 형식이 올바르지 않습니다.');
   const models=new Map(),aimSamplesByType=new Map(),muzzleChainsByType=new Map();state.shipSpawnRadii=new Map();
+  const referenceSpec=balance.shipSpecs.get('LC01');if(!referenceSpec)throw Error('기준 함선 LC01이 없습니다.');
+  const referenceResponse=await fetch(assetRoot+encodeURIComponent(referenceSpec.model_path));if(!referenceResponse.ok)throw Error('기준 함선 FBX 로딩 실패');
+  const referenceBytes=await referenceResponse.arrayBuffer(),referenceHash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',referenceBytes)),x=>x.toString(16).padStart(2,'0')).join(''),referenceModel=new FBXLoader(manager).parse(referenceBytes,assetRoot),referenceSize=new THREE.Box3().setFromObject(referenceModel).getSize(new THREE.Vector3()),referenceMax=Math.max(referenceSize.x,referenceSize.y,referenceSize.z);
+  if(!Number.isFinite(referenceMax)||referenceMax<=0)throw Error('기준 함선 FBX의 크기가 올바르지 않습니다.');const sharedScale=2.2/referenceMax;
   await Promise.all([...balance.shipSpecs.values()].filter(spec=>spec.enabled).map(async spec=>{
-    const url=assetRoot+encodeURIComponent(spec.model_path),response=await fetch(url);
-    if(!response.ok)throw Error(spec.id+' FBX 로딩 실패');
-    const bytes=await response.arrayBuffer(),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
-    const profile=validateColliderProfile(colliderData.profiles[spec.id],spec.id,digest);
-    const model=new FBXLoader(manager).parse(bytes,assetRoot),box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3()),max=Math.max(size.x,size.y,size.z);
+    const url=assetRoot+encodeURIComponent(spec.model_path),response=spec.id==='LC01'?null:await fetch(url);
+    if(response&&!response.ok)throw Error(spec.id+' FBX 로딩 실패');
+    const bytes=response?await response.arrayBuffer():referenceBytes,digest=response?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join(''):referenceHash;
+    const profile=validateColliderProfile(colliderData.profiles[spec.id],spec.id,digest,referenceHash);
+    const model=response?new FBXLoader(manager).parse(bytes,assetRoot):referenceModel,box=new THREE.Box3().setFromObject(model),size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3()),max=Math.max(size.x,size.y,size.z);
     if(!Number.isFinite(max)||max<=0)throw Error(spec.id+' FBX의 크기가 올바르지 않습니다.');
-    model.position.sub(center);const corrected=new THREE.Group();corrected.add(model);corrected.scale.setScalar(2.2/max);corrected.rotation.y=Math.PI/2;
+    model.position.sub(center);const corrected=new THREE.Group();corrected.add(model);corrected.scale.setScalar(sharedScale);corrected.rotation.y=Math.PI/2;
     const analysis=report.models.find(entry=>entry.file===spec.model_path&&entry.sha256===digest);
     const confirmed=!!analysis&&['LC01','D01'].includes(spec.id);
-    models.set(spec.id,{corrected,digest,confirmed,profile,analysis:!!analysis,radius:size.length()/max*1.1});state.shipSpawnRadii.set(spec.id,size.length()/max*1.1);
+    models.set(spec.id,{corrected,digest,confirmed,profile,analysis:!!analysis,radius:size.length()*sharedScale/2});state.shipSpawnRadii.set(spec.id,size.length()*sharedScale/2);
   }));
   const neutralConfirmed=!!models.get('LC01')?.confirmed;
   const blueTexture=await new THREE.TextureLoader().loadAsync(assetRoot+'Texture/T_Spase_blue.png');blueTexture.colorSpace=THREE.SRGBColorSpace;const blueMaterials=new Map();
