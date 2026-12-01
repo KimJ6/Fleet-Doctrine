@@ -5,7 +5,7 @@ import {rewriteGameImports} from './test-runtime.mjs';
 const rt=await runtime(),T=rt.THREE,url=text=>'data:text/javascript;base64,'+Buffer.from(text).toString('base64'),read=name=>readFile(new URL('./'+name,import.meta.url),'utf8');
 const spatial=url(await read('spatial-index.js')),hit=url(await read('hit-resolution.js')),economy=url(await read('economy.js'));
 const scoring=url((await read('scoring.js')).replace("from 'three'","from '"+rt.threeURL+"'"));
-const sim=url(rewriteGameImports(await read('simulation.js'),economy,rt.threeURL).replace("from 'three'","from '"+rt.threeURL+"'").replace(/\.\/spatial-index\.js\?v=[\w-]+/,spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace('./scoring.js?v=refactor-20261127c',scoring));
+const sim=url(rewriteGameImports(await read('simulation.js'),economy,rt.threeURL).replace("from 'three'","from '"+rt.threeURL+"'").replace(/\.\/spatial-index\.js\?v=[\w-]+/,spatial).replace('./hit-resolution.js?v=compound-20261129b',hit).replace(/\.\/scoring\.js\?v=[\w-]+/,scoring));
 const rig=url((await readFile(new URL('../rigging-test/rig-control.js',import.meta.url),'utf8')).replace("from 'three'","from '"+rt.threeURL+"'"));
 const weaponSource=(await read('weapon-combat.js')).replace("from 'three'","from '"+rt.threeURL+"'").replace(/\.\/simulation\.js\?v=[\w-]+/,sim).replace('../rigging-test/rig-control.js',rig);
 const {createBattleCombat,synchronizeBroadsideProposals,attackRadiusFor}=await import(url(weaponSource));
@@ -24,6 +24,12 @@ const state={time:0,fleets:[{id:'A',team:'ALLY',ships:[ship],encounter:{}}]},run
 for(let tick=0;tick<=12;tick++){state.time=tick/60;const shots=run(state,[ship],1/60,index);if(shots.length){pulses.push(tick);assert.equal(shots[0].isRayPulse,true);assert.equal(shots[0].damage,5);assert.equal(shots[0].validate(),true);}}
 assert.deepEqual(pulses,[3,6,9]);assert.equal(data.activeRays.size,0);
 console.log('PASS active ray emits at ticks 3, 6, 9 and stops at 12');
+{
+ const enemy={id:'jumped',fleetId:'B',alive:true,fieldActive:false,position:new T.Vector3(0,0,5),rotation:new T.Quaternion()};
+ state.fleets.push({id:'B',team:'ENEMY',ships:[enemy],encounter:{}});state.roster={shipById:new Map([[ship.id,ship],[enemy.id,enemy]]),liveShipById:new Map([[ship.id,ship]]),teamByFleet:new Map([['A','ALLY'],['B','ENEMY']])};
+ data.targetId=enemy.id;w.target=enemy;state.time=13/60;run(state,[ship],1/60,{query:()=>[enemy]});assert.equal(data.targetId,null);assert.equal(w.target,null);console.log('PASS inactive jumping ship is removed from weapon targets');
+ state.fleets.pop();delete state.roster;
+}
 {
  const node=new T.Object3D();node.name='ray-muzzle';const view=new T.Group();view.add(node);
  const data={id:'ray-gun',yaw:0,pitch:0,cooldown:0},weapon={key:'fixed',pivot:null,barrels:[],muzzleNodes:[node],muzzleChains:[{rootScale:new T.Vector3(1,1,1),parts:[]}],combatState:data,settings:{yaw:[-180,180],pitch:[0,45]},balance:{id:'RAY01',effect:'RAY',range:20,damage:5,intervalTicks:1,durationTicks:20}};

@@ -1,6 +1,7 @@
 // Apply only changed player orders so existing patrol progress is not reset.
-export function applyFleetDraft(state,fleet,draft,{worldToNearestGrid,setDestination,setMovementPolicy,setPatrolRoute,setCombatPolicy,setDefenseAnchor}){
+export function applyFleetDraft(state,fleet,draft,{worldToNearestGrid,setDestination,setMovementPolicy,setPatrolRoute,setCombatPolicy,setDefenseAnchor,declareHyperspace}){
   if(state.phase!=='PREPARATION'||fleet.id!==draft.fleetId)throw Error('편집할 함대가 변경되었습니다.');
+  if(draft.jump){if(!draft.target)throw Error('도약 목적지를 지정하세요.');declareHyperspace(state,fleet,draft.target,draft.tactic);return;}
   const changed=JSON.stringify(draft.target)!==draft.originalTarget||draft.roundTrip!==draft.originalRoundTrip;
   if(changed){
     if(!draft.target)setDestination(fleet,null);

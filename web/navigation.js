@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COMBAT_TURN_CONFIG } from './balance.js?v=movement-20261201d';
+import { COMBAT_TURN_CONFIG } from './balance.js?v=jump-20261201f';
 export function createNavigation({CONFIG,BATTLEFIELD,axes,vec,facing}){
 const NAVIGATION_CONFIG=Object.freeze({positionGain:1,verticalGain:1,arrival:.15,reverseEnterDistance:2,reverseExitDistance:2.4,reverseEnterDot:-.6,reverseExitDot:-.3,turnLimit:Math.PI*.48});
 const RAY_TURN_SCALE=.5,DRIFT_TAU=.25,driftPrevious=vec(),driftDirection=vec(),workDelta=vec(),workForward=vec(),workReference=vec(),workEuler=new THREE.Euler(),workDesired=new THREE.Euler(),fixedDrift=Math.exp(-CONFIG.dt/DRIFT_TAU);

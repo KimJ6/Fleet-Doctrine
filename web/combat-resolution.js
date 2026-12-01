@@ -1,6 +1,6 @@
-export function createCombatResolution({ShipSpatialIndex,findFirstContact,findFirstCompoundContact,addProfile,invalidateAliveChange,SCORE_CONFIG,scoreZones}){
+export function createCombatResolution({ShipSpatialIndex,findFirstContact,findFirstCompoundContact,addProfile,invalidateAliveChange,SCORE_CONFIG,scoreZones,updateZones}){
 function applyCombatDamage(state,damage){
-  for(const [ship,value] of damage){const absorbed=Math.min(ship.shield??0,value);ship.shield=(ship.shield??0)-absorbed;ship.hp=Math.max(0,ship.hp-(value-absorbed));if(ship.hp===0){ship.alive=false;ship.activeRayCount=0;invalidateAliveChange(state,state.roster?.fleetById.get(ship.fleetId)??state.fleets.find(f=>f.id===ship.fleetId));const record=state.reserves.find(r=>r.id===ship.id);if(record)record.status='DESTROYED';}}
+  for(const [ship,value] of damage){if(value>0)ship.lastDamageTime=state.time;const absorbed=ship.jumpState==='CHARGING'?0:Math.min(ship.shield??0,value);ship.shield=(ship.shield??0)-absorbed;ship.hp=Math.max(0,ship.hp-(value-absorbed));if(ship.hp===0){ship.alive=false;ship.activeRayCount=0;invalidateAliveChange(state,state.roster?.fleetById.get(ship.fleetId)??state.fleets.find(f=>f.id===ship.fleetId));const record=state.reserves.find(r=>r.id===ship.id);if(record)record.status='DESTROYED';}}
 }
 // Visual allocation follows the already-approved stable attack order; it never
 // applies damage and is bounded by the actual aggregate state change.
@@ -36,7 +36,7 @@ function combatTick(state,ships,dt){
   // Apply after every shot has been resolved against the same live-ship snapshot.
   applyCombatDamage(state,damage);
   if(visual)for(const [ship,group] of visual){try{state.onCombatVisual({ship,attacks:allocateVisualDamage(group.attacks,group.shieldBefore-(ship.shield??0),group.hpBefore-ship.hp,(ship.shield??0)<=0),destroyedThisTick:group.aliveBefore&&!ship.alive,tickTime:state.time});}catch(error){console.error('피격 효과 전달 오류',error);}}
-  state.scoreTicks++;if(state.scoreTicks>=SCORE_CONFIG.tickCount){state.scoreTicks-=SCORE_CONFIG.tickCount;scoreZones(state);}
+  updateZones?.(state,dt);state.scoreTicks++;if(state.scoreTicks>=SCORE_CONFIG.tickCount){state.scoreTicks-=SCORE_CONFIG.tickCount;scoreZones(state);}
 }
 
 return {combatTick,allocateVisualDamage};

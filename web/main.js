@@ -1,19 +1,20 @@
-import {createCommandPicker} from './command-picker.js?v=runtime-20261201g';
-import {createFleetPanel} from './fleet-panel.js?v=runtime-20261201g';
-import {createCommandEditor} from './command-editor.js?v=runtime-20261201g';
-import { createBattleMinimap } from './battle-minimap.js?v=runtime-20261201g';
-import { createTacticalGuides } from './tactical-guides.js?v=runtime-20261201g';
-import { getRoster, invalidateRoster, setFleetSpacing, nextShipDisplayName, swapFleetShips, transferFleetShip, removeEmptyFleet as removeEmptyFleetFromState } from './roster.js?v=movement-20261201d';
+import {jumpVisualState} from './hyperspace.js?v=jumpvisual-20261201a';
+import {createCommandPicker} from './command-picker.js?v=jumpfix-20261201a';
+import {createFleetPanel} from './fleet-panel.js?v=jumpvisual-20261201a';
+import {createCommandEditor} from './command-editor.js?v=jumpfix-20261201a';
+import { createBattleMinimap } from './battle-minimap.js?v=jumpfix-20261201a';
+import { createTacticalGuides } from './tactical-guides.js?v=jumpvisual-20261201a';
+import { getRoster, invalidateRoster, setFleetSpacing, nextShipDisplayName, swapFleetShips, transferFleetShip, removeEmptyFleet as removeEmptyFleetFromState } from './roster.js?v=jump-20261201f';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=movement-20261201d';
+import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, declareHyperspace, cancelHyperspace, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=jumpvisual-20261201a';
 import { approximateMoveBatch } from './ship-rig-adapter.js?v=runtime-20261201g';
-import { loadShipViews } from './ship-view.js?v=movement-20261201d';
-import { loadBalance } from './balance.js?v=movement-20261201d';
-import { createBattleCombat } from './weapon-combat.js?v=movement-20261201d';
-import { createEffects } from './effects.js?v=runtime-20261201g';
+import { loadShipViews } from './ship-view.js?v=jump-20261201f';
+import { loadBalance } from './balance.js?v=jump-20261201f';
+import { createBattleCombat } from './weapon-combat.js?v=jumpvisual-20261201a';
+import { createEffects } from './effects.js?v=jumpvisual-20261201a';
 import { createCameraInput } from './camera-input.js?v=refactor-20261127c';
-import { createStatusUI } from './status-ui.js?v=ui-20261130f';
+import { createStatusUI, fleetActivity } from './status-ui.js?v=jumpvisual-20261201a';
 
 
 const $ = id => document.getElementById(id);
@@ -49,14 +50,15 @@ viewport.prepend(renderer.domElement);
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x080e1b);
 const camera=new THREE.PerspectiveCamera(45,viewportSize().width/viewportSize().height,0.1,1000);camera.position.set(48,40,65);
 activeCamera=camera; pickingCamera=new THREE.OrthographicCamera(-75,75,75,-75,0.1,1000);
-const orbit=new OrbitControls(camera,renderer.domElement);orbit.enableDamping=true;orbit.target.set(0,0,4);orbit.minDistance=4;orbit.maxDistance=160;orbit.mouseButtons.LEFT=THREE.MOUSE.ROTATE;orbit.mouseButtons.MIDDLE=THREE.MOUSE.PAN;orbit.mouseButtons.RIGHT=null;
+const orbit=new OrbitControls(camera,renderer.domElement);orbit.enableDamping=true;orbit.target.set(0,0,4);orbit.minDistance=4;orbit.maxDistance=300;orbit.mouseButtons.LEFT=THREE.MOUSE.ROTATE;orbit.mouseButtons.MIDDLE=THREE.MOUSE.PAN;orbit.mouseButtons.RIGHT=null;
 const {cameraKeys,moveCamera}=createCameraInput({camera,orbit,isPicking:()=>!!draft});
 scene.add(new THREE.HemisphereLight(0xddeaff,0x44536c,2));const light=new THREE.DirectionalLight(0xffffff,2.2);light.position.set(-20,40,30);scene.add(light);
 const defenseMarker=new THREE.Mesh(new THREE.OctahedronGeometry(1),new THREE.MeshBasicMaterial({color:0xb8ff91,wireframe:true,depthTest:false}));defenseMarker.renderOrder=3;scene.add(defenseMarker);
 
 const lineMaterial=new THREE.LineBasicMaterial({color:0x51b7a2});const lineGeometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]);const route=new THREE.LineSegments(lineGeometry,lineMaterial);scene.add(route);
 const views=new Map(), rigs=new Map();
-for(const zone of ZONES){const size=zone.max.clone().sub(zone.min),center=zone.min.clone().add(zone.max).multiplyScalar(.5);const box=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x,size.y,size.z)),new THREE.LineBasicMaterial({color:zone.multiplier===2?0xc69b51:0x3d7388,transparent:true,opacity:.36}));box.position.copy(center);scene.add(box);}
+const zoneVisuals=state.zones.map(zone=>{const size=zone.max.clone().sub(zone.min),center=zone.min.clone().add(zone.max).multiplyScalar(.5),box=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x,size.y,size.z)),new THREE.LineBasicMaterial({color:0xdce7ee,transparent:true,opacity:.8,depthWrite:false}));box.position.copy(center);scene.add(box);const label=document.createElement('div');label.style.cssText='position:absolute;pointer-events:none;z-index:1;text-align:center;background:#091523dd;padding:2px 4px;border-radius:3px;font:11px system-ui;white-space:nowrap';viewport.append(label);return {zone,box,label,point:center.clone().setY(zone.max.y+2),key:''};});
+function updateZoneVisuals(){for(const v of zoneVisuals){const z=v.zone,contested=z.occupancy.ALLY>0&&z.occupancy.ENEMY>0,disabled=z.type==='HOME'&&state.homeIncomeDisabledTurnId?.[z.ownerFaction]===state.turnId,active=z.type==='HOME'?!disabled:z.incomeActive,type=z.type==='HOME'?'시작':z.type==='ENHANCED'?'강화('+(z.affinity==='ALLY'?'아군':'적군')+')':'일반',owner=z.ownerFaction==='ALLY'?'아군':z.ownerFaction==='ENEMY'?'적군':'중립',capture=z.captureFaction?(z.captureFaction==='ALLY'?'아군':'적군')+' 점령 '+Math.round(z.captureProgress*100)+'%':'';const text=type+' · '+owner+(capture?' · '+capture:'')+(contested?' · 경합':'')+(z.ownerFaction?' · 득점 '+(active?'활성':'중단'):'');if(text!==v.key){v.key=text;v.label.textContent=text;const color=z.ownerFaction==='ALLY'?0x59c8ff:z.ownerFaction==='ENEMY'?0xff7777:0xdce7ee;v.box.material.color.setHex(color);v.label.style.color='#'+color.toString(16).padStart(6,'0');}const pos=v.point.clone().project(activeCamera);v.label.hidden=!!draft||pos.z< -1||pos.z>1||Math.abs(pos.x)>1||Math.abs(pos.y)>1;v.label.style.left=((pos.x*.5+.5)*viewport.clientWidth)+'px';v.label.style.top=((-pos.y*.5+.5)*viewport.clientHeight)+'px';}}
 
 const battleCombat=createBattleCombat({rigs,balance,approximateMoveBatch});
 
@@ -64,14 +66,15 @@ const setError=text=>{$('error').textContent=text};
 const battleSize = new THREE.Vector3(BATTLEFIELD.max.x-BATTLEFIELD.min.x, BATTLEFIELD.max.y-BATTLEFIELD.min.y, BATTLEFIELD.max.z-BATTLEFIELD.min.z);
 const battleBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...battleSize.toArray())),new THREE.LineBasicMaterial({color:0x304c65,transparent:true,opacity:0.55}));
 battleBox.position.set((BATTLEFIELD.min.x+BATTLEFIELD.max.x)/2,(BATTLEFIELD.min.y+BATTLEFIELD.max.y)/2,(BATTLEFIELD.min.z+BATTLEFIELD.max.z)/2);scene.add(battleBox);
-const pickGrid = new THREE.GridHelper(120,15,0x527b91,0x263d50);pickGrid.visible=false;scene.add(pickGrid);
+function battlefieldGrid(plane,color,opacity=1){const p=[],axis=plane==='XZ'?'x':'y',lo=BATTLEFIELD.min[axis],hi=BATTLEFIELD.max[axis],zlo=BATTLEFIELD.min.z,zhi=BATTLEFIELD.max.z,add=(a,b,c,d)=>{if(plane==='XZ')p.push(a,0,b,c,0,d);else p.push(0,a,b,0,c,d);};for(let v=Math.ceil(lo/8)*8;v<=hi;v+=8)add(v,zlo,v,zhi);for(let v=Math.ceil(zlo/8)*8;v<=zhi;v+=8)add(lo,v,hi,v);add(lo,zlo,lo,zhi);add(hi,zlo,hi,zhi);add(lo,zlo,hi,zlo);add(lo,zhi,hi,zhi);const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));return new THREE.LineSegments(g,new THREE.LineBasicMaterial({color,transparent:true,opacity,depthWrite:false}));}
+const pickGrid=new THREE.Group();pickGrid.add(battlefieldGrid('XZ',0x527b91),battlefieldGrid('YZ',0x527b91));pickGrid.children[1].visible=false;pickGrid.visible=false;scene.add(pickGrid);
 const pickMarker = new THREE.Mesh(new THREE.PlaneGeometry(8,8),new THREE.MeshBasicMaterial({color:0x51b7a2,transparent:true,opacity:.25,side:THREE.DoubleSide,depthWrite:false}));pickMarker.visible=false;pickMarker.renderOrder=3;const pickOutline=new THREE.LineSegments(new THREE.EdgesGeometry(pickMarker.geometry),new THREE.LineBasicMaterial({color:0x71d8cc,depthTest:false}));pickOutline.renderOrder=4;pickMarker.add(pickOutline);scene.add(pickMarker);
-const pickBandMaterial=new THREE.MeshBasicMaterial({color:0x51b7a2,transparent:true,opacity:.10,side:THREE.DoubleSide,depthWrite:false});const pickColumn=new THREE.Mesh(new THREE.PlaneGeometry(8,120),pickBandMaterial),pickRow=new THREE.Mesh(new THREE.PlaneGeometry(120,8),pickBandMaterial);pickColumn.rotation.y=pickRow.rotation.y=Math.PI/2;pickColumn.visible=pickRow.visible=false;scene.add(pickColumn,pickRow);
+const pickBandMaterial=new THREE.MeshBasicMaterial({color:0x51b7a2,transparent:true,opacity:.10,side:THREE.DoubleSide,depthWrite:false});const pickColumn=new THREE.Mesh(new THREE.PlaneGeometry(8,battleSize.y),pickBandMaterial),pickRow=new THREE.Mesh(new THREE.PlaneGeometry(battleSize.z,8),pickBandMaterial);pickColumn.rotation.y=pickRow.rotation.y=Math.PI/2;pickColumn.visible=pickRow.visible=false;scene.add(pickColumn,pickRow);
 const pickGuide = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0xffd46a,depthTest:false}));pickGuide.visible=false;pickGuide.renderOrder=3;scene.add(pickGuide);
 const pickRay = new THREE.Raycaster(),pickNdc = new THREE.Vector2(),pickPlane = new THREE.Plane(),pickWorld = new THREE.Vector3();
 const {resizePickingCamera,setPickingView,samplePick,showPick}=createCommandPicker({viewportSize,pickingCamera,getDraft:()=>draft,getSelected:()=>selected,pickGrid,pickMarker,pickGuide,pickColumn,pickRow,$,COMMAND_GRID,BATTLEFIELD,gridToWorld,worldToNearestGrid,insideBattlefield,renderer,pickNdc,pickRay,pickPlane,pickWorld});
-const {startPicking,endPicking,commitPick,refreshDraft,isMenuOpen}=createCommandEditor({get draft(){return draft;},set draft(value){draft=value;},get selected(){return selected;},get activeCamera(){return activeCamera;},set activeCamera(value){activeCamera=value;},get previewKey(){return previewKey;},set previewKey(value){previewKey=value;}},{state,renderer,camera,orbit,pickingCamera,cameraKeys,resizeViewport,resizePickingCamera,setPickingView,samplePick,showPick,pickGrid,pickMarker,pickGuide,pickColumn,pickRow,pickNdc,pickRay,pickPlane,pickWorld,gridToWorld,worldToNearestGrid,setDestination,setMovementPolicy,setPatrolRoute,setCombatPolicy,setDefenseAnchor,setError,syncUI,updatePreview,$});
-const referenceGrid=new THREE.GridHelper(120,15,0x45687c,0x253c4b);referenceGrid.material.transparent=true;referenceGrid.material.opacity=.45;referenceGrid.material.depthWrite=false;scene.add(referenceGrid);
+const {startPicking,endPicking,commitPick,refreshDraft,isMenuOpen}=createCommandEditor({get draft(){return draft;},set draft(value){draft=value;},get selected(){return selected;},get activeCamera(){return activeCamera;},set activeCamera(value){activeCamera=value;},get previewKey(){return previewKey;},set previewKey(value){previewKey=value;}},{state,renderer,camera,orbit,pickingCamera,cameraKeys,resizeViewport,resizePickingCamera,setPickingView,samplePick,showPick,pickGrid,pickMarker,pickGuide,pickColumn,pickRow,pickNdc,pickRay,pickPlane,pickWorld,BATTLEFIELD,gridToWorld,worldToNearestGrid,setDestination,setMovementPolicy,setPatrolRoute,setCombatPolicy,setDefenseAnchor,declareHyperspace,setError,syncUI,updatePreview,$});
+const referenceGrid=battlefieldGrid('XZ',0x253c4b,.55);scene.add(referenceGrid);
 const tacticalGuides=createTacticalGuides({state,scene,viewport,$,tacticLabels,isEditing:()=>!!draft,getSelected:()=>selected,getCamera:()=>activeCamera,getChosenShip:()=>chosenShip});
 const mapCanvas=$('minimap');
 const mapContext = mapCanvas.getContext('2d');
@@ -104,7 +107,7 @@ for (const button of document.querySelectorAll('[data-map-plane]')) button.addEv
   for (const other of document.querySelectorAll('[data-map-plane]')) other.setAttribute('aria-pressed', String(other === button));
   drawMinimap();
 });
-const drawMinimap=createBattleMinimap({state,mapCanvas,mapContext,planeDefinitions,BATTLEFIELD,ZONES,gridToWorld,$,panel:$('minimap-panel'),isEditing:()=>!!draft,getSelected:()=>selected,getPlane:()=>mapPlane});
+const drawMinimap=createBattleMinimap({state,mapCanvas,mapContext,planeDefinitions,BATTLEFIELD,ZONES:state.zones,gridToWorld,$,panel:$('minimap-panel'),isEditing:()=>!!draft,getSelected:()=>selected,getPlane:()=>mapPlane});
 let pointerStart=null;
 function panPicking(dx,dy){if(!draft)return;const scale=150/(Math.max(1,renderer.domElement.clientHeight)*pickingCamera.zoom);if(draft.phase==='PICK_XZ'){pickingCamera.position.x=THREE.MathUtils.clamp(pickingCamera.position.x-dx*scale,BATTLEFIELD.min.x,BATTLEFIELD.max.x);pickingCamera.position.z=THREE.MathUtils.clamp(pickingCamera.position.z-dy*scale,BATTLEFIELD.min.z,BATTLEFIELD.max.z);}else{pickingCamera.position.z=THREE.MathUtils.clamp(pickingCamera.position.z-dx*scale,BATTLEFIELD.min.z,BATTLEFIELD.max.z);pickingCamera.position.y=THREE.MathUtils.clamp(pickingCamera.position.y+dy*scale,BATTLEFIELD.min.y,BATTLEFIELD.max.y);}pickingCamera.updateMatrixWorld(true);pickMarker.visible=false;}
 function movePicking(dt){if(!draft)return;const dx=(cameraKeys.has('KeyD')?1:0)-(cameraKeys.has('KeyA')?1:0),dy=(cameraKeys.has('KeyW')?1:0)-(cameraKeys.has('KeyS')?1:0);if(dx||dy){const speed=18*dt,scale=150/(Math.max(1,renderer.domElement.clientHeight)*pickingCamera.zoom);panPicking(-dx*speed/scale,dy*speed/scale);}}
@@ -120,7 +123,7 @@ function updatePreview(){
   defenseMarker.visible=!!draft?.defense&&draft.tactic==='POINT_DEFENSE';if(defenseMarker.visible)defenseMarker.position.copy(gridToWorld(draft.defense));route.visible=!!draft?.target;referenceGrid.visible=!draft;
   if(!draft||!draft.target||previewKey==='ready')return;previewKey='ready';const unchanged=draft.roundTrip&&draft.originalRoundTrip&&JSON.stringify(draft.target)===draft.originalTarget,start=unchanged&&selected.movement.patrolPoints[1]?gridToWorld(selected.movement.patrolPoints[1]):draft.roundTrip?gridToWorld(worldToNearestGrid(selected.anchor)):selected.anchor,end=gridToWorld(draft.target),direction=end.clone().sub(start).normalize(),side=direction.clone().cross(new THREE.Vector3(0,1,0));if(side.lengthSq()<1e-6)side.set(1,0,0);side.normalize();const arrow=(p,sign)=>[p,p.clone().addScaledVector(direction,-sign*2).addScaledVector(side,1),p,p.clone().addScaledVector(direction,-sign*2).addScaledVector(side,-1)];const points=[start,end,...arrow(end,1)];if(draft.roundTrip)points.push(...arrow(start,-1));lineGeometry.setFromPoints(points);
   if(draft.defense)defenseMarker.position.copy(gridToWorld(draft.defense));
-}let draggedShip=null,draggedReserve=null,chosenShip=null;
+}$('cancel-jump').addEventListener('click',()=>{if(cancelHyperspace(state,selected)){setError('');syncUI();}});let draggedShip=null,draggedReserve=null,chosenShip=null;
 function swapShips(a,b){if(state.phase!=='PREPARATION'||draft||!swapFleetShips(state,selected,a,b))return;chosenShip=null;refreshShips();updatePreview();}
 const shipCards=new Map();
 const {refreshShips,updateSelection:updateShipSelection,refreshInputs,refreshFleetTabs,refreshEconomy,updatePanel}=createFleetPanel({state,$,shipCards,getSelected:()=>selected,getDraft:()=>draft,getChosenShip:()=>chosenShip,setChosenShip:value=>{chosenShip=value;},getDraggedShip:()=>draggedShip,setDraggedShip:value=>{draggedShip=value;},swapShips,friendly,dimensions,assignReserve,setError,transfer,createEmptyFleet,selectFleet,resizeViewport,syncUI,getPanelOpen:()=>fleetPanelOpen,setPanelOpen:value=>{fleetPanelOpen=value;},getDraggedReserve:()=>draggedReserve,setDraggedReserve:value=>{draggedReserve=value;},balance,ECONOMY_CONFIG,purchaseShip,getPrepareUnitView:()=>prepareUnitView,getRoster});
@@ -129,8 +132,8 @@ function removeEmptyFleet(fleet){
   const index=friendly.indexOf(fleet);if(index>=0)friendly.splice(index,1);return true;
 }
 function transfer(id,other){
-  if(state.phase!=='PREPARATION'||draft||!other||other===selected)return;const source=selected,result=transferFleetShip(state,source,other,id,{sizeForSpacing,validateSize});if(!result.ok){setError(result.reason);return;}chosenShip=null;
-  if(!source.ships.some(s=>s.alive)){removeEmptyFleet(source);selected=other;}
+  if(state.phase!=='PREPARATION'||draft||!other||other===selected)return;const source=selected,result=transferFleetShip(state,source,other,id,{sizeForSpacing,validateSize});if(!result.ok){setError(result.reason);return;}const moved=views.get(id);if(moved)moved.visible=!other.emptyDraft;chosenShip=null;
+  if(!source.ships.some(s=>s.alive)&&!(source.stagedShips??[]).some(s=>s.alive)){removeEmptyFleet(source);selected=other;}
   setError('');syncUI();updatePreview();
 }
 for(const button of document.querySelectorAll('[data-spacing]'))button.addEventListener('click',()=>{if(state.phase!=='PREPARATION'||draft)return;const levels={x:button.dataset.spacing,y:button.dataset.spacing,z:button.dataset.spacing},size=sizeForSpacing(selected.ships.length,levels,selected.tactics.policy);if(!validateSize(selected.ships.length,size,selected.tactics.policy)){setError('이 간격은 현재 편성에 적용할 수 없습니다.');return;}setFleetSpacing(selected,levels,size);setError('');refreshInputs();updatePreview();updateStatus();});
@@ -146,12 +149,12 @@ function syncUI(){
   const prep=state.phase==='PREPARATION',editing=!!draft;document.body.classList.toggle('running',state.phase==='RUNNING');refreshFleetTabs();
   for(const button of document.querySelectorAll('[data-camera-plane]'))button.disabled=editing;
   $('start').disabled=!prep||editing||!prepareUnitView||!state.assetsAvailable||!!state.result||!!balanceError;$('start').title=balanceError?'밸런스 데이터: '+balanceError:!prepareUnitView?'함선 모델을 불러오는 중입니다.':!state.assetsAvailable?'사용 가능한 함선 모델을 확인하세요.':'';
-  $('pause').disabled=state.phase!=='RUNNING';$('start').hidden=state.phase==='RUNNING';$('pause').hidden=state.phase!=='RUNNING';$('start').textContent=state.time===0?'전투 시작':state.remaining<=0?'다음 전투':'전투 재개';
+  $('cancel-jump').hidden=state.phase!=='PREPARATION'||selected.jump?.phase!=='DECLARED';$('pause').disabled=state.phase!=='RUNNING';$('start').hidden=state.phase==='RUNNING';$('pause').hidden=state.phase!=='RUNNING';$('start').textContent=state.time===0?'전투 시작':state.remaining<=0?'다음 전투':'전투 재개';
   if(fleetPanelOpen&&!editing){refreshInputs();refreshShips();refreshEconomy();}updateStatus();
 }const {updateStatus}=createStatusUI({$,state,SCORE_CONFIG,ECONOMY_CONFIG,tacticLabels,getSlots:f=>f.preparedMovement?.points??[],getContext:()=>({selected,draft,manualPaused}),getShipPrice:()=>balance?.shipSpecs.get($('ship-type').value)?.price});
 $('start').addEventListener('click',()=>{
   if(state.phase!=='PREPARATION'||draft||!prepareUnitView||balanceError)return;
-  for(const fleet of [...friendly])if(fleet.emptyDraft&&!fleet.ships.length&&!state.reserves.some(r=>r.status==='ASSIGNED'&&r.fleetId===fleet.id)){removeEmptyFleet(fleet);if(selected===fleet)selected=friendly[0];}
+  for(const fleet of [...friendly])if(fleet.emptyDraft&&!fleet.ships.length&&!(fleet.stagedShips??[]).length&&!state.reserves.some(r=>r.status==='ASSIGNED'&&r.fleetId===fleet.id)){removeEmptyFleet(fleet);if(selected===fleet)selected=friendly[0];}
   manualPaused=false;chosenShip=null;prepareEnemyAI(state);const result=deployReserves(state,prepareUnitView);friendly.splice(0,friendly.length,...state.fleets.filter(f=>f.team==='ALLY'));checkRecovery(state);if(!state.result)start(state);
   const failed=state.reserves.filter(r=>r.status==='ASSIGNED'&&r.reason),stale=[...new Set([...rigs.values()].filter(r=>r.analysisStatus==='stale').map(r=>r.shipType))];setError(failed.length?'일부 증원 투입 대기: '+failed.map(r=>r.reason).join('；'):[...rigs.values()].some(r=>!r.safe)?'포구가 없는 무장의 사격이 보류되었습니다.':stale.length?'사전 분석 갱신 필요: '+stale.join(', ')+' · 현재 형상으로 검사합니다.':'');syncUI();
 });
@@ -183,9 +186,9 @@ renderer.setAnimationLoop(ms=>{
   updatePanel(ms);
   if(ms-(state.lastStatusRefresh??0)>=100){state.lastStatusRefresh=ms;updateStatus();}
   const visualStart=state.profile?performance.now():null;if(!manualPaused&&(lastEngineSampleTime===null||state.time-lastEngineSampleTime>=1/15)){sampleEngineEffects();lastEngineSampleTime=state.time;}updateVisualEffects(elapsed,manualPaused);
-  for(const f of state.fleets)for(const s of f.ships){const view=views.get(s.id);if(!view)continue;if(!s.alive&&impactEffects.deathFinished(s)){scene.remove(view);rigs.get(s.id)?.safety.dispose();rigs.delete(s.id);views.delete(s.id);continue;}impactEffects.syncShipView(s,view,rawElapsed>=.12&&!manualPaused?previousVisualTime:null);}
+  $('jump-notice').textContent=state.fleets.filter(f=>f.jump).map(f=>f.displayName+' · '+fleetActivity(f,state)+(f.jump.phase==='DECLARED'?' · 다음 턴 준비':'')+(f.jump.phase==='CHARGING'&&!f.jump.ready&&f.jump.preparationReason?' · '+f.jump.preparationReason:'')+' · 목표 '+f.jump.destination.toArray().map(Math.round).join(', ')).join(' | ');for(const f of state.fleets)for(const s of f.ships){const view=views.get(s.id);if(!view)continue;if(!s.alive&&impactEffects.deathFinished(s)){scene.remove(view);rigs.get(s.id)?.safety.dispose();rigs.delete(s.id);views.delete(s.id);continue;}impactEffects.syncShipView(s,view,rawElapsed>=.12&&!manualPaused?previousVisualTime:null);const jump=f.jump,visual=jumpVisualState(jump,s,state.time,state.turnId);if(visual){view.visible=visual.visible;if(visual.visible){if(visual.point)view.position.copy(visual.point);view.position.addScaledVector(jump.direction,visual.offset);view.scale.setScalar(visual.scale);}}else{view.visible=view.visible&&s.fieldActive!==false;view.scale.setScalar(1);}}
   updateRays();if(visualStart!==null&&measuredFrame){state.profile.ms.visualEffects=(state.profile.ms.visualEffects||0)+performance.now()-visualStart;state.profile.frames++;}
-  tacticalGuides.updateShipGuides();tacticalGuides.updateFleetLabels();
+  tacticalGuides.updateShipGuides();tacticalGuides.updateFleetLabels();updateZoneVisuals();
 
 
   // Status text is updated without replacing interactive controls.

@@ -1,4 +1,5 @@
 export function fleetActivity(f,state){
+  if(f.jump){const j=f.jump,phases={DECLARED:'도약 선언 완료',CHARGING:j.ready?'도약 대기':'도약 준비 · 진형 구축 중',DEPARTURE_PENDING:'초공간 이탈',IN_TRANSIT:state.turnId===j.turnId&&state.time-(j.departureStart??0)<2.6?'초공간 이탈':'초공간 이동 중',ARRIVAL_PENDING:'도착 준비',ARRIVING:'도착 · 순차 출현 중',ACTIVATION_PENDING:'도착 마무리',COMPLETE:'도약 완료',FAILED:'도약 실패',RETURN_PENDING:'복귀 공간 대기',RETURN_WAIT:'복귀 공간 대기'};if(phases[j.phase])return phases[j.phase]+(j.reason?' · '+j.reason:'');}
   const e=f.encounter;
   if(f.columnGoalBlocked)return '전장 경계로 진형 배치 불가';
   if(e.active){const activity=e.breakthrough?({FORMATION:'돌파 준비 중',CHARGE:'돌파 진입 중',TRANSIT:'돌파 중'}[e.breakthrough.phase]||'돌파 중'):e.policy==='LINE'?(e.lineEngaged||f.safetyStop?'대치 사격 중':'적 함대 접근 중'):e.arrived?'거점 방어 중':f.assembly?.phase==='ASSEMBLE'?'원형진 구성 중':'거점 이동 중';const enemy=state.fleets.find(other=>other.id===e.enemyId);return activity+(enemy?' · '+enemy.displayName+' 함대':'');}

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 export function createTactics({vec,axes,CONFIG,ENCOUNTER_CONFIG,BATTLEFIELD,ShipSpatialIndex,insideBattlefield,effectiveSpacing,facing,rawSlots,fleetManeuverLimits,validPoint,chooseDefenseRotation,slots,resetEncounter,assignSlots,rawSlotsInOrder,segmentSphere,SPACING_LEVELS,getBalance}) {
-function fleetBounds(f){const alive=f.ships.filter(s=>s.alive);if(!alive.length)return null;const box=new THREE.Box3().setFromPoints(alive.map(s=>s.position)),center=box.getCenter(vec());let radius=0;for(const s of alive)radius=Math.max(radius,center.distanceTo(s.position)+(s.collisionRadius??1.1));return {center,radius,box};}
+function fleetBounds(f){const alive=f.ships.filter(s=>s.alive&&s.fieldActive!==false);if(!alive.length)return null;const box=new THREE.Box3().setFromPoints(alive.map(s=>s.position)),center=box.getCenter(vec());let radius=0;for(const s of alive)radius=Math.max(radius,center.distanceTo(s.position)+(s.collisionRadius??1.1));return {center,radius,box};}
 const TACTICAL_CONFIG=Object.freeze({rearDot:.5,rearSamples:3,rearDelay:1,routeTimeout:45,exitMargin:3,groupRadius:18});
 function segmentBoxInterval(a,b,box){let lo=0,hi=1;for(const axis of axes){const d=b[axis]-a[axis];if(Math.abs(d)<1e-12){if(a[axis]<box.min[axis]||a[axis]>box.max[axis])return null;continue;}let t1=(box.min[axis]-a[axis])/d,t2=(box.max[axis]-a[axis])/d;if(t1>t2)[t1,t2]=[t2,t1];lo=Math.max(lo,t1);hi=Math.min(hi,t2);if(lo>hi)return null;}return [lo,hi];}
 function segmentIntersectsBox(a,b,box){return segmentBoxInterval(a,b,box)!==null;}
@@ -92,7 +92,7 @@ function updateEncounters(state,dt,movementIndex){
   const scan=Math.round(state.time/CONFIG.dt)%ENCOUNTER_CONFIG.scanTicks===0;
   const fleetIndex=scan&&state.fleets.some(f=>!f.encounter.active&&f.tactics.policy!=='COLUMN')?new ShipSpatialIndex(state.fleets.filter(f=>bounds.get(f.id)).map(f=>({id:f.id,position:bounds.get(f.id).center,collisionRadius:bounds.get(f.id).radius}))):null;
   const distance=(a,b)=>Math.max(0,a.center.distanceTo(b.center)-a.radius-b.radius);
-  for(const f of state.fleets){const e=f.encounter,own=bounds.get(f.id);if(f.assembly?.phase==='ASSEMBLE')continue;if(!own){if(e.active)resetEncounter(f);continue;}
+  for(const f of state.fleets){if(f.jump?.phase==='CHARGING')continue;const e=f.encounter,own=bounds.get(f.id);if(f.assembly?.phase==='ASSEMBLE')continue;if(!own){if(e.active)resetEncounter(f);continue;}
     if(e.active&&e.revision!==f.tactics.revision){resetEncounter(f);continue;}
     if(!e.active){if(state.time<(e.retryAt||0))continue;if(f.tactics.policy==='COLUMN'||!fleetIndex)continue;
       const recognition=recognitionRange(f),box=own.box.clone().expandByScalar(recognition+own.radius),ids=new Set(fleetIndex.query(box.min,box.max).map(item=>item.id));let choices=[...ids].map(id=>byId.get(id)).filter(other=>other&&other.team!==f.team&&bounds.get(other.id)).map(other=>({other,d:distance(own,bounds.get(other.id))})).filter(x=>x.d<=recognition).filter(x=>f.tactics.policy!=='BREAKTHROUGH'||x.other.ships.some(ship=>ship.alive&&ship.position.clone().sub(own.center).dot(vec(0,0,1).applyQuaternion(f.rotation))>=0)).sort((a,b)=>a.d-b.d||a.other.id.localeCompare(b.other.id));if(!choices.length)continue;
@@ -169,7 +169,7 @@ function updateColumnStop(f,index,snapshot,teams,scan){
 function updateSafety(state,index,snapshot,dt){
   const teams=state.roster.teamByFleet;
   const scan=Math.round(state.time/CONFIG.dt)%ENCOUNTER_CONFIG.scanTicks===0;
-  for(const f of state.fleets){if(f.tactics.policy==='COLUMN'){updateColumnStop(f,index,snapshot,teams,scan);continue;}if(f.tactics.policy!=='LINE'){f.safetyStop=false;f.pathBlockId=null;continue;}if(f.encounter.active&&f.encounter.lineEngaged){f.safetyStop=true;continue;}const separation=24;const target=f.encounter.active?f.encounter.target:f.destination,dir=target?target.clone().sub(f.anchor):vec();if(dir.lengthSq()>1e-9)dir.normalize();let stop=false,blocking=null;
+  for(const f of state.fleets){if(f.jump&&['IN_TRANSIT','ARRIVING','RETURN_PENDING','RETURN_WAIT'].includes(f.jump.phase))continue;if(f.tactics.policy==='COLUMN'){updateColumnStop(f,index,snapshot,teams,scan);continue;}if(f.tactics.policy!=='LINE'){f.safetyStop=false;f.pathBlockId=null;continue;}if(f.encounter.active&&f.encounter.lineEngaged){f.safetyStop=true;continue;}const separation=24;const target=f.encounter.active?f.encounter.target:f.destination,dir=target?target.clone().sub(f.anchor):vec();if(dir.lengthSq()>1e-9)dir.normalize();let stop=false,blocking=null;
     for(const ship of f.ships){if(!ship.alive)continue;if(!ship.safetyCandidates||Math.round(state.time/CONFIG.dt)%ENCOUNTER_CONFIG.scanTicks===0)ship.safetyCandidates=index.near(snapshot.get(ship.id),SAFETY_SEARCH);for(const enemy of ship.safetyCandidates){if(!enemy.alive||!snapshot.has(enemy.id))continue;
       if(teams.get(enemy.fleetId)===f.team)continue;const delta=snapshot.get(enemy.id).clone().sub(snapshot.get(ship.id)),distance=delta.length();if(distance<1e-8)continue;const toward=delta.multiplyScalar(1/distance),approach=dir.dot(toward);if(approach<=0.02)continue;
       const ownClose=Math.max(0,ship.velocity.dot(toward)),enemyClose=Math.max(0,-enemy.velocity.dot(toward)),deceleration=ship.maneuver?.normal_brake_deceleration??ship.maneuver?.brake_deceleration??CONFIG.acceleration,brakingTime=ownClose/Math.max(.001,deceleration),brake=ownClose*ownClose/(2*deceleration)+enemyClose*brakingTime+(ownClose+enemyClose)*ENCOUNTER_CONFIG.scanTicks*CONFIG.dt;const limit=separation+(f.safetyStop?1:0)+brake;if(distance<=limit){stop=true;blocking=enemy.id;break;}
@@ -239,7 +239,7 @@ function updateBreakthroughEvasion(state,index,snapshot){
   }
   const horizon=24,clearance=5;
   for(const fleet of state.fleets)for(const ship of fleet.ships){
-    if(!ship.alive||!snapshot.has(ship.id))continue;
+    if(!ship.alive||ship.fieldActive===false||!snapshot.has(ship.id))continue;
     const p=snapshot.get(ship.id),threats=[];
     for(const other of index.near(p,horizon)){
       const source=fleetById.get(other.fleetId),otherCharge=source?.encounter?.breakthrough,ownCharge=fleet.encounter.breakthrough;
