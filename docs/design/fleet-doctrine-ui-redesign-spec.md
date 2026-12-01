@@ -1,5 +1,7 @@
 # Fleet Doctrine — 함대 지휘 UI/UX 재설계 및 구현 명세
 
+> 배치 및 메뉴 복귀 정책은 [후속 개선 명세](fleet-doctrine-ui-layout-refinement-spec.md)를 따른다. 그 외 명령 계약은 이 문서에 유지한다.
+
 - 상태: 구현 지시용 기준안 (사용자 확정 원칙과 본 문서의 설계 결정 구분)
 - 작성일: 2026-12-01 (KST)
 - 대상: `KimJ6/Fleet-Doctrine`, 웹 게임

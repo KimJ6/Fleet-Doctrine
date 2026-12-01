@@ -1,0 +1,376 @@
+{
+  "bolt_01": {
+    "files": [
+      "generated/bolt_01.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "combat",
+    "mode": "oneshot",
+    "priority": 37,
+    "seed": 2214
+  },
+  "bolt_02": {
+    "files": [
+      "generated/bolt_02.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "combat",
+    "mode": "oneshot",
+    "priority": 49,
+    "seed": 2221
+  },
+  "bolt_03": {
+    "files": [
+      "generated/bolt_03.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "combat",
+    "mode": "oneshot",
+    "priority": 61,
+    "seed": 2228
+  },
+  "bolt_04": {
+    "files": [
+      "generated/bolt_04.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "combat",
+    "mode": "oneshot",
+    "priority": 73,
+    "seed": 2235
+  },
+  "shield_hit_01": {
+    "files": [
+      "generated/shield_hit_01.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 50,
+    "seed": 8042
+  },
+  "shield_hit_02": {
+    "files": [
+      "generated/shield_hit_02.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 50,
+    "seed": 8055
+  },
+  "shield_hit_03": {
+    "files": [
+      "generated/shield_hit_03.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 50,
+    "seed": 8068
+  },
+  "shield_hit_04": {
+    "files": [
+      "generated/shield_hit_04.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 50,
+    "seed": 8081
+  },
+  "hull_hit_01": {
+    "files": [
+      "generated/hull_hit_01.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 50,
+    "seed": 5730
+  },
+  "hull_hit_02": {
+    "files": [
+      "generated/hull_hit_02.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 50,
+    "seed": 5741
+  },
+  "hull_hit_03": {
+    "files": [
+      "generated/hull_hit_03.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 50,
+    "seed": 5752
+  },
+  "hull_hit_04": {
+    "files": [
+      "generated/hull_hit_04.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 50,
+    "seed": 5763
+  },
+  "shield_break": {
+    "files": [
+      "generated/shield_break.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 75,
+    "seed": 8018
+  },
+  "explosion_light": {
+    "files": [
+      "generated/explosion_light.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 90,
+    "seed": 12900
+  },
+  "explosion_destroyer": {
+    "files": [
+      "generated/explosion_destroyer.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "impact",
+    "mode": "oneshot",
+    "priority": 90,
+    "seed": 20875
+  },
+  "ray_start": {
+    "files": [
+      "generated/ray_start.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "combat",
+    "mode": "oneshot",
+    "priority": 70,
+    "seed": 4957
+  },
+  "ray_end": {
+    "files": [
+      "generated/ray_end.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "combat",
+    "mode": "oneshot",
+    "priority": 70,
+    "seed": 2916
+  },
+  "ray_loop": {
+    "files": [
+      "generated/ray_loop.wav"
+    ],
+    "gain": 0.15,
+    "ui": false,
+    "bus": "combat",
+    "mode": "loop",
+    "priority": 65,
+    "seed": 3930
+  },
+  "ray_shield_contact": {
+    "files": [
+      "generated/ray_shield_contact.wav"
+    ],
+    "gain": 0.15,
+    "ui": false,
+    "bus": "combat",
+    "mode": "loop",
+    "priority": 65,
+    "seed": 18044
+  },
+  "ray_hull_contact": {
+    "files": [
+      "generated/ray_hull_contact.wav"
+    ],
+    "gain": 0.15,
+    "ui": false,
+    "bus": "combat",
+    "mode": "loop",
+    "priority": 65,
+    "seed": 14486
+  },
+  "engine_core": {
+    "files": [
+      "generated/engine_core.wav"
+    ],
+    "gain": 0.12,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20,
+    "seed": 6913
+  },
+  "engine_thrust": {
+    "files": [
+      "generated/engine_thrust.wav"
+    ],
+    "gain": 0.12,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20,
+    "seed": 10050
+  },
+  "engine_boost": {
+    "files": [
+      "generated/engine_boost.wav"
+    ],
+    "gain": 0.12,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20,
+    "seed": 8421
+  },
+  "jump_depart": {
+    "files": [
+      "generated/jump_depart.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "jump",
+    "mode": "oneshot",
+    "priority": 85,
+    "seed": 7082
+  },
+  "jump_arrive": {
+    "files": [
+      "generated/jump_arrive.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "jump",
+    "mode": "oneshot",
+    "priority": 85,
+    "seed": 7118
+  },
+  "fleet_alert": {
+    "files": [
+      "generated/fleet_alert.wav"
+    ],
+    "gain": 0.3,
+    "ui": true,
+    "bus": "alert",
+    "mode": "oneshot",
+    "priority": 100,
+    "seed": 7043
+  },
+  "mechanical_yaw_01": {
+    "files": [
+      "generated/mechanical_yaw_01.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "mechanical",
+    "mode": "oneshot",
+    "priority": 10,
+    "seed": 14099
+  },
+  "mechanical_yaw_02": {
+    "files": [
+      "generated/mechanical_yaw_02.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "mechanical",
+    "mode": "oneshot",
+    "priority": 10,
+    "seed": 14116
+  },
+  "mechanical_yaw_03": {
+    "files": [
+      "generated/mechanical_yaw_03.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "mechanical",
+    "mode": "oneshot",
+    "priority": 10,
+    "seed": 14133
+  },
+  "mechanical_yaw_04": {
+    "files": [
+      "generated/mechanical_yaw_04.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "mechanical",
+    "mode": "oneshot",
+    "priority": 10,
+    "seed": 14150
+  },
+  "mechanical_pitch_01": {
+    "files": [
+      "generated/mechanical_pitch_01.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "mechanical",
+    "mode": "oneshot",
+    "priority": 10,
+    "seed": 17586
+  },
+  "mechanical_pitch_02": {
+    "files": [
+      "generated/mechanical_pitch_02.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "mechanical",
+    "mode": "oneshot",
+    "priority": 10,
+    "seed": 17605
+  },
+  "mechanical_pitch_03": {
+    "files": [
+      "generated/mechanical_pitch_03.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "mechanical",
+    "mode": "oneshot",
+    "priority": 10,
+    "seed": 17624
+  },
+  "mechanical_pitch_04": {
+    "files": [
+      "generated/mechanical_pitch_04.wav"
+    ],
+    "gain": 0.3,
+    "ui": false,
+    "bus": "mechanical",
+    "mode": "oneshot",
+    "priority": 10,
+    "seed": 17643
+  }
+}

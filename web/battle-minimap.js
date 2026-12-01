@@ -1,8 +1,11 @@
-import {zoneColors,zoneFactionColor} from './status-ui.js?v=zone-stripes-20261201b';
+import {zoneColors,zoneFactionColor} from './status-ui.js?v=space-profile-20261202a';
 import * as THREE from 'three';
 export function createBattleMinimap({state,mapCanvas,mapContext,planeDefinitions,BATTLEFIELD,ZONES,gridToWorld,$,panel,isEditing,getSelected,getPlane}){
 function drawMinimap() {
   if(!panel.open||isEditing())return;const selected=getSelected(),mapPlane=getPlane();
+  const info=$('map-info'),alive=selected.ships.some(s=>s.alive),visible=selected.ships.some(s=>s.alive&&s.fieldActive!==false);
+  const exception=selected.emptyDraft?'최초 배치 대기':!alive?'생존 함선 없음':!visible?'전장 비활성':'';
+  info.hidden=!exception;info.textContent=exception;
   const width = mapCanvas.clientWidth, height = mapCanvas.clientHeight;
   if (!width || !height) return;
   const ratio = Math.min(devicePixelRatio || 1, 2);
@@ -38,7 +41,7 @@ function drawMinimap() {
     ctx.fillStyle='#e8f4ff';ctx.font='11px system-ui';ctx.fillText(f.displayName,x+8,y-5);
 
   }
-  $('map-info').textContent = mapPlane+' 평면 · '+selected.displayName+' 함대 선택';
+
 }
 return drawMinimap;
 }

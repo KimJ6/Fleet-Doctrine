@@ -37,4 +37,4 @@
 
 2026-12-01 전장·거점·초공간 도약의 최신 기획은 [개편 명세](design/fleet-doctrine-game-rules-map-hyperspace-spec-20261201.md)이며, 구현 현황은 [진행 기록](design/fleet-doctrine-overhaul-progress.md)에서 별도로 관리한다.
 
-함대 지휘 UI의 현행 구현 기준은 [UI 재설계 명세](design/fleet-doctrine-ui-redesign-spec.md)다. 게임 규칙은 위 개편 명세를 따른다.
+함대 지휘 UI의 배치·메뉴 개선 기준은 [UI 후속 명세](design/fleet-doctrine-ui-layout-refinement-spec.md)이며, 그 외 명령 계약은 [기존 UI 재설계 명세](design/fleet-doctrine-ui-redesign-spec.md)를 따른다. 게임 규칙은 위 개편 명세를 따른다.

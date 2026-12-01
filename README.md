@@ -35,13 +35,13 @@ uv run --no-project --python 3.12 python -m http.server 8001 --bind 127.0.0.1
 
 ## 조작 방법
 
-함대 탭을 다시 누르면 관리창이 열리거나 닫힙니다. 다른 탭 선택 시 관리창 상태가 유지되며, 전장의 아군 함선을 클릭하면 소속 함대와 함선 상세가 선택됩니다.
+함대 탭을 다시 누르면 관리창이 열리거나 닫힙니다. 다른 탭 선택 시 관리창 상태가 유지되며, 전장의 아군 함선을 클릭하면 소속 함대와 함선 상세가 선택됩니다. 함대 탭이나 현역 함선 카드를 두 번 클릭하면 해당 대상을 추적합니다.
 
 1. 왼쪽 함대 인덱스에서 함대를 선택합니다. 함대 창은 처음에 닫혀 있으며 선택한 탭을 눌러 열거나 닫습니다. +로 함대를 추가합니다.
 2. 함대 창에서 함선을 구매하고 카드를 드래그해 배치하거나 다른 함대로 옮깁니다. 진형 간격도 이곳에서 조정합니다.
 3. 준비 또는 일시정지 중 전장을 우클릭하면 선택한 함대의 작전 메뉴가 열립니다. 교전 전술과 편도·왕복은 즉시 반영합니다. 목적지 또는 방어 거점은 XZ에서 수평 위치를 선택하고 XY/YZ에서 높이를 선택하면 반영되며, 취소하면 기존 좌표가 유지됩니다. 왕복은 목적지와 설정 시점의 함대 위치 사이를 순찰합니다. 초공간 도약은 좌표 선택 후 도착 전술을 검토하고 별도로 선언하며, 준비 단계에서 선언을 취소할 수 있습니다.
 4. 오른쪽 패널에서 전투 시작과 일시정지, 재개 및 다음 전투를 조작합니다.
-5. 카메라는 WASD·R/F 이동, 좌클릭 드래그 회전, 휠클릭 드래그 평행 이동, 스크롤 확대입니다. 오른쪽의 카메라·미니맵 평면을 독립 선택하고 정보 메뉴에서 이동 목표와 조준 표적 표시를 조절합니다.
+5. 카메라는 WASD·R/F 이동, 좌클릭 드래그 회전, 휠클릭 드래그 평행 이동, 스크롤 확대입니다. 오른쪽에서 카메라와 미니맵 평면을 독립적으로 선택하고 전장 표시 설정을 조절합니다. 점수 아래 수입률에 마우스를 올리거나 키보드로 초점을 두면 계산 내역을 볼 수 있습니다.
 
 ## 현재 구현 상태
 
@@ -55,6 +55,14 @@ uv run --no-project --python 3.12 python -m http.server 8001 --bind 127.0.0.1
 전투 기반은 [2단계 상세 재설계](docs/design/phase2-data-oriented-combat-design.md)를, 현재 전술은 [조우 정책 재설계](docs/design/Fleet-Doctrine-Encounter-Policy-Redesign.md)를 따릅니다. 이전 전술과 단계별 구현 이력은 [구현 계획](docs/design/implementation-plan.md)에 보존합니다. 교전 성능 측정과 비교 한계는 [이슈 #1 조사 기록](docs/investigations/issue-001-combat-performance.md)을 참고합니다.
 
 ## 개발 검증
+
+### 초기 게임 음향
+
+게임 화면을 클릭하거나 키를 눌러 브라우저 음향을 활성화합니다. `M`으로 음소거를 전환합니다. 음향은 초기 시험본이며 실제 청취 및 성능 검증이 필요합니다. 대표 음원은 `assets/sounds/generated/`의 `bolt_01.wav`, `bolt_04.wav`, `shield_hit_04.wav`, `explosion_destroyer.wav`, `jump_depart.wav`에서 직접 들을 수 있습니다.
+
+음원은 Python 3와 NumPy를 사용해 저장소 루트에서 `python tools/audio/generate.py`로 재생성합니다. 시드는 역할 이름에서 결정되며, 외부 샘플 없이 합성합니다. 시험 단계에서는 역할당 1개씩 34개를 생성합니다. `manifest.json`은 웹 게임 전용이며 기존 스타터 데모의 `sounds.json`과 별개입니다.
+
+수입 계산 검사는 `node web/income.test.mjs`로 실행합니다.
 
 함대 명령·편성 잠금 검증은 `node web/command-draft.test.mjs`, `node web/command-game.test.mjs`, `node web/roster-lock.test.mjs`, 좌표 평면 검증은 `node web/command-picker.test.mjs`로 실행합니다. 밸런스 데이터 검증은 `node web/balance.test.mjs`, 게임 규칙 회귀는 `node web/simulation.test.mjs`, 광선 주기는 `node web/weapon-combat.test.mjs`, 효과 수명은 `node web/effects.test.mjs`, 리깅 안전 검증은 `node rigging-test/rig-safety.test.mjs`로 실행합니다. 게임 규칙·리깅 검증은 고정된 three.js 모듈을 인터넷에서 불러옵니다. `node web/combat-benchmark.mjs`는 실제 렌더링을 제외한 고정 입력에서 A0와 A1을 비교합니다. 실제 게임에서 주소에 `?profile=1`을 붙인 뒤 개발 진단을 열면 전투 구간 프레임 간격의 p50/p95/p99, 경과시간 상한으로 제외된 시간, 고정 틱 상한으로 버린 시간과 처리별 누적 계측값을 볼 수 있습니다. 프레임 분포는 최근 최대 10,000개 표본을 60프레임마다 갱신하며, 렌더 제출 시간은 GPU 완료 시간이 아닙니다. 계측은 새로고침 전까지 전투 구간 사이에서 누적됩니다.
 
@@ -95,3 +103,5 @@ uv run --no-project --python 3.12 python -m http.server 8001 --bind 127.0.0.1
 함선 기동은 정상 가감속과 긴급 제동을 구분하며, 함대의 미세한 위치·방향 변화는 완화합니다. 5초 동안 적이 탐색되지 않으면 가동 포탑과 포신이 안전 검사 후 기본 자세로 복귀합니다.
 
 현재 함대 게임의 실행 코드는 `web/main.js`와 연결된 모듈이다. `web/actors.js`, `web/physics.js`, `web/minimap.js`, `web/sound.js`는 기존 스타터 데모 코드이며 함대 게임의 미니맵은 `web/battle-minimap.js`가 담당한다.
+
+전장마다 맵 시드에서 독립적으로 파생한 절차적 우주 배경을 한 번 생성해 큐브맵으로 유지합니다. 좌표 입력 화면은 격자 가독성을 위해 단색 배경을 사용합니다. 개발 진단에서는 `?profile=1&seed=42`와 `?profile=1&seed=42&background=flat`으로 같은 전장 시드의 배경 유무를 비교할 수 있습니다.
