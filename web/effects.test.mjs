@@ -19,7 +19,7 @@ state.phase='RUNNING';const bolt={...attack,id:7,weaponType:'BOLT01'};
 state.fxRequests.push({id:7,tickTime:0,type:'BOLT01',team:'ALLY',origin:bolt.origin.clone(),impact:bolt.impact.clone()});
 state.onCombatVisual({ship,attacks:[{attack:bolt,shieldAbsorbed:0,hpDamage:2}]});assert(Math.abs(state.fxRequests[0].flightDuration-.0375)<1e-9);fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,0);
 ship.position.x=3;state.time=.02;fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,0);
-state.phase='PREPARATION';fx.updateVisualEffects(.02,true);assert.equal(fx.impactEffects.stats().impacts,0);fx.updateVisualEffects(.02,false);assert.equal(fx.impactEffects.stats().impacts,1);assert(Math.abs(meshes[1].geometry.attributes.i_center.getX(0)-3)<1e-6);
+state.phase='PREPARATION';fx.updateVisualEffects(.02);assert.equal(fx.impactEffects.stats().impacts,1);assert(Math.abs(meshes[1].geometry.attributes.i_center.getX(0)-3)<1e-6);
 fx.updateVisualEffects();assert.equal(fx.impactEffects.stats().impacts,1);
 fx.updateVisualEffects(.2,false);assert.equal(fx.impactEffects.stats().impacts,0);state.phase='RUNNING';state.time=1;
 // Repeated pulses retain a single contact slot and fade after the session ends.

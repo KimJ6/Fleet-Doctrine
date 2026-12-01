@@ -2,7 +2,7 @@ import * as THREE from 'three';
 export function createCameraInput({camera,orbit,isPicking,bounds}){
 const cameraKeys = new Set();
 const cameraKeyCodes = new Set(['KeyW','KeyA','KeyS','KeyD','KeyR','KeyF']);
-const editable = element => element instanceof HTMLElement && (element.matches('input, textarea, select, button, summary') || element.isContentEditable);
+const editable = element => element instanceof HTMLElement && (element.matches('input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]), textarea') || element.isContentEditable);
 window.addEventListener('keydown', event => {
   if ((isPicking() && (event.code==='KeyR'||event.code==='KeyF')) || !cameraKeyCodes.has(event.code) || editable(event.target) || event.altKey || event.ctrlKey || event.metaKey) return;
   event.preventDefault(); cameraKeys.add(event.code);
@@ -54,6 +54,7 @@ function updateCamera(dt){
   orbit.update();moveCamera(dt);
   delta.copy(orbit.target).clamp(min,max).sub(orbit.target);orbit.target.add(delta);camera.position.add(delta);
   const distance=camera.position.distanceTo(orbit.target);if(distance>orbit.maxDistance)camera.position.sub(orbit.target).multiplyScalar(orbit.maxDistance/distance).add(orbit.target);
+  camera.updateMatrixWorld();
 }
 updateLimit();
 function moveCamera(dt) {

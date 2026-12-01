@@ -9,5 +9,5 @@ capture_decay,0.1,점령 진행도 초당 감소율
 shield_regen_per_sec,5,함선당 초당 실드 회복
 home_hull_regen_per_sec,10,시작 거점 초당 선체 회복
 repair_delay_sec,5,피격 후 정비 지연 (초)
-max_owned,32,진영별 함선 보유 상한
+max_owned,64,진영별 함선 보유 상한
 victory_score,10000,현재 보유 승리 점수

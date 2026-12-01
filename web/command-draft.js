@@ -5,6 +5,7 @@ export const playerTarget=f=>f.movement.policy==='PATROL'?f.movement.patrolPoint
 export function commandReason(state,f,selectedId,{jump=false,ignoreLock=false}={}){
   if(!f||f.id!==selectedId||!state.fleets.includes(f)||f.team!=='ALLY')return '선택한 아군 함대를 확인하세요.';
   if(state.phase!=='PREPARATION'||state.result)return '준비 단계에서만 명령할 수 있습니다.';
+  if(jump&&state.aiPlanningSession?.phase==='REVEALED')return '도약 선언이 확정되어 추가할 수 없습니다.';
   if(!ignoreLock&&f.jump&&!['FAILED','COMPLETE'].includes(f.jump.phase))return '도약이 확정된 함대입니다.';
   if(f.emptyDraft){const ids=new Set([...(f.stagedShips??[]).filter(s=>s.alive).map(s=>s.id),...state.reserves.filter(r=>r.status==='ASSIGNED'&&r.fleetId===f.id).map(r=>r.id)]);if(ids.size<4)return '신규 함대는 4척 이상 편성해야 합니다.';if(jump)return '최초 배치 전에는 도약할 수 없습니다.';}
   else if(!f.ships.some(s=>s.alive))return '생존 함선이 없습니다.';

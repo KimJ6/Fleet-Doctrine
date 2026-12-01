@@ -7,7 +7,7 @@ function purchaseShip(state,team,typeId=ECONOMY_CONFIG.typeId,requestId){
   else if(!['ALLY','ENEMY'].includes(team)||(!spec&&shipType!=='LC01')||spec?.enabled===false||!Number.isSafeInteger(price)||price<=0)reason='구매 항목이 올바르지 않습니다.';
   else if(!state.assetsAvailable)reason='사용 가능한 함선 모델이 없습니다.';
   else if(!Number.isFinite(state.scores[team])||!Number.isSafeInteger(Math.round(state.scores[team]*100))||state.scores[team]<price)reason='점수가 부족합니다.';
-  else if(state.reserves.filter(r=>r.team===team&&(r.status==='OWNED'||r.status==='ASSIGNED')).length+state.fleets.filter(f=>f.team===team).flatMap(f=>f.ships.concat(f.stagedShips??[])).filter(s=>s.alive).length>=ECONOMY_CONFIG.maxOwned)reason='함선 보유 한도에 도달했습니다.';
+  else if(new Set([...state.reserves.filter(r=>r.team===team&&(r.status==='OWNED'||r.status==='ASSIGNED')).map(r=>r.id),...state.fleets.filter(f=>f.team===team).flatMap(f=>f.ships.concat(f.stagedShips??[])).filter(s=>s.alive).map(s=>s.id)]).size>=ECONOMY_CONFIG.maxOwned)reason='함선 보유 한도에 도달했습니다.';
   const result=reason?{ok:false,reason}:(()=>{const reserve={id:team+'-R'+state.nextShipId++,team,typeId:shipType,status:'OWNED',fleetId:null,reason:''};state.displayShipSerial??={};reserve.displayName=nextShipDisplayName(state.displayShipSerial,team,shipType);state.scores[team]=Math.round((state.scores[team]-price)*100)/100;state.reserves.push(reserve);state.stalledDeployments=0;return {ok:true,shipId:reserve.id};})();
   state.purchaseResults[key]=result;return result;
 }
