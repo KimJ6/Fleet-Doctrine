@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-export function createTactics({vec,axes,CONFIG,ENCOUNTER_CONFIG,BATTLEFIELD,ShipSpatialIndex,insideBattlefield,effectiveSpacing,facing,rawSlots,fleetManeuverLimits,validPoint,chooseDefenseRotation,slots,resetEncounter,assignSlots,rawSlotsInOrder,segmentSphere,SPACING_LEVELS,getBalance}) {
+export function createTactics({vec,axes,CONFIG,ENCOUNTER_CONFIG,BATTLEFIELD,ShipSpatialIndex,insideBattlefield,effectiveSpacing,facing,rawSlots,fleetManeuverLimits,validPoint,chooseDefenseRotation,slots,resetEncounter,assignSlots,rawSlotsInOrder,segmentSphere,SPACING_LEVELS,lineOperation,lineDistanceSq,lineLimit,getBalance}) {
 function fleetBounds(f){const alive=f.ships.filter(s=>s.alive&&s.fieldActive!==false);if(!alive.length)return null;const box=new THREE.Box3().setFromPoints(alive.map(s=>s.position)),center=box.getCenter(vec());let radius=0;for(const s of alive)radius=Math.max(radius,center.distanceTo(s.position)+(s.collisionRadius??1.1));return {center,radius,box};}
 const TACTICAL_CONFIG=Object.freeze({rearDot:.5,rearSamples:3,rearDelay:1,routeTimeout:45,exitMargin:3,groupRadius:18});
 function segmentBoxInterval(a,b,box){let lo=0,hi=1;for(const axis of axes){const d=b[axis]-a[axis];if(Math.abs(d)<1e-12){if(a[axis]<box.min[axis]||a[axis]>box.max[axis])return null;continue;}let t1=(box.min[axis]-a[axis])/d,t2=(box.max[axis]-a[axis])/d;if(t1>t2)[t1,t2]=[t2,t1];lo=Math.max(lo,t1);hi=Math.min(hi,t2);if(lo>hi)return null;}return [lo,hi];}
@@ -95,7 +95,7 @@ function updateEncounters(state,dt,movementIndex){
   for(const f of state.fleets){if(f.jump?.phase==='CHARGING')continue;const e=f.encounter,own=bounds.get(f.id);if(f.assembly?.phase==='ASSEMBLE')continue;if(!own){if(e.active)resetEncounter(f);continue;}
     if(e.active&&e.revision!==f.tactics.revision){resetEncounter(f);continue;}
     if(!e.active){if(state.time<(e.retryAt||0))continue;if(f.tactics.policy==='COLUMN'||!fleetIndex)continue;
-      const recognition=recognitionRange(f),box=own.box.clone().expandByScalar(recognition+own.radius),ids=new Set(fleetIndex.query(box.min,box.max).map(item=>item.id));let choices=[...ids].map(id=>byId.get(id)).filter(other=>other&&other.team!==f.team&&bounds.get(other.id)).map(other=>({other,d:distance(own,bounds.get(other.id))})).filter(x=>x.d<=recognition).filter(x=>f.tactics.policy!=='BREAKTHROUGH'||x.other.ships.some(ship=>ship.alive&&ship.position.clone().sub(own.center).dot(vec(0,0,1).applyQuaternion(f.rotation))>=0)).sort((a,b)=>a.d-b.d||a.other.id.localeCompare(b.other.id));if(!choices.length)continue;
+      const recognition=recognitionRange(f),box=own.box.clone().expandByScalar(recognition+own.radius),ids=new Set(fleetIndex.query(box.min,box.max).map(item=>item.id));let choices=[...ids].map(id=>byId.get(id)).filter(other=>other&&other.team!==f.team&&bounds.get(other.id)).map(other=>({other,d:distance(own,bounds.get(other.id))})).filter(x=>x.d<=recognition).filter(x=>f.tactics.policy!=='LINE'||lineOperation(f).range>0&&x.other.ships.some(ship=>ship.alive&&ship.fieldActive!==false&&lineDistanceSq(f,ship.position)<=(lineOperation(f).range*1.5)**2)).filter(x=>f.tactics.policy!=='BREAKTHROUGH'||x.other.ships.some(ship=>ship.alive&&ship.position.clone().sub(own.center).dot(vec(0,0,1).applyQuaternion(f.rotation))>=0)).sort((a,b)=>a.d-b.d||a.other.id.localeCompare(b.other.id));if(!choices.length)continue;
       e.active=true;e.enemyId=choices[0].other.id;e.policy=f.tactics.policy;e.revision=f.tactics.revision;e.anchorRevision=f.tactics.anchorRevision;e.outside=0;e.arrived=false;e.mode='HOLD';e.reason='';e.retryAt=0;e.breakthrough=null;e.lineEngaged=false;e.lineOffsets=null;e.contactLost=false;e.recognizedAt=state.time;e.recognizedRange=recognition;e.entryRadii=own.radius+bounds.get(e.enemyId).radius;e.threatEntered=false;e.defenseRotation=f.rotation.clone();if(e.policy==='POINT_DEFENSE'){const point=f.tactics.defenseAnchor||f.destinationIndex;e.defensePoint=point?validPoint(point):f.anchor.clone();e.defenseSource=f.tactics.defenseAnchor?'USER':point?'AUTO':'CURRENT';if(!chooseDefenseRotation(f,e.defensePoint)){resetEncounter(f,{reason:'현재 배치 후보로는 선택한 거점에 원형 진형을 배치할 수 없습니다.',retryAt:state.time+2});continue;}} }
     if(e.policy==='POINT_DEFENSE'&&e.anchorRevision!==f.tactics.anchorRevision){const point=f.tactics.defenseAnchor||f.destinationIndex;e.defensePoint=point?validPoint(point):f.anchor.clone();e.defenseSource=f.tactics.defenseAnchor?'USER':point?'AUTO':'CURRENT';e.anchorRevision=f.tactics.anchorRevision;e.arrived=false;e.defenseReadyTime=0;e.defenseBestError=Infinity;e.defenseBestHeadingError=Infinity;e.defenseStallTime=0;e.defenseRosterKey=null;if(!chooseDefenseRotation(f,e.defensePoint)){resetEncounter(f,{reason:'현재 배치 후보로는 선택한 거점에 원형 진형을 배치할 수 없습니다.',retryAt:state.time+2});continue;}}
     let enemy=bounds.get(e.enemyId),enemyFleet=byId.get(e.enemyId),gone=!enemy;if(!gone&&scan){let nearestSq=Infinity;const searchRadius=(getBalance()?.maxRange??CONFIG.weaponRange)+10,searchBox=own.box.clone().expandByScalar(searchRadius);
@@ -126,13 +126,14 @@ function updateEncounters(state,dt,movementIndex){
         .sort((a,b)=>a.position.distanceToSquared(center)-b.position.distanceToSquared(center)||a.id.localeCompare(b.id));
       if(alternatives.length){const chosen=alternatives[0];e.enemyId=chosen.fleetId;enemy=bounds.get(e.enemyId);enemyFleet=byId.get(e.enemyId);gone=!enemy;e.contactLost=false;e.outside=0;e.threatEntered=true;}
     }
+    if(e.policy==='LINE'&&!gone&&scan){const op=lineOperation(f),reachable=op.range>0&&enemyFleet.ships.some(ship=>ship.alive&&ship.fieldActive!==false&&lineDistanceSq(f,ship.position)<=(op.range*1.5+2)**2);e.lineOutOfRange=!reachable;}if(e.policy==='LINE'&&e.lineOutOfRange)e.lineOutside=(e.lineOutside??0)+dt;else e.lineOutside=0;if(e.policy==='LINE'&&e.lineOutside>=ENCOUNTER_CONFIG.grace){resetEncounter(f,{reason:'작전 범위 밖',retryAt:state.time+2});continue;}
     if((gone||e.outside>=ENCOUNTER_CONFIG.grace)&&(e.policy!=='POINT_DEFENSE'||e.arrived)){resetEncounter(f,{reason:gone?'조우 대상 소멸':'조우 종료'});continue;}
     if(e.policy==='BREAKTHROUGH'&&enemy){if(!e.breakthrough&&!makeBreakthroughPlan(f,enemyFleet)){resetEncounter(f,{reason:e.reason,retryAt:state.time+2});continue;}if(!updateBreakthrough(f,enemyFleet,enemy,dt,scan,true)){resetEncounter(f,{reason:e.reason,retryAt:state.time+2});continue;}}
     if(e.policy==='LINE'&&enemy){
       const toward=enemy.center.clone().sub(f.anchor);if(toward.lengthSq()>1e-9)toward.normalize();else toward.copy(f.lastHorizontal);
       if(f.safetyStop)e.lineEngaged=true;
       if(e.lineEngaged&&scan){const any=f.ships.some(ship=>{const range=shipWeaponRange(ship);return ship.alive&&range>0&&enemyFleet.ships.some(other=>other.alive&&ship.position.distanceTo(other.position)<=range+2);});if(!any){e.lineEngaged=false;e.lineOffsets=null;}}
-      e.target=e.lineEngaged?(f.tacticalAnchor??f.anchor):enemy.center.clone();e.face=toward;e.mode=e.lineEngaged?'ENGAGE':'APPROACH';
+      e.target=e.lineEngaged?(f.tacticalAnchor??f.anchor):lineLimit(f,enemy.center);e.lineBoundary=!e.lineEngaged&&lineDistanceSq(f,enemy.center)>lineOperation(f).range**2*.25&&f.anchor.distanceToSquared(e.target)<1;e.face=toward;if(scan&&e.lineBoundary)e.lineNoShot=!f.ships.some(ship=>ship.alive&&ship.weapons?.some(w=>enemyFleet.ships.some(other=>other.alive&&other.fieldActive!==false&&ship.position.distanceToSquared(other.position)<=(w.range??0)**2)));else if(!e.lineBoundary)e.lineNoShot=false;e.lineStall=e.lineBoundary&&e.lineNoShot?(e.lineStall??0)+dt:0;if(e.lineStall>=ENCOUNTER_CONFIG.grace){resetEncounter(f,{reason:'작전 범위에서 사격 불가',retryAt:state.time+2});continue;}e.mode=e.lineEngaged?'ENGAGE':'APPROACH';
     }
   }
 }
@@ -198,7 +199,7 @@ function updateLineOffsets(f,state,index,snapshot){
     if(!ship.alive)return;
     let range=0;for(const w of ship.weapons)range=Math.max(range,w.range??w.balance?.range??0);if(!range)range=fallbackRange;const rangeSq=range*range;
     let current=e.lineOffsets.get(ship.id)||vec();const actual=ship.position;
-    if(current.lengthSq()>1e-10&&!pathClear(ship,base[i].clone().add(current))){e.lineOffsets.delete(ship.id);current=vec();adjusted[i].copy(base[i]);localAdjusted[i].copy(localBases[i]);f.slotVelocityHistory=null;}
+    if(current.lengthSq()>1e-10&&(!pathClear(ship,base[i].clone().add(current))||lineDistanceSq(f,f.anchor)>=Math.max(0,lineOperation(f).range*.5-2)**2&&lineDistanceSq(f,base[i].clone().add(current))>lineDistanceSq(f,base[i])+.01)){e.lineOffsets.delete(ship.id);current=vec();adjusted[i].copy(base[i]);localAdjusted[i].copy(localBases[i]);f.slotVelocityHistory=null;}
     if(enemy.ships.some(o=>o.alive&&actual.distanceToSquared(o.position)<=rangeSq))return;
     const inward=f.anchor.clone().sub(base[i]);inward.addScaledVector(forward,-inward.dot(forward));if(inward.lengthSq()>1e-8)inward.normalize();
     let best=null,bestCost=Infinity;
@@ -209,7 +210,7 @@ function updateLineOffsets(f,state,index,snapshot){
         const advance=Math.max(0,along-Math.sqrt(rangeSq-sideSq)+.25);
         if(advance>10)continue;
         const offset=lateral.addScaledVector(forward,advance),cost=offset.lengthSq()+offset.distanceToSquared(current)*.1;if(cost>=bestCost)continue;const candidate=base[i].clone().add(offset);
-        if(!insideBattlefield(candidate))continue;
+        if(!insideBattlefield(candidate))continue;if(lineDistanceSq(f,f.anchor)>=Math.max(0,lineOperation(f).range*.5-2)**2&&lineDistanceSq(f,candidate)>lineDistanceSq(f,base[i])+.01)continue;
         let valid=true;const localBase=localBases[i],localCandidate=candidate.clone().sub(f.anchor).applyQuaternion(inverse);
         for(let j=0;j<f.ships.length;j++){
           if(i===j||!f.ships[j].alive)continue;

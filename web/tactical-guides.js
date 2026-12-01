@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { getRoster } from './roster.js?v=jump-20261201f';
-import { fleetActivity, fleetOrderSummary } from './status-ui.js?v=base-20261201a';
+import { fleetActivity, fleetOrderSummary } from './status-ui.js?v=line-ui-20261201a';
 export function createTacticalGuides({state,scene,viewport,$,tacticLabels,isEditing,getSelected,getCamera,getChosenShip,gridToWorld}){
 const guideBuffer=(color,capacity)=>{const geo=new THREE.BufferGeometry(),array=new Float32Array(capacity*6);geo.setAttribute('position',new THREE.BufferAttribute(array,3).setUsage(THREE.DynamicDrawUsage));const lines=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({color,transparent:true,opacity:.7,depthTest:false}));lines.frustumCulled=false;scene.add(lines);return {geo,array,lines};};
 const brackets=guideBuffer(0xb7c7d5,1024),selectedBrackets=guideBuffer(0x91cce8,64),moveLines=guideBuffer(0x51b7a2,4096),targetLines=guideBuffer(0xdba85e,4096);moveLines.lines.material.depthTest=true;targetLines.lines.material.depthTest=true;let guideTargets=new Map(),guideShips=new Map(),guideAt=-Infinity;const guideFrom=new THREE.Vector3(),guideTo=new THREE.Vector3(),guideDelta=new THREE.Vector3();
