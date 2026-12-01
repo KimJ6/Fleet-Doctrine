@@ -35,7 +35,7 @@ function battleCombat(state,ships,dt,index){
   for(const ship of ships){if(ship.jumpState==='CHARGING')continue;const rig=rigs.get(ship.id);if(!rig)continue;for(const w of rig.weapons){const target=aliveById.get(w.combatState.targetId);if(w.combatState.targetId&&(!target||!target.alive||teamLookup.get(target.fleetId)===teamLookup.get(ship.fleetId)||ship.position.distanceToSquared(target.position)>(w.balance?.range??CONFIG.weaponRange)**2)){w.combatState.targetId=null;w.target=null;}}}
   const fireTick=tick%12===0;
   const planDue=ship=>{if(ship.weaponLastPlanTick===undefined)return true;let hash=0;for(let i=0;i<ship.id.length;i++)hash=(Math.imul(hash,31)+ship.id.charCodeAt(i))>>>0;return tick%12===hash%12;};
-  const planningFleets=new Set();for(const ship of ships)if(planDue(ship))planningFleets.add(ship.fleetId);
+  const planningFleets=new Set();for(const ship of ships)if(ship.jumpState!=='CHARGING'&&ship.fieldActive!==false&&planDue(ship))planningFleets.add(ship.fleetId);
   const teamByFleet=state.roster?.teamByFleet??new Map(state.fleets.map(f=>[f.id,f.team])),fleetCandidates=new Map(),assignments=new Map();
   // Query once per fleet and share the conservative enemy set across its ships.
   for(const fleet of state.fleets){

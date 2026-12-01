@@ -38,6 +38,7 @@ function focus(getPosition, points) {
   transition={elapsed:0,duration:.85,startTarget:orbit.target.clone(),endTarget:target.clone(),startSpherical,endSpherical,angle};
 }
 function stopFollowing(){follow=null;transition=null;}
+function retargetFollowing(){if(!follow)return;const position=follow();if(!position)return;const shift=position.clone().sub(previous);previous.copy(position);const startSpherical=new THREE.Spherical().setFromVector3(camera.position.clone().sub(orbit.target));transition={elapsed:0,duration:.85,startTarget:orbit.target.clone(),endTarget:orbit.target.clone().add(shift),startSpherical,endSpherical:startSpherical.clone(),angle:0};}
 function updateCamera(dt){
   updateLimit();
   if(follow){const position=follow();if(position){delta.copy(position).sub(previous);if(transition)transition.endTarget.add(delta);else{camera.position.add(delta);orbit.target.add(delta);}previous.copy(position);}else stopFollowing();}
@@ -70,5 +71,5 @@ function moveCamera(dt) {
     camera.position.add(cameraMove); orbit.target.add(cameraMove);
   }
 }
-return {cameraKeys,updateCamera,focus,stopFollowing,updateLimit};
+return {cameraKeys,updateCamera,focus,stopFollowing,retargetFollowing,updateLimit};
 }

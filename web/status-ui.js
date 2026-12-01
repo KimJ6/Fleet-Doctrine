@@ -1,4 +1,4 @@
-export const zoneColors=Object.freeze({ALLY:0x59c8ff,ENEMY:0xff7777,NEUTRAL:0xbfbfbf,HOME:0xe4ba67,ENHANCED:0xeeeeee});
+export const zoneColors=Object.freeze({ALLY:0x59c8ff,ENEMY:0xff7777,NEUTRAL:0xbfbfbf,HOME:0xd79232,ENHANCED:0xeeeeee});
 export const zoneFactionColor=faction=>zoneColors[faction]??zoneColors.NEUTRAL;
 export const tacticNames=Object.freeze({COLUMN:'단종진',LINE:'일자진',BREAKTHROUGH:'어린진',POINT_DEFENSE:'원형진'});
 export const tacticHelp=Object.freeze({COLUMN:'경로를 추종하며 차단 시 대치합니다.',LINE:'작전 경로 주변에서 자율 요격하고 전면 교전합니다.',BREAKTHROUGH:'전방 적 진형을 돌파합니다.',POINT_DEFENSE:'지정한 방어 거점을 지킵니다.'});

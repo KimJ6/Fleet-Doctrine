@@ -189,7 +189,7 @@ function commitColumnFold(f,folded){const key=[...folded].sort().join('|');if(ke
 // A phase owns its read-only result. Callers start a new phase after references change.
 function beginSlotRead(f){f.slotReadCache=null;f.slotReadActive=true;}
 function endSlotRead(f){f.slotReadActive=false;f.slotReadCache=null;}
-function slots(f,commitFold=false){let cache=f.slotReadActive?f.slotReadCache:null;if(!cache){const metadata={folded:null},points=f.tactics.policy==='COLUMN'?(columnPathSlots(f,false,metadata)||rawSlots(f)):rawSlots(f);cache={points,folded:metadata.folded};if(f.slotReadActive)f.slotReadCache=cache;}if(commitFold&&cache.folded)commitColumnFold(f,cache.folded);return cache.points;}
+function slots(f,commitFold=false){let cache=f.slotReadActive?f.slotReadCache:null;if(!cache){const metadata={folded:null},points=f.tactics.policy==='COLUMN'&&f.jump?.phase!=='CHARGING'?(columnPathSlots(f,false,metadata)||rawSlots(f)):rawSlots(f);cache={points,folded:metadata.folded};if(f.slotReadActive)f.slotReadCache=cache;}if(commitFold&&cache.folded)commitColumnFold(f,cache.folded);return cache.points;}
 // Consecutive slots of the same formation are differentiated; revisions must
 // never turn reassignment into an artificial high-speed goal.
 function formationSlotVelocities(f,points,dt){

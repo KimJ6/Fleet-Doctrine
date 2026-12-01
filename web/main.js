@@ -1,8 +1,8 @@
 import {jumpVisualState} from './hyperspace.js?v=jumpvisual-20261201a';
-import {createCommandPicker} from './command-picker.js?v=line-ui-20261201a';
+import {createCommandPicker} from './command-picker.js?v=jump-grid-20261201a';
 import {createFleetPanel} from './fleet-panel.js?v=camera-20261201b';
 import {createCommandEditor} from './command-editor.js?v=line-ui-20261201a';
-import { createBattleMinimap } from './battle-minimap.js?v=zone-stripes-20261201a';
+import { createBattleMinimap } from './battle-minimap.js?v=zone-stripes-20261201b';
 import { createTacticalGuides } from './tactical-guides.js?v=line-ui-20261201a';
 import { getRoster, invalidateRoster, setFleetSpacing, nextShipDisplayName, swapFleetShips, transferFleetShip, removeEmptyFleet as removeEmptyFleetFromState } from './roster.js?v=ui-20261201b';
 import * as THREE from 'three';
@@ -10,14 +10,14 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CONFIG, COMMAND_GRID, BATTLEFIELD, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, declareHyperspace, cancelHyperspace, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=line-ui-20261201a';
+import { CONFIG, COMMAND_GRID, BATTLEFIELD, MOVEMENT_BOUNDS, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, declareHyperspace, cancelHyperspace, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=jump-revision-20261201a';
 import { approximateMoveBatch } from './ship-rig-adapter.js?v=runtime-20261201g';
 import { loadShipViews } from './ship-view.js?v=destroyer-scale-20261201';
 import { loadBalance } from './balance.js?v=jump-20261201f';
-import { createBattleCombat } from './weapon-combat.js?v=jumpvisual-20261201a';
+import { createBattleCombat } from './weapon-combat.js?v=jump-optimization-20261201a';
 import { createEffects } from './effects.js?v=destroyer-scale-20261201';
-import { createCameraInput } from './camera-input.js?v=camera-20261201c';
-import { createStatusUI, fleetActivity, tacticNames, zoneColors, zoneFactionColor } from './status-ui.js?v=zone-stripes-20261201a';
+import { createCameraInput } from './camera-input.js?v=jump-follow-20261201a';
+import { createStatusUI, fleetActivity, tacticNames, zoneColors, zoneFactionColor } from './status-ui.js?v=zone-stripes-20261201b';
 
 
 const $ = id => document.getElementById(id);
@@ -54,7 +54,7 @@ const scene=new THREE.Scene();scene.background=new THREE.Color(0x080e1b);
 const camera=new THREE.PerspectiveCamera(45,viewportSize().width/viewportSize().height,0.1,1000);camera.position.set(48,40,65);
 activeCamera=camera; pickingCamera=new THREE.OrthographicCamera(-75,75,75,-75,0.1,1000);
 const orbit=new OrbitControls(camera,renderer.domElement);orbit.enableDamping=true;orbit.target.set(0,0,4);orbit.minDistance=4;orbit.maxDistance=300;orbit.mouseButtons.LEFT=THREE.MOUSE.ROTATE;orbit.mouseButtons.MIDDLE=THREE.MOUSE.PAN;orbit.mouseButtons.RIGHT=null;
-const {cameraKeys,updateCamera,focus,stopFollowing,updateLimit}=createCameraInput({camera,orbit,isPicking:()=>!!draft,bounds:BATTLEFIELD});
+const {cameraKeys,updateCamera,focus,stopFollowing:stopCameraFollowing,retargetFollowing,updateLimit}=createCameraInput({camera,orbit,isPicking:()=>!!draft,bounds:MOVEMENT_BOUNDS});
 scene.add(new THREE.HemisphereLight(0xddeaff,0x44536c,2));const light=new THREE.DirectionalLight(0xffffff,2.2);light.position.set(-20,40,30);scene.add(light);
 const defenseMarker=new THREE.Mesh(new THREE.OctahedronGeometry(1),new THREE.MeshBasicMaterial({color:0xb8ff91,wireframe:true,depthTest:false}));defenseMarker.renderOrder=3;scene.add(defenseMarker);
 
@@ -63,10 +63,10 @@ const views=new Map(), rigs=new Map();
 const zoneVisuals=state.zones.map(zone=>{
   const size=zone.max.clone().sub(zone.min),center=zone.min.clone().add(zone.max).multiplyScalar(.5),boxGeometry=new THREE.BoxGeometry(size.x,size.y,size.z),edges=new THREE.EdgesGeometry(boxGeometry),raw=edges.getAttribute('position'),box=new THREE.Group();box.position.copy(center);let ownerMaterial;
   if(zone.type==='NORMAL'){ownerMaterial=new THREE.LineBasicMaterial({color:zoneFactionColor(zone.ownerFaction),transparent:true,opacity:.8,depthWrite:false});box.add(new THREE.LineSegments(edges,ownerMaterial));}
-  else{const geometry=new LineSegmentsGeometry();geometry.setPositions(raw.array);edges.dispose();const layers=zone.type==='HOME'?[[zoneFactionColor(zone.ownerFaction),5],[zoneColors.HOME,1.75]]:[[zoneFactionColor(zone.ownerFaction),5],[zoneFactionColor(zone.affinity),2.75],[zoneColors.ENHANCED,1]];for(const [i,[color,width]] of layers.entries()){const material=new LineMaterial({color,linewidth:width,worldUnits:false,depthTest:true,depthWrite:false});if(i===0)ownerMaterial=material;const line=new LineSegments2(geometry,material);line.renderOrder=10+i;line.frustumCulled=false;box.add(line);}}
+  else{const geometry=new LineSegmentsGeometry();geometry.setPositions(raw.array);edges.dispose();const layers=zone.type==='HOME'?[[zoneFactionColor(zone.ownerFaction),3.2],[zoneColors.HOME,1.8]]:[[zoneFactionColor(zone.ownerFaction),3.2],[zoneFactionColor(zone.affinity),2.2],[zoneColors.ENHANCED,1.2]];for(const [i,[color,width]] of layers.entries()){const material=new LineMaterial({color,linewidth:width,worldUnits:false,transparent:true,opacity:.72,depthTest:true,depthWrite:false});if(i===0)ownerMaterial=material;const line=new LineSegments2(geometry,material);line.renderOrder=10+i;line.frustumCulled=false;box.add(line);}}
   boxGeometry.dispose();scene.add(box);const label=document.createElement('div');label.style.cssText='position:absolute;pointer-events:none;z-index:1;text-align:center;background:#091523dd;padding:2px 4px;border-radius:3px;font:11px system-ui;white-space:nowrap';viewport.append(label);return {zone,box,label,ownerMaterial,owner:zone.ownerFaction,point:center.clone().setY(zone.max.y+2),key:''};
 });
-function updateZoneVisuals(){for(const v of zoneVisuals){const z=v.zone,contested=z.occupancy.ALLY>0&&z.occupancy.ENEMY>0,disabled=z.type==='HOME'&&state.homeIncomeDisabledTurnId?.[z.ownerFaction]===state.turnId,active=z.type==='HOME'?!disabled:z.incomeActive,capture=z.captureFaction?(z.captureFaction==='ALLY'?'아군':'적군')+' 점령 '+Math.round(z.captureProgress*100)+'%':'',text=[capture,contested?'경합':'',z.ownerFaction&&!active?(z.type==='HOME'?'시작 거점 수입 중단':'거점 수입 중단'):''].filter(Boolean).join(' · ');if(z.ownerFaction!==v.owner){v.owner=z.ownerFaction;v.ownerMaterial.color.setHex(zoneFactionColor(z.ownerFaction));}if(text!==v.key){v.key=text;v.label.textContent=text;}const pos=v.point.clone().project(activeCamera);v.label.hidden=!text||pos.z< -1||pos.z>1||Math.abs(pos.x)>1||Math.abs(pos.y)>1;v.label.style.left=((pos.x*.5+.5)*viewport.clientWidth)+'px';v.label.style.top=((-pos.y*.5+.5)*viewport.clientHeight)+'px';}}
+function updateZoneVisuals(){for(const v of zoneVisuals){const z=v.zone,contested=z.occupancy.ALLY>0&&z.occupancy.ENEMY>0,disabled=z.type==='HOME'&&state.homeIncomeDisabledTurnId?.[z.ownerFaction]===state.turnId,active=z.type==='HOME'?!disabled:z.incomeActive,capture=z.captureFaction?(z.captureFaction==='ALLY'?'아군':'적군')+' 점령 '+Math.round(z.captureProgress*100)+'%':'',text=[capture,contested?'경합':'',z.ownerFaction&&!active?(z.type==='HOME'?'시작 거점 수입 중단':'거점 수입 중단'):''].filter(Boolean).join(' · ');if(z.ownerFaction!==v.owner){v.owner=z.ownerFaction;v.ownerMaterial.color.setHex(zoneFactionColor(z.ownerFaction));}if(text!==v.key){v.key=text;v.label.textContent=text;}const center=v.box.position.clone().project(activeCamera),pos=v.point.clone().project(activeCamera);v.label.hidden=!text||center.z< -1||center.z>1||Math.abs(center.x)>1||Math.abs(center.y)>1;v.label.style.left=(Math.max(0,Math.min(viewport.clientWidth-100,(pos.x*.5+.5)*viewport.clientWidth)))+'px';v.label.style.top=(Math.max(0,Math.min(viewport.clientHeight-24,(-pos.y*.5+.5)*viewport.clientHeight)))+'px';v.label.style.borderBottom=z.captureFaction?'2px solid '+(z.captureFaction==='ALLY'?'#59c8ff':'#ff7777'):'';}}
 
 const battleCombat=createBattleCombat({rigs,balance,approximateMoveBatch});
 
@@ -98,13 +98,18 @@ function framingPoint(ship) {
   if(view){view.updateWorldMatrix(true,true);const box=new THREE.Box3().setFromObject(view);if(!box.isEmpty()){const sphere=box.getBoundingSphere(new THREE.Sphere());return {position:sphere.center,radius:sphere.radius};}}
   return {position:ship.position,radius:ship.collisionRadius??1.1};
 }
+let followedFleet=null,followedShip=null,followJumpKey=null;
+function stopFollowing(){followedFleet=null;followedShip=null;followJumpKey=null;stopCameraFollowing();}
+function followPosition(fleet,ship=null){if(!state.fleets.includes(fleet)||!fleet.ships.some(s=>s.alive)||ship&&(!ship.alive||!fleet.ships.includes(ship)))return null;const j=fleet.jump;if(j&&state.turnId>j.turnId&&['IN_TRANSIT','ARRIVING','ARRIVAL_PENDING','ACTIVATION_PENDING','RETURN_PENDING','RETURN_WAIT'].includes(j.phase)){const placement=j.placement;if(ship)return placement?.placed.find(p=>p.ship.id===ship.id)?.point??(j.returnOnly?j.origin:j.destination).clone().add(j.members?.find(m=>m.id===ship.id)?.offset??new THREE.Vector3());return placement?.origin??(j.returnOnly?j.origin:j.destination);}return ship?ship.position:fleet.anchor;}
 function focusFleet(fleet) {
-  const ships=fleet.ships.filter(s=>s.alive&&s.fieldActive!==false);
-  focus(()=>state.fleets.includes(fleet)?fleet.anchor:null,ships.map(framingPoint));
+  followedFleet=fleet;followedShip=null;followJumpKey=null;const ships=fleet.ships.filter(s=>s.alive&&s.fieldActive!==false);
+  focus(()=>followPosition(fleet),ships.map(framingPoint));
 }
 function focusShip(ship) {
-  focus(()=>ship.alive&&ship.fieldActive!==false&&state.fleets.some(f=>f.ships.includes(ship))?ship.position:null,[framingPoint(ship)]);
+  const fleet=state.fleets.find(f=>f.ships.includes(ship));if(!fleet)return;followedFleet=fleet;followedShip=ship;followJumpKey=null;
+  focus(()=>followPosition(fleet,ship),[framingPoint(ship)]);
 }
+function updateJumpFollow(){const j=followedFleet?.jump;if(!j||state.turnId<=j.turnId||!['IN_TRANSIT','ARRIVING','ARRIVAL_PENDING','ACTIVATION_PENDING','RETURN_PENDING','RETURN_WAIT'].includes(j.phase))return;const key=j.turnId+':'+state.turnId;if(followJumpKey!==key){followJumpKey=key;retargetFollowing();}}
 function selectFleet(fleet) {
   if (draft || !fleet || fleet.team !== 'ALLY') return;closeMenu();tacticalGuides.invalidate();
   selected = fleet;
@@ -127,7 +132,7 @@ for (const button of document.querySelectorAll('[data-map-plane]')) button.addEv
   for (const other of document.querySelectorAll('[data-map-plane]')) other.setAttribute('aria-pressed', String(other === button));
   drawMinimap();
 });
-const drawMinimap=createBattleMinimap({state,mapCanvas,mapContext,planeDefinitions,BATTLEFIELD,ZONES:state.zones,gridToWorld,$,panel:$('minimap-panel'),isEditing:()=>!!draft,getSelected:()=>selected,getPlane:()=>mapPlane});
+const drawMinimap=createBattleMinimap({state,mapCanvas,mapContext,planeDefinitions,BATTLEFIELD:MOVEMENT_BOUNDS,ZONES:state.zones,gridToWorld,$,panel:$('minimap-panel'),isEditing:()=>!!draft,getSelected:()=>selected,getPlane:()=>mapPlane});
 let pointerStart=null;
 function panPicking(dx,dy){if(!draft)return;const scale=150/(Math.max(1,renderer.domElement.clientHeight)*pickingCamera.zoom);if(draft.phase==='PICK_XZ'){pickingCamera.position.x=THREE.MathUtils.clamp(pickingCamera.position.x-dx*scale,BATTLEFIELD.min.x,BATTLEFIELD.max.x);pickingCamera.position.z=THREE.MathUtils.clamp(pickingCamera.position.z-dy*scale,BATTLEFIELD.min.z,BATTLEFIELD.max.z);}else{const axis=draft.heightPlane==='XY'?'x':'z';pickingCamera.position[axis]=THREE.MathUtils.clamp(pickingCamera.position[axis]-dx*scale,BATTLEFIELD.min[axis],BATTLEFIELD.max[axis]);pickingCamera.position.y=THREE.MathUtils.clamp(pickingCamera.position.y+dy*scale,BATTLEFIELD.min.y,BATTLEFIELD.max.y);}pickingCamera.updateMatrixWorld(true);pickMarker.visible=false;}
 function movePicking(dt){if(!draft)return;const dx=(cameraKeys.has('KeyD')?1:0)-(cameraKeys.has('KeyA')?1:0),dy=(cameraKeys.has('KeyW')?1:0)-(cameraKeys.has('KeyS')?1:0);if(dx||dy){const speed=18*dt,scale=150/(Math.max(1,renderer.domElement.clientHeight)*pickingCamera.zoom);panPicking(-dx*speed/scale,dy*speed/scale);}}
@@ -225,5 +230,5 @@ renderer.setAnimationLoop(ms=>{
 
 
   // Status text is updated without replacing interactive controls.
-  if(draft){if(!isMenuOpen())movePicking(elapsed);}else{updateCamera(elapsed);}if(state.profile)$('zoom-debug').textContent=draft?'입력 줌 '+pickingCamera.zoom.toFixed(2)+'×':'카메라 거리 '+camera.position.distanceTo(orbit.target).toFixed(1);const renderStart=state.profile&&measuredFrame?performance.now():null;renderer.render(scene,activeCamera);if(ms-(state.lastMapRefresh??0)>=100){state.lastMapRefresh=ms;drawMinimap();}if(renderStart!==null)state.profile.ms.renderSubmit=(state.profile.ms.renderSubmit||0)+performance.now()-renderStart;
+  if(draft){if(!isMenuOpen())movePicking(elapsed);}else{updateJumpFollow();updateCamera(elapsed);}if(state.profile)$('zoom-debug').textContent=draft?'입력 줌 '+pickingCamera.zoom.toFixed(2)+'×':'카메라 거리 '+camera.position.distanceTo(orbit.target).toFixed(1);const renderStart=state.profile&&measuredFrame?performance.now():null;renderer.render(scene,activeCamera);if(ms-(state.lastMapRefresh??0)>=100){state.lastMapRefresh=ms;drawMinimap();}if(renderStart!==null)state.profile.ms.renderSubmit=(state.profile.ms.renderSubmit||0)+performance.now()-renderStart;
 });

@@ -6,7 +6,8 @@ function updateAimTargets(state,index,snapshot){
   const stableHash=id=>{let hash=0;for(let i=0;i<id.length;i++)hash=(Math.imul(hash,31)+id.charCodeAt(i))>>>0;return hash;};
   const activeShips=getRoster(state).liveShips,rosterKey=state.rosterVersion??0;let maxSpeed=CONFIG.shipSpeed;for(const ship of activeShips)maxSpeed=Math.max(maxSpeed,ship.forwardSpeed??CONFIG.shipSpeed);
   for(const f of state.fleets){
-    const alive=f.ships.filter(ship=>ship.alive&&snapshot.has(ship.id));if(!alive.length)continue;
+    if(f.jump?.phase==='CHARGING')continue;
+    const alive=f.ships.filter(ship=>ship.alive&&ship.fieldActive!==false&&snapshot.has(ship.id));if(!alive.length)continue;
     if(!f.aimCandidates||f.aimRosterKey!==rosterKey||tick%ENCOUNTER_CONFIG.scanTicks===stableHash(f.id)%ENCOUNTER_CONFIG.scanTicks){
       const bounds=new THREE.Box3().setFromPoints(alive.map(ship=>snapshot.get(ship.id))),margin=range+2*maxSpeed*ENCOUNTER_CONFIG.scanTicks*CONFIG.dt;
       bounds.expandByScalar(margin);f.aimCandidates=index.query(bounds.min,bounds.max).filter(other=>other.alive&&teams.get(other.fleetId)!==f.team);f.aimRosterKey=rosterKey;
@@ -58,7 +59,7 @@ function planCombatMoves(state,ships,index,snapshot,{battlefield,spacing,segment
   if(!ships.length)return;
   let budget=4,visited=0,cursor=state.combatPlanCursor??0,nextCursor=null;
   while(visited<ships.length){
-    const ship=ships[cursor%ships.length];cursor=(cursor+1)%ships.length;visited++;
+    const ship=ships[cursor%ships.length];cursor=(cursor+1)%ships.length;visited++;if(ship.jumpState==='CHARGING')continue;
     const fleet=state.roster.fleetById.get(ship.fleetId),target=state.roster.liveShipById.get(ship.aimRecoveryTarget??ship.aimTargetId);
     const intent=ship.baseIntent;if(!fleet||!intent||!target||state.roster.teamByFleet.get(target.fleetId)===fleet.team||!target.alive){ship.combatMove=null;continue;}
     if(ship.combatMove&&!ship.weapons?.some(w=>ship.position.distanceToSquared(target.position)<=(w.range??0)**2)){ship.combatMove=null;ship.nextCombatMoveAt=state.time+3;}
