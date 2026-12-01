@@ -1,4 +1,4 @@
-export const COLLIDER_COORDINATE_VERSION='center-shared-lc01-scale-rotateY90-v2';
+export const COLLIDER_COORDINATE_VERSION='center-shared-lc01-destroyer15-rotateY90-v3';
 // Called once per asset, never in the combat loop. Returned data is shared.
 export function validateColliderProfile(profile,shipType,assetHash,referenceHash=profile?.referenceAssetHash){
   if(!profile||profile.schemaVersion!==1||profile.shipTypeId!==shipType||profile.assetHash!==assetHash||!referenceHash||profile.referenceAssetHash!==referenceHash||profile.coordinateVersion!==COLLIDER_COORDINATE_VERSION)throw Error(shipType+' 피격 프로필의 모델 해시 또는 좌표계가 일치하지 않습니다.');

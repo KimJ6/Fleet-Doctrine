@@ -36,7 +36,7 @@ function combatTick(state,ships,dt){
   // Apply after every shot has been resolved against the same live-ship snapshot.
   applyCombatDamage(state,damage);
   if(visual)for(const [ship,group] of visual){try{state.onCombatVisual({ship,attacks:allocateVisualDamage(group.attacks,group.shieldBefore-(ship.shield??0),group.hpBefore-ship.hp,(ship.shield??0)<=0),destroyedThisTick:group.aliveBefore&&!ship.alive,tickTime:state.time});}catch(error){console.error('피격 효과 전달 오류',error);}}
-  updateZones?.(state,dt);state.scoreTicks++;if(state.scoreTicks>=SCORE_CONFIG.tickCount){state.scoreTicks-=SCORE_CONFIG.tickCount;scoreZones(state);}
+  updateZones?.(state,dt);state.scoreTicks++;if(state.scoreTicks>=SCORE_CONFIG.tickCount){state.scoreTicks-=SCORE_CONFIG.tickCount;if(!state.result)scoreZones(state);}
 }
 
 return {combatTick,allocateVisualDamage};

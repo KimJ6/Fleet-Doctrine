@@ -1,4 +1,5 @@
-export function createFleetPanel({state,$,shipCards,getSelected,getDraft,getChosenShip,setChosenShip,getDraggedShip,setDraggedShip,swapShips,friendly,dimensions,assignReserve,setError,transfer,createEmptyFleet,selectFleet,resizeViewport,syncUI,getPanelOpen,setPanelOpen,getDraggedReserve,setDraggedReserve,balance,ECONOMY_CONFIG,purchaseShip,getPrepareUnitView,getRoster}){
+import {fleetOrderSummary} from './status-ui.js?v=base-20261201a';
+export function createFleetPanel({state,$,shipCards,getSelected,getDraft,getChosenShip,setChosenShip,getDraggedShip,setDraggedShip,swapShips,friendly,dimensions,sizeForSpacing,assignReserve,setError,transfer,createEmptyFleet,selectFleet,resizeViewport,syncUI,getPanelOpen,setPanelOpen,getDraggedReserve,setDraggedReserve,balance,ECONOMY_CONFIG,purchaseShip,getPrepareUnitView,getRoster,gridToWorld}){
 let purchaseCounter=0,lastFleet=null,lastRevision=-1,lastEditable=null,suppressCardClick=false;
 const locked=f=>!!f.jump&&!['FAILED','COMPLETE'].includes(f.jump.phase);
 function refreshShips(){
@@ -15,13 +16,13 @@ function refreshShips(){
 function updateSelection(){const chosen=getChosenShip();for(const [id,card] of shipCards)card.setAttribute('aria-pressed',String(chosen===id));$('ship-details').hidden=!shipCards.has(chosen);}
 function refreshInputs(){
   const selected=getSelected(),draft=getDraft();
-  const levels=Object.values(selected.spacingLevels),common=levels.every(x=>x===levels[0])?levels[0]:null;$('spacing-label').textContent=common?({tight:'좁게',normal:'보통',wide:'넓게'}[common]):'개별 설정';
-  for(const button of document.querySelectorAll('[data-spacing]')){const checked=button.dataset.spacing===common;button.setAttribute('aria-checked',String(checked));button.tabIndex=checked||(!common&&button.dataset.spacing==='normal')?0:-1;button.disabled=state.phase!=='PREPARATION'||!!draft||locked(selected)||selected.ships.length<=1;}
-  const counts=dimensions(selected.ships.length);
+  const ids=new Set([...selected.ships,...(selected.stagedShips??[])].filter(s=>s.alive).map(s=>s.id));for(const r of state.reserves)if(r.status==='ASSIGNED'&&r.fleetId===selected.id)ids.add(r.id);const count=ids.size;const summary=$('fleet-order-summary');summary.hidden=state.phase!=='PREPARATION'||!selected.emptyDraft||count<4;summary.textContent=summary.hidden?'':fleetOrderSummary(selected,gridToWorld);const levels=Object.values(selected.spacingLevels),common=levels.every(x=>x===levels[0])?levels[0]:null;$('spacing-label').textContent=common?({tight:'좁게',normal:'보통',wide:'넓게'}[common]):'개별 설정';
+  for(const button of document.querySelectorAll('[data-spacing]')){const checked=button.dataset.spacing===common;button.setAttribute('aria-checked',String(checked));button.tabIndex=checked||(!common&&button.dataset.spacing==='normal')?0:-1;button.disabled=state.phase!=='PREPARATION'||!!draft||locked(selected)||count<=1;}
+  const extent=sizeForSpacing(count,selected.spacingLevels,selected.tactics.policy);
 
   for(const [i,axis] of ['x','y','z'].entries()) {
-    const field=$(`spacing-${axis}`);field.disabled=state.phase!=='PREPARATION'||!!draft||locked(selected)||counts[i]<=1;
-    field.title=counts[i]<=1?'이 방향은 한 층이므로 간격이 적용되지 않습니다.':'';
+    const field=$(`spacing-${axis}`),single=extent[axis]<=1e-8;field.disabled=state.phase!=='PREPARATION'||!!draft||locked(selected)||single;
+    field.title=single?'이 방향은 한 층이므로 간격이 적용되지 않습니다.':'';
     for(const radio of field.querySelectorAll('input'))radio.checked=radio.value===selected.spacingLevels[axis];
   }
 }
@@ -32,7 +33,7 @@ function refreshFleetTabs(){
     button.addEventListener('click',()=>{if(fleet===getSelected()){setPanelOpen(!getPanelOpen());document.body.classList.toggle('fleet-open',getPanelOpen());syncUI();}else selectFleet(fleet);});
     button.addEventListener('dragover',e=>{if((getDraggedReserve()||(getDraggedShip()&&fleet!==getSelected()))&&state.phase==='PREPARATION'&&!getDraft()){e.preventDefault();button.classList.add('drop-target');}});
     button.addEventListener('dragleave',()=>button.classList.remove('drop-target'));
-    button.addEventListener('drop',e=>{e.preventDefault();button.classList.remove('drop-target');if(getDraggedReserve()){const result=assignReserve(state,'ALLY',getDraggedReserve(),fleet.id);setError(result.ok?'':result.reason);refreshEconomy();}else if(getDraggedShip()&&fleet!==getSelected())transfer(getDraggedShip().id,fleet);setDraggedShip(null);setDraggedReserve(null);});tabs.append(button);
+    button.addEventListener('drop',e=>{e.preventDefault();button.classList.remove('drop-target');if(getDraggedReserve()){const result=assignReserve(state,'ALLY',getDraggedReserve(),fleet.id);setError(result.ok?'':result.reason);refreshEconomy();refreshInputs();}else if(getDraggedShip()&&fleet!==getSelected())transfer(getDraggedShip().id,fleet);setDraggedShip(null);setDraggedReserve(null);});tabs.append(button);
   }
   const add=document.createElement('button');add.type='button';add.className='fleet-add';add.textContent='+';add.title='새 함대 추가';add.setAttribute('aria-label','새 함대 추가');add.disabled=state.phase!=='PREPARATION'||!!getDraft();add.addEventListener('click',()=>{const result=createEmptyFleet(state,getSelected().id);if(!result.ok){setError(result.reason);return;}friendly.push(result.fleet);setPanelOpen(true);document.body.classList.add('fleet-open');selectFleet(result.fleet);resizeViewport();});$('fleet-add-slot').replaceChildren(add);tabs.scrollTop=scroll;if(focusedFleet)tabs.querySelector('[data-fleet-id="'+CSS.escape(focusedFleet)+'"]')?.focus({preventScroll:true});
 }
