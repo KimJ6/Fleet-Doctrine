@@ -25,16 +25,22 @@ export function createTactics({
   getBalance,
 }) {
   function fleetBounds(f) {
-    const alive = f.ships.filter((s) => s.alive && s.fieldActive !== false);
-    if (!alive.length) return null;
-    const box = new THREE.Box3().setFromPoints(alive.map((s) => s.position)),
-      center = box.getCenter(vec());
+    const box = new THREE.Box3().makeEmpty();
+    let count = 0;
+    for (const ship of f.ships)
+      if (ship.alive && ship.fieldActive !== false) {
+        box.expandByPoint(ship.position);
+        count++;
+      }
+    if (!count) return null;
+    const center = box.getCenter(vec());
     let radius = 0;
-    for (const s of alive)
-      radius = Math.max(
-        radius,
-        center.distanceTo(s.position) + (s.collisionRadius ?? 1.1),
-      );
+    for (const s of f.ships)
+      if (s.alive && s.fieldActive !== false)
+        radius = Math.max(
+          radius,
+          center.distanceTo(s.position) + (s.collisionRadius ?? 1.1),
+        );
     return { center, radius, box };
   }
   const TACTICAL_CONFIG = Object.freeze({
@@ -426,44 +432,55 @@ export function createTactics({
         if (f.tactics.policy === "COLUMN" || !fleetIndex) continue;
         const recognition = recognitionRange(f),
           box = own.box.clone().expandByScalar(recognition + own.radius),
-          ids = new Set(
-            fleetIndex.query(box.min, box.max).map((item) => item.id),
-          );
-        let choices = [...ids]
-          .map((id) => byId.get(id))
-          .filter(
-            (other) => other && other.team !== f.team && bounds.get(other.id),
+          forward =
+            f.tactics.policy === "BREAKTHROUGH"
+              ? vec(0, 0, 1).applyQuaternion(f.rotation)
+              : null,
+          lineRange = f.tactics.policy === "LINE" ? lineOperation(f).range : 0;
+        let selected = null,
+          selectedDistance = Infinity;
+        for (const item of fleetIndex.query(box.min, box.max)) {
+          const other = byId.get(item.id),
+            otherBounds = bounds.get(item.id);
+          if (!other || other.team === f.team || !otherBounds) continue;
+          const d = distance(own, otherBounds);
+          if (
+            d > recognition ||
+            d > selectedDistance ||
+            (d === selectedDistance &&
+              selected &&
+              other.id.localeCompare(selected.id) >= 0)
           )
-          .map((other) => ({ other, d: distance(own, bounds.get(other.id)) }))
-          .filter((x) => x.d <= recognition)
-          .filter(
-            (x) =>
-              f.tactics.policy !== "LINE" ||
-              (lineOperation(f).range > 0 &&
-                x.other.ships.some(
-                  (ship) =>
-                    ship.alive &&
-                    ship.fieldActive !== false &&
-                    lineDistanceSq(f, ship.position) <=
-                      (lineOperation(f).range * 1.5) ** 2,
-                )),
-          )
-          .filter(
-            (x) =>
-              f.tactics.policy !== "BREAKTHROUGH" ||
-              x.other.ships.some(
+            continue;
+          if (
+            f.tactics.policy === "LINE" &&
+            (lineRange <= 0 ||
+              !other.ships.some(
                 (ship) =>
                   ship.alive &&
-                  ship.position
-                    .clone()
-                    .sub(own.center)
-                    .dot(vec(0, 0, 1).applyQuaternion(f.rotation)) >= 0,
-              ),
+                  ship.fieldActive !== false &&
+                  lineDistanceSq(f, ship.position) <= (lineRange * 1.5) ** 2,
+              ))
           )
-          .sort((a, b) => a.d - b.d || a.other.id.localeCompare(b.other.id));
-        if (!choices.length) continue;
+            continue;
+          if (
+            forward &&
+            !other.ships.some(
+              (ship) =>
+                ship.alive &&
+                (ship.position.x - own.center.x) * forward.x +
+                  (ship.position.y - own.center.y) * forward.y +
+                  (ship.position.z - own.center.z) * forward.z >=
+                  0,
+            )
+          )
+            continue;
+          selected = other;
+          selectedDistance = d;
+        }
+        if (!selected) continue;
         e.active = true;
-        e.enemyId = choices[0].other.id;
+        e.enemyId = selected.id;
         e.policy = f.tactics.policy;
         e.revision = f.tactics.revision;
         e.anchorRevision = f.tactics.anchorRevision;
@@ -531,8 +548,8 @@ export function createTactics({
         gone = !enemy;
       if (!gone && scan) {
         let nearestSq = Infinity;
-        const searchRadius =
-            (getBalance()?.maxRange ?? CONFIG.weaponRange) + 10,
+        const weaponRange = getBalance()?.maxRange ?? CONFIG.weaponRange,
+          searchRadius = weaponRange + 10,
           searchBox = own.box.clone().expandByScalar(searchRadius);
         const candidates = movementIndex
           .query(searchBox.min, searchBox.max)
@@ -540,23 +557,21 @@ export function createTactics({
             (candidate) =>
               candidate.alive && candidate.fleetId === enemyFleet.id,
           );
-        for (const ship of f.ships)
+        scanPairs: for (const ship of f.ships)
           if (ship.alive)
-            for (const candidate of candidates)
+            for (const candidate of candidates) {
               nearestSq = Math.min(
                 nearestSq,
                 ship.position.distanceToSquared(candidate.position),
               );
-        const nearest = Math.sqrt(nearestSq);
-        if (
-          nearest <= (getBalance()?.maxRange ?? CONFIG.weaponRange) &&
-          !e.threatEntered
-        ) {
+              if (nearestSq <= weaponRange * weaponRange) break scanPairs;
+            }
+        if (nearestSq <= weaponRange * weaponRange && !e.threatEntered) {
           e.threatEntered = true;
           e.outside = 0;
         }
         e.contactLost = e.threatEntered
-          ? nearest > (getBalance()?.maxRange ?? CONFIG.weaponRange) + 10
+          ? nearestSq > searchRadius * searchRadius
           : own.center.distanceTo(enemy.center) - e.entryRadii >
             e.recognizedRange + 10;
       }
@@ -717,7 +732,8 @@ export function createTactics({
               enemyFleet.ships.some(
                 (other) =>
                   other.alive &&
-                  ship.position.distanceTo(other.position) <= range + 2,
+                  ship.position.distanceToSquared(other.position) <=
+                    (range + 2) ** 2,
               )
             );
           });
@@ -955,17 +971,30 @@ export function createTactics({
       let stop = false,
         blocking = null;
       for (const ship of f.ships) {
-        if (!ship.alive) continue;
+        if (!ship.alive || ship.fieldActive === false || !snapshot.has(ship.id))
+          continue;
         if (
           !ship.safetyCandidates ||
-          Math.round(state.time / CONFIG.dt) % ENCOUNTER_CONFIG.scanTicks === 0
-        )
+          ship.safetyRosterVersion !== index.rosterVersion ||
+          scan
+        ) {
           ship.safetyCandidates = index.near(
             snapshot.get(ship.id),
-            SAFETY_SEARCH,
+            SAFETY_SEARCH +
+              2 *
+                (index.columnMaxSpeed ?? CONFIG.shipSpeed) *
+                ENCOUNTER_CONFIG.scanTicks *
+                CONFIG.dt,
           );
+          ship.safetyRosterVersion = index.rosterVersion;
+        }
         for (const enemy of ship.safetyCandidates) {
-          if (!enemy.alive || !snapshot.has(enemy.id)) continue;
+          if (
+            !enemy.alive ||
+            enemy.fieldActive === false ||
+            !snapshot.has(enemy.id)
+          )
+            continue;
           if (teams.get(enemy.fleetId) === f.team) continue;
           const delta = snapshot
               .get(enemy.id)

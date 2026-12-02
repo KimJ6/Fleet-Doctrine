@@ -121,6 +121,22 @@ async function loadShip(url, label) {
   if (!response.ok) throw Error(`FBX HTTP ${response.status}`);
   const buffer = await response.arrayBuffer();
   const loaded = new FBXLoader(manager).parse(buffer, '');
+  if (label === 'Light_cruiser_01_rigged.fbx') {
+    // Only LC01 uses the faction and dark-gray palette bands in reverse.
+    // Move those UVs between the two equally sized bands; preserve the FBX.
+    const corrected = new Set();
+    loaded.traverse(node => {
+      const uv = node.isMesh && node.geometry.attributes.uv;
+      if (!uv || corrected.has(uv)) return;
+      corrected.add(uv);
+      for (let i = 0; i < uv.count; i++) {
+        const y = uv.getY(i);
+        if (y >= 18 / 64 && y < 34 / 64) uv.setY(i, y + 16 / 64);
+        else if (y >= 34 / 64 && y < 50 / 64) uv.setY(i, y - 16 / 64);
+      }
+      uv.needsUpdate = true;
+    });
+  }
   safety?.dispose();
   if (displayRoot) scene.remove(displayRoot);
   for (const a of anchors) { scene.remove(a.marker); if (a.flame) scene.remove(a.flame); }

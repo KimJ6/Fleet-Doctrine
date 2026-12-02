@@ -1838,12 +1838,14 @@ export function step(state, dt = CONFIG.dt) {
     ? state.movementIndex.rebuild(all, snapshot)
     : (state.movementIndex = new ShipSpatialIndex(all, snapshot));
   movementIndex.rosterVersion = state.rosterVersion ?? 0;
-  movementIndex.columnMaxSpeed = Math.max(
-    CONFIG.shipSpeed,
-    ...all.map((s) =>
-      Math.max(s.velocity.length(), s.forwardSpeed ?? CONFIG.shipSpeed),
-    ),
-  );
+  let maxSpeed = CONFIG.shipSpeed;
+  for (const ship of all)
+    maxSpeed = Math.max(
+      maxSpeed,
+      ship.velocity.length(),
+      ship.forwardSpeed ?? CONFIG.shipSpeed,
+    );
+  movementIndex.columnMaxSpeed = maxSpeed;
   addProfile(state, "movementIndex", profileStart);
   for (const f of state.fleets) {
     if (!f.ships.some((s) => s.alive && s.fieldActive !== false)) continue;

@@ -1,11 +1,41 @@
 import { defineConfig } from "vite";
 import { createReadStream } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { realpath, stat, cp, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const assetRoot = path.resolve(root, "../ship assets/rigged");
+
+function gameFiles() {
+  return {
+    name: "fleet-game-files",
+    async closeBundle() {
+      const dist = path.join(root, "dist");
+      for (const relative of [
+        "generated/ship-assets",
+        "data/balance",
+        "assets/sounds/generated",
+      ]) {
+        const target = path.join(dist, relative);
+        await mkdir(path.dirname(target), { recursive: true });
+        try {
+          await cp(path.join(root, relative), target, { recursive: true });
+        } catch (error) {
+          throw Error(
+            `빌드 파일 누락: ${relative}. 먼저 npm run build:assets를 실행하세요. ${error.message}`,
+          );
+        }
+      }
+      // Pages serves the deployment root; keep the game's relative /web/ paths.
+      await writeFile(
+        path.join(dist, "index.html"),
+        '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=./web/"><title>Fleet Doctrine</title></head><body><a href="./web/">Fleet Doctrine 실행</a></body></html>\n',
+      );
+    },
+    apply: "build",
+  };
+}
 
 // The game and standalone rig viewer both use this URL; expose only the asset directory.
 function localShipAssets() {
@@ -81,7 +111,12 @@ function localShipAssets() {
 
 export default defineConfig({
   root,
+  base: "./",
   publicDir: false,
-  plugins: [localShipAssets()],
+  plugins: [localShipAssets(), gameFiles()],
+  build: {
+    target: "esnext",
+    rollupOptions: { input: path.join(root, "web/index.html") },
+  },
   server: { fs: { strict: true, allow: [root] } },
 });

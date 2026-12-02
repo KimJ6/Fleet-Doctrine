@@ -166,7 +166,10 @@ assert(Math.abs(state.fxRequests[0].flightDuration - 0.15) < 1e-9);
 ship.velocity.set(5, 0, 0);
 ship.propulsionForward = 0;
 fx.sampleEngineEffects();
-const trail = scene.children.find((x) => x.type === "Line");
+fx.updateVisualEffects();
+const trail = scene.children.find(
+  (x) => x.type === "LineSegments" && x.material.uniforms?.trailColor,
+);
 assert.ok(trail);
 assert.equal(
   trail.geometry.drawRange.count,
@@ -176,6 +179,7 @@ assert.equal(
 ship.propulsionForward = 5;
 state.time = 0.1;
 fx.sampleEngineEffects();
+fx.updateVisualEffects();
 assert(
   trail.geometry.drawRange.count > 0,
   "forward propulsion activates engine trail",
@@ -188,17 +192,21 @@ assert.ok(scene.children.includes(trail));
 ship.alive = false;
 state.time = 2;
 fx.sampleEngineEffects();
-assert.equal(disposed, 1);
-assert.ok(!scene.children.includes(trail));
+fx.updateVisualEffects();
+assert.equal(disposed, 0);
+assert.equal(trail.geometry.drawRange.count, 0);
 state.rayEffects = [
   { id: "ray", origin: new T.Vector3(), position: new T.Vector3(0, 0, 1) },
 ];
 fx.updateRays();
-const ray = scene.children.find((x) => x.type === "Line");
+const ray = scene.children.find(
+  (x) => x.type === "LineSegments" && x.material.color?.getHex() === 0xffd87a,
+);
 assert.ok(ray);
 let rayDisposed = 0;
 ray.geometry.addEventListener("dispose", () => rayDisposed++);
 handler({ persisted: false });
+assert.equal(disposed, 1);
 assert.equal(rayDisposed, 1);
 assert.ok(!scene.children.includes(ray));
 console.log(

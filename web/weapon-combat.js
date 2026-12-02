@@ -240,7 +240,11 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
           .query(bounds.min, bounds.max)
           .filter((s) => teamByFleet.get(s.fleetId) !== fleet.team);
       }
-      fleetCandidates.set(fleet.id, candidates);
+      // Share a deterministic fallback order across the fleet.
+      fleetCandidates.set(
+        fleet.id,
+        [...candidates].sort((a, b) => a.id.localeCompare(b.id)),
+      );
       assignments.set(fleet.id, new Map());
     }
     for (const ship of ships) {
@@ -273,17 +277,37 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
           w.yaw = w.combatState.yaw;
           w.pitch = w.combatState.pitch;
         }
-        // Stable distance ordering; later candidates rotate through a bounded fallback window.
+        // Keep the closest four ordered and rotate through the remaining fleet candidates.
+        const closest = [],
+          byId = new Map();
+        const maxRangeSq = (balance?.maxRange ?? CONFIG.weaponRange) ** 2;
         for (const enemy of fleetCandidates.get(ship.fleetId) || []) {
           if (!enemy.alive || enemy.fieldActive === false) continue;
           const distance = ship.position.distanceToSquared(enemy.position);
-          if (distance > (balance?.maxRange ?? CONFIG.weaponRange) ** 2)
-            continue;
-          nearest.push({ enemy, distance });
+          if (distance > maxRangeSq) continue;
+          const item = { enemy, distance };
+          nearest.push(item);
+          byId.set(enemy.id, item);
+          let place = 0;
+          while (
+            place < closest.length &&
+            (closest[place].distance < distance ||
+              (closest[place].distance === distance &&
+                closest[place].enemy.id.localeCompare(enemy.id) < 0))
+          )
+            place++;
+          if (place < 4) {
+            closest.splice(place, 0, item);
+            if (closest.length > 4) closest.pop();
+          }
         }
-        nearest.sort(
-          (a, b) =>
-            a.distance - b.distance || a.enemy.id.localeCompare(b.enemy.id),
+        const closestSet = new Set(closest),
+          rest = nearest.filter((item) => !closestSet.has(item));
+        const rotation = rest.length
+          ? Math.floor(state.time / 0.2) % Math.ceil(rest.length / 24)
+          : 0;
+        const window = closest.concat(
+          rest.slice(rotation * 24, (rotation + 1) * 24),
         );
         if (nearest.length) {
           ship.weaponEnemyFreeSince = null;
@@ -323,20 +347,7 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
                 const dot = pose.direction.dot(toward.normalize());
                 return dot >= 0.995;
               }));
-          const count = nearest.length,
-            rotation =
-              count > 4
-                ? Math.floor(state.time / 0.2) % Math.ceil((count - 4) / 24)
-                : 0,
-            window = nearest
-              .slice(0, 4)
-              .concat(
-                nearest.slice(4 + rotation * 24, 4 + (rotation + 1) * 24),
-              );
-          const previous = nearest.find(
-            (item) => item.enemy.id === data.targetId,
-          );
-          if (previous && !window.includes(previous)) window.push(previous);
+          const previous = byId.get(data.targetId);
           const candidates = [];
           if (previous && reachable(previous)) candidates.push(previous);
           for (const item of window) {
@@ -399,13 +410,68 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
                 ? pose.direction.dot(toward.normalize())
                 : -1;
             };
-            let best = score(w.yaw, w.pitch),
-              yaw = w.yaw,
-              pitch = w.pitch;
-            const oldYaw = yaw,
-              oldPitch = pitch,
+            const oldYaw = w.yaw,
+              oldPitch = w.pitch,
               delta = 35 * aimDt;
-            for (const stepSize of [delta, delta / 7, delta / 70])
+            // Estimate a local directional Jacobian from two one-degree probes.
+            // It respects each mount's authored axes, rest pose and muzzle offset.
+            const probe = (y, p) =>
+              muzzlePoseFromData(
+                w.muzzleChains[0],
+                w,
+                ship.position,
+                ship.rotation,
+                y,
+                p,
+              );
+            const current = probe(oldYaw, oldPitch),
+              target = w.target.position.clone().sub(current.position),
+              initialScore =
+                target.lengthSq() > 1e-12
+                  ? current.direction.dot(target.normalize())
+                  : -1,
+              yawSlope = probe(oldYaw + 1, oldPitch).direction.sub(
+                current.direction,
+              ),
+              pitchSlope = probe(oldYaw, oldPitch + 1).direction.sub(
+                current.direction,
+              ),
+              error = target.sub(current.direction),
+              yy = yawSlope.dot(yawSlope),
+              pp = pitchSlope.dot(pitchSlope),
+              yp = yawSlope.dot(pitchSlope),
+              determinant = yy * pp - yp * yp;
+            let best = initialScore,
+              yaw = oldYaw,
+              pitch = oldPitch;
+            if (determinant > 1e-12) {
+              const ey = error.dot(yawSlope),
+                ep = error.dot(pitchSlope),
+                candidateYaw = THREE.MathUtils.clamp(
+                  oldYaw + (ey * pp - ep * yp) / determinant,
+                  Math.max(w.settings.yaw[0], oldYaw - delta),
+                  Math.min(w.settings.yaw[1], oldYaw + delta),
+                ),
+                pitchLimits = pitchRange({ ...w, yaw: candidateYaw }),
+                pitchMin = Math.max(pitchLimits[0], oldPitch - delta),
+                pitchMax = Math.min(pitchLimits[1], oldPitch + delta);
+              if (pitchMin <= pitchMax) {
+                const candidatePitch = THREE.MathUtils.clamp(
+                  oldPitch + (ep * yy - ey * yp) / determinant,
+                  pitchMin,
+                  pitchMax,
+                );
+                const value = score(candidateYaw, candidatePitch);
+                if (value > best + 1e-9) {
+                  best = value;
+                  yaw = candidateYaw;
+                  pitch = candidatePitch;
+                }
+              }
+            }
+            for (const stepSize of determinant > 1e-12
+              ? [delta / 4]
+              : [delta, delta / 4])
               for (const [dy, dp] of [
                 [stepSize, 0],
                 [-stepSize, 0],

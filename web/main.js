@@ -19,6 +19,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import { createShipInstances } from "./ship-instances.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import {
   CONFIG,
@@ -58,7 +59,7 @@ import {
   step,
   start,
 } from "./simulation.js";
-import { approximateMoveBatch } from "./ship-rig-adapter.js";
+import { approximateMoveBatch } from "./proxy-rig-safety.js";
 import { loadShipViews } from "./ship-view.js";
 import { loadBalance } from "./balance.js";
 import { createBattleCombat } from "./weapon-combat.js";
@@ -312,6 +313,7 @@ const route = new THREE.LineSegments(lineGeometry, lineMaterial);
 scene.add(route);
 const views = new Map(),
   rigs = new Map();
+const shipInstances = createShipInstances(scene, views);
 const zoneVisuals = state.zones.map((zone) => {
   const size = zone.max.clone().sub(zone.min),
     center = zone.min.clone().add(zone.max).multiplyScalar(0.5),
@@ -976,7 +978,7 @@ renderer.domElement.addEventListener("pointerup", (event) => {
       visible = true,
       id = null;
     while (node) {
-      if (!node.visible) visible = false;
+      if (!node.visible && !node.userData.instanceHidden) visible = false;
       if (node.userData.pickShipId) id = node.userData.pickShipId;
       node = node.parent;
     }
@@ -1020,7 +1022,7 @@ renderer.domElement.addEventListener("dblclick", (event) => {
       visible = true,
       id = null;
     while (node) {
-      if (!node.visible) visible = false;
+      if (!node.visible && !node.userData.instanceHidden) visible = false;
       if (node.userData.pickShipId) id = node.userData.pickShipId;
       node = node.parent;
     }
@@ -1672,6 +1674,7 @@ renderer.setAnimationLoop((ms) => {
   const renderStart = state.profile && measuredFrame ? performance.now() : null;
   const gpuStarted =
     state.profile && measuredFrame && gpuProfile?.begin(state.profile.frames);
+  shipInstances.update();
   renderer.render(scene, activeCamera);
   if (gpuStarted) gpuProfile.end();
   if (state.profile && measuredFrame) {

@@ -32,7 +32,7 @@ export default [
     rules,
   },
   {
-    files: ["vite.config.js", "eslint.config.js"],
+    files: ["vite.config.js", "eslint.config.js", "tools/**/*.mjs"],
     languageOptions: { globals: globals.node },
     rules,
   },

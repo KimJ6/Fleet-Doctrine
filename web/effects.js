@@ -71,12 +71,88 @@ export function createEffects({
     }
   };
   state.onCombatVisual = onCombatVisual;
-  const rayViews = new Map(),
-    shotMaterial = new THREE.LineBasicMaterial({
-      color: 0xffd87a,
-      transparent: true,
-      opacity: 0.9,
-    });
+  const shotMaterial = new THREE.LineBasicMaterial({
+    color: 0xffd87a,
+    transparent: true,
+    opacity: 0.9,
+  });
+  function lineBatch(material, alpha = false) {
+    const geometry = new THREE.BufferGeometry();
+    const line = new THREE.LineSegments(geometry, material);
+    line.frustumCulled = false;
+    scene.add(line);
+    let capacity = 0,
+      count = 0,
+      positions,
+      alphas;
+    function grow(required) {
+      if (required <= capacity) return;
+      let next = Math.max(64, capacity * 2);
+      while (next < required) next *= 2;
+      const p = new Float32Array(next * 6);
+      if (positions) p.set(positions);
+      positions = p;
+      geometry.setAttribute(
+        "position",
+        new THREE.BufferAttribute(positions, 3).setUsage(
+          THREE.DynamicDrawUsage,
+        ),
+      );
+      if (alpha) {
+        const a = new Float32Array(next * 2);
+        if (alphas) a.set(alphas);
+        alphas = a;
+        geometry.setAttribute(
+          "trailAlpha",
+          new THREE.BufferAttribute(alphas, 1).setUsage(THREE.DynamicDrawUsage),
+        );
+      }
+      capacity = next;
+    }
+    return {
+      begin() {
+        count = 0;
+      },
+      add(a, ai, b, bi, aa = 1, ab = 1) {
+        grow(count + 1);
+        const offset = count * 6;
+        positions[offset] = a[ai];
+        positions[offset + 1] = a[ai + 1];
+        positions[offset + 2] = a[ai + 2];
+        positions[offset + 3] = b[bi];
+        positions[offset + 4] = b[bi + 1];
+        positions[offset + 5] = b[bi + 2];
+        if (alpha) {
+          alphas[count * 2] = aa;
+          alphas[count * 2 + 1] = ab;
+        }
+        count++;
+      },
+      addVectors(a, b) {
+        grow(count + 1);
+        const offset = count * 6;
+        positions[offset] = a.x;
+        positions[offset + 1] = a.y;
+        positions[offset + 2] = a.z;
+        positions[offset + 3] = b.x;
+        positions[offset + 4] = b.y;
+        positions[offset + 5] = b.z;
+        count++;
+      },
+      end() {
+        geometry.setDrawRange(0, count * 2);
+        if (count) {
+          geometry.attributes.position.needsUpdate = true;
+          if (alpha) geometry.attributes.trailAlpha.needsUpdate = true;
+        }
+      },
+      dispose() {
+        scene.remove(line);
+        geometry.dispose();
+      },
+    };
+  }
+  const rays = lineBatch(shotMaterial);
   // Visual-only effects. Combat remains authoritative in simulation.js.
   const boltSpecs = {
     BOLT01: { width: 0.03, length: 0.25, speed: 80 },
@@ -115,6 +191,7 @@ export function createEffects({
     fxQuat = new THREE.Quaternion(),
     fxScale = new THREE.Vector3(),
     fxPos = new THREE.Vector3(),
+    fxInstancePos = new THREE.Vector3(),
     fxDir = new THREE.Vector3(),
     fxRight = new THREE.Vector3(),
     fxNormal = new THREE.Vector3(),
@@ -199,6 +276,7 @@ export function createEffects({
       fragmentShader:
         "uniform vec3 trailColor; varying float vTrailAlpha; void main(){gl_FragColor=vec4(trailColor,vTrailAlpha*0.42);}",
     });
+  const trails = lineBatch(trailMaterial, true);
   function engineStage(previous, r) {
     if (!Number.isFinite(r) || r <= 0.02) return 0;
     if (previous === 3 && r >= 0.62) return 3;
@@ -207,21 +285,8 @@ export function createEffects({
   }
   function createEngineEffect(node, ship, rig) {
     const view = rig.view;
-    const geometry = new THREE.BufferGeometry(),
-      positions = new Float32Array(64 * 3),
+    const positions = new Float32Array(64 * 3),
       alphas = new Float32Array(64);
-    geometry.setAttribute(
-      "position",
-      new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage),
-    );
-    geometry.setAttribute(
-      "trailAlpha",
-      new THREE.BufferAttribute(alphas, 1).setUsage(THREE.DynamicDrawUsage),
-    );
-    geometry.setDrawRange(0, 0);
-    const line = new THREE.Line(geometry, trailMaterial);
-    line.frustumCulled = false;
-    scene.add(line);
     const templateKey = rig.shipType + ":" + rig.assetHash + ":" + node.name;
     let template = engineTemplates.get(templateKey);
     if (!template) {
@@ -245,8 +310,8 @@ export function createEffects({
       level: 0,
       ringWeights: [0, 0, 0],
       points: [],
+      pointPool: [],
       tip: new THREE.Vector3(),
-      line,
       positions,
       alphas,
       lastSample: -Infinity,
@@ -304,15 +369,25 @@ export function createEffects({
             (0.12 + e.level * 0.21) * (ship.visualScale ?? 1),
           );
           e.tip.copy(fxPos);
-          const last = e.points[e.points.length - 1];
-          if (last && last.p.distanceToSquared(fxPos) > 16) e.points.length = 0;
+          let last = e.points[e.points.length - 1];
+          if (last && last.p.distanceToSquared(fxPos) > 16) {
+            e.pointPool.push(...e.points);
+            e.points.length = 0;
+            last = null;
+          }
           if (
             e.stage >= 2 &&
             (!last ||
               last.p.distanceToSquared(fxPos) > 0.0025 ||
               now - e.lastSample >= 0.12)
           ) {
-            e.points.push({ p: fxPos.clone(), time: now });
+            const point = e.pointPool.pop() ?? {
+              p: new THREE.Vector3(),
+              time: 0,
+            };
+            point.p.copy(fxPos);
+            point.time = now;
+            e.points.push(point);
             e.lastSample = now;
           }
           const life = e.stage === 3 ? 1.3 : 0.65;
@@ -320,7 +395,7 @@ export function createEffects({
             e.points.length &&
             (now - e.points[0].time > life || e.points.length > 63)
           )
-            e.points.shift();
+            e.pointPool.push(e.points.shift());
           if (e.stage >= 2) {
             let length = 0,
               cut = 0;
@@ -332,27 +407,25 @@ export function createEffects({
                 break;
               }
             }
-            if (cut) e.points.splice(0, cut);
+            if (cut) e.pointPool.push(...e.points.splice(0, cut));
           }
         }
       }
     for (const [key, e] of engineEffects) {
       if (e.ship.fieldActive === false) {
-        e.line.visible = false;
+        e.pointPool.push(...e.points);
         e.points.length = 0;
         e.stage = 0;
         e.level = 0;
         e.ringWeights.fill(0);
-      } else e.line.visible = true;
+      }
       if (!seen.has(key)) {
         e.alive = false;
         e.stage = 0;
         while (e.points.length && now - e.points[0].time > 0.65)
-          e.points.shift();
+          e.pointPool.push(e.points.shift());
       }
       if (!e.alive && !e.points.length) {
-        scene.remove(e.line);
-        e.line.geometry.dispose();
         engineEffects.delete(key);
         continue;
       }
@@ -371,9 +444,7 @@ export function createEffects({
         e.tip.toArray(arr, e.points.length * 3);
         e.alphas[e.points.length] = 1;
       }
-      e.line.geometry.setDrawRange(0, count);
-      e.line.geometry.attributes.position.needsUpdate = true;
-      e.line.geometry.attributes.trailAlpha.needsUpdate = true;
+      e.count = count;
     }
   }
   function updateVisualEffects(elapsed = 0) {
@@ -488,9 +559,21 @@ export function createEffects({
     for (const b of Object.values(boltBatches)) b.end();
     ringBatch.begin();
     flameBatch.begin();
+    trails.begin();
     for (const e of engineEffects.values()) {
-      e.line.visible = e.ship.fieldActive !== false;
-      if (!e.alive || e.ship.fieldActive === false) continue;
+      if (e.ship.fieldActive === false) continue;
+      if (!e.alive) {
+        for (let i = 1; i < (e.count ?? 0); i++)
+          trails.add(
+            e.positions,
+            (i - 1) * 3,
+            e.positions,
+            i * 3,
+            e.alphas[i - 1],
+            e.alphas[i],
+          );
+        continue;
+      }
       fxPos
         .copy(e.localPos)
         .applyQuaternion(e.ship.rotation)
@@ -502,12 +585,20 @@ export function createEffects({
       if (e.stage >= 2 && e.points.length) {
         e.tip.copy(fxPos).addScaledVector(fxDir, length);
         e.tip.toArray(e.positions, e.points.length * 3);
-        e.line.geometry.attributes.position.needsUpdate = true;
       }
+      for (let i = 1; i < (e.count ?? 0); i++)
+        trails.add(
+          e.positions,
+          (i - 1) * 3,
+          e.positions,
+          i * 3,
+          e.alphas[i - 1],
+          e.alphas[i],
+        );
       fxQuat.setFromUnitVectors(fxY, fxDir);
       fxScale.set(scale, length, scale);
       fxMatrix.compose(
-        fxPos.clone().addScaledVector(fxDir, length * 0.5),
+        fxInstancePos.copy(fxPos).addScaledVector(fxDir, length * 0.5),
         fxQuat,
         fxScale,
       );
@@ -516,13 +607,16 @@ export function createEffects({
         const w = e.ringWeights[i];
         if (w < 0.01) continue;
         fxMatrix.compose(
-          fxPos.clone().addScaledVector(fxDir, (0.06 + i * 0.065) * scale),
+          fxInstancePos
+            .copy(fxPos)
+            .addScaledVector(fxDir, (0.06 + i * 0.065) * scale),
           fxNodeQ,
           fxScale.setScalar(Math.max(0.01, w) * scale),
         );
         ringBatch.add(fxMatrix);
       }
     }
+    trails.end();
     ringBatch.end();
     flameBatch.end();
   }
@@ -553,50 +647,21 @@ export function createEffects({
       ringGeometry.dispose();
       flameGeometry.dispose();
       trailMaterial.dispose();
-      for (const e of engineEffects.values()) {
-        scene.remove(e.line);
-        e.line.geometry.dispose();
-      }
+      trails.dispose();
       engineEffects.clear();
       engineTemplates.clear();
-      for (const line of rayViews.values()) {
-        scene.remove(line);
-        line.geometry.dispose();
-      }
-      rayViews.clear();
+      rays.dispose();
       shotMaterial.dispose();
     },
     { once: false },
   );
 
   function updateRays() {
-    const activeRays = new Set(state.rayEffects.map((p) => p.id));
-    for (const [id, line] of rayViews)
-      if (!activeRays.has(id)) {
-        scene.remove(line);
-        line.geometry.dispose();
-        rayViews.delete(id);
-      }
+    rays.begin();
     for (const ray of state.rayEffects) {
-      let line = rayViews.get(ray.id);
-      if (!line) {
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute(
-          "position",
-          new THREE.BufferAttribute(new Float32Array(6), 3).setUsage(
-            THREE.DynamicDrawUsage,
-          ),
-        );
-        line = new THREE.Line(geometry, shotMaterial);
-        line.frustumCulled = false;
-        scene.add(line);
-        rayViews.set(ray.id, line);
-      }
-      const position = line.geometry.attributes.position;
-      position.setXYZ(0, ray.origin.x, ray.origin.y, ray.origin.z);
-      position.setXYZ(1, ray.position.x, ray.position.y, ray.position.z);
-      position.needsUpdate = true;
+      rays.addVectors(ray.origin, ray.position);
     }
+    rays.end();
   }
   return {
     sampleEngineEffects,
