@@ -4,9 +4,14 @@ zone_income,1,점령 거점 초당 득점
 home_base_income,2,시작 거점 기본 초당 득점
 home_owned_factor,0.5,현재 거점 보유량 계수
 home_maximum_factor,0.5,최대 동시 보유량 계수
-capture_seconds,10,거점 점령 시간 (초)
-capture_decay,0.1,점령 진행도 초당 감소율
-shield_regen_per_sec,5,함선당 초당 실드 회복
+capture_normal_sec,10,일반 거점 점령 시간 (초)
+capture_enhanced_sec,30,강화 거점 점령 시간 (초)
+capture_home_sec,60,시작 거점 점령 시간 (초)
+shield_regen_per_sec,5,일반 거점 함선당 초당 실드 회복
+enhanced_shield_multiplier,2,자기 귀속 강화 거점 실드 회복 배율
+home_shield_multiplier,3,자기 시작 거점 실드 회복 배율
+enhanced_combat_shield_efficiency,0.5,강화 거점 전투 중 실드 회복 효율
+home_combat_shield_efficiency,0.5,시작 거점 전투 중 실드 회복 효율
 home_hull_regen_per_sec,10,시작 거점 초당 선체 회복
 repair_delay_sec,5,피격 후 정비 지연 (초)
 max_owned,64,진영별 함선 보유 상한

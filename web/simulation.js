@@ -1,4 +1,4 @@
-import {createProfiles,collectObservation,capturePublicFleets,planEnemy,planInvestment} from './enemy-ai.js?v=enemy-ai-20261202o';
+import {createProfiles,collectObservation,capturePublicFleets,planEnemy,planInvestment} from './enemy-ai.js?v=zone-rules-20261202a';
 import {advanceJumpClock,createArrivalSchedule} from './hyperspace.js?v=jumpvisual-20261201a';
 import { createCombatManeuver } from './combat-maneuver.js?v=jump-optimization-20261201a';
 import {createTactics} from './tactics.js?v=jump-optimization-20261201a';
@@ -16,7 +16,7 @@ import { ShipSpatialIndex } from './spatial-index.js?v=runtime-20261201g';
 export { ShipSpatialIndex };
 import { segmentSphere, findFirstContact, findFirstCompoundContact } from './hit-resolution.js?v=compound-20261129b';
 export { segmentSphere };
-import { ZONES, SCORE_CONFIG, zoneCounts, scoreZones, createZones, updateZones } from './scoring.js?v=layout-income-20261202b';
+import { ZONES, SCORE_CONFIG, zoneCounts, scoreZones, createZones, updateZones } from './scoring.js?v=zone-rules-20261202a';
 export { ZONES, SCORE_CONFIG, zoneCounts, scoreZones };
 import { createEconomy } from './economy.js?v=quality-20261202a';
 
@@ -81,7 +81,7 @@ function advanceColumnLoop(f,leader,loop){if(!loop?.valid||f.safetyStop||leader.
 
 
 let balanceConfig=null;
-export function configureBalance(balance){balanceConfig=balance;Object.assign(SCORE_CONFIG,{tickCount:balance.rules.score_interval_sec/CONFIG.dt,zoneIncome:balance.rules.zone_income??1,homeBase:balance.rules.home_base_income??2,ownedFactor:balance.rules.home_owned_factor??.5,maximumFactor:balance.rules.home_maximum_factor??.5,captureSeconds:balance.rules.capture_seconds??10,captureDecay:balance.rules.capture_decay??.1,shieldPerSecond:balance.rules.shield_regen_per_sec??5,homeHullPerSecond:balance.rules.home_hull_regen_per_sec??10,repairDelay:balance.rules.repair_delay_sec??5,victory:balance.rules.victory_score});Object.assign(ECONOMY_CONFIG,{price:balance.ship.price,maxOwned:balance.rules.max_owned??64});}
+export function configureBalance(balance){balanceConfig=balance;Object.assign(SCORE_CONFIG,{tickCount:balance.rules.score_interval_sec/CONFIG.dt,zoneIncome:balance.rules.zone_income??1,homeBase:balance.rules.home_base_income??2,ownedFactor:balance.rules.home_owned_factor??.5,maximumFactor:balance.rules.home_maximum_factor??.5,captureNormal:balance.rules.capture_normal_sec??10,captureEnhanced:balance.rules.capture_enhanced_sec??30,captureHome:balance.rules.capture_home_sec??60,enhancedShieldMultiplier:balance.rules.enhanced_shield_multiplier??2,homeShieldMultiplier:balance.rules.home_shield_multiplier??3,enhancedCombatEfficiency:balance.rules.enhanced_combat_shield_efficiency??.5,homeCombatEfficiency:balance.rules.home_combat_shield_efficiency??.5,shieldPerSecond:balance.rules.shield_regen_per_sec??5,homeHullPerSecond:balance.rules.home_hull_regen_per_sec??10,repairDelay:balance.rules.repair_delay_sec??5,victory:balance.rules.victory_score});Object.assign(ECONOMY_CONFIG,{price:balance.ship.price,maxOwned:balance.rules.max_owned??64});}
 export const ship=(id,fleetId,shipType='LC01')=>{const spec=balanceConfig?.shipSpecs?.get(shipType)??(shipType==='LC01'?balanceConfig?.ship:null);if(balanceConfig&&!spec)throw Error('함선 기동 설정을 찾을 수 없습니다: '+shipType);return {id,fleetId,shipType,position:vec(),velocity:vec(),rotation:new THREE.Quaternion(),hp:spec?.max_hp??1000,maxHp:spec?.max_hp??1000,shield:spec?.max_shield??0,maxShield:spec?.max_shield??0,forwardSpeed:spec?.forward_speed??CONFIG.shipSpeed,maneuver:spec?.maneuver??null,propulsionForward:0,propulsionVertical:0,propulsionLateral:0,propulsionMode:'MAIN',yawVelocity:0,pitchVelocity:0,rollVelocity:0,alive:true,weapons:[]};};
 function fleet(id,team,anchor,destination,count){
   const ships=Array.from({length:count},(_,i)=>ship(`${id}-${i+1}`,id));

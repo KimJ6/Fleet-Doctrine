@@ -1,2 +1,2 @@
-import {incomeForDisplay as calculate} from './scoring.js?v=layout-income-20261202b';
+import {incomeForDisplay as calculate} from './scoring.js?v=zone-rules-20261202a';
 export const incomeForUI=calculate;
