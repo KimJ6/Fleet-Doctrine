@@ -27,13 +27,83 @@ void main(){
 }
 `;
 
-const palettes=[[[0.09,0.15,0.25],[0.12,0.10,0.22]],[[0.15,0.09,0.23],[0.08,0.12,0.22]],[[0.05,0.16,0.17],[0.07,0.10,0.20]],[[0.19,0.09,0.07],[0.12,0.10,0.17]],[[0.09,0.10,0.14],[0.13,0.10,0.12]]];
-export function spaceParameters(mapSeed){
- let x=(Math.imul((mapSeed>>>0)^0x9e3779b9,0x85ebca6b)>>>0)||1;const seed=x,random=()=>((x=(Math.imul(x,1664525)+1013904223)>>>0)/4294967296);
- let selected=null,best=Infinity;for(let attempt=0;attempt<32;attempt++){
-  const n=1+Math.floor(random()*4),regions=[];for(let i=0;i<n;i++){const y=random()*2-1,a=random()*Math.PI*2,r=Math.sqrt(1-y*y),angle=(15+random()*50)*Math.PI/180;regions.push([r*Math.cos(a),y,r*Math.sin(a),Math.cos(angle)]);}
-  let count=0;for(let i=0;i<256;i++){const y=1-2*(i+.5)/256,a=i*Math.PI*(3-Math.sqrt(5)),r=Math.sqrt(1-y*y),dx=r*Math.cos(a),dz=r*Math.sin(a);if(regions.some(q=>dx*q[0]+y*q[1]+dz*q[2]>=q[3]))count++;}
-  const coverage=count/256,error=coverage<.15?.15-coverage:coverage>.45?coverage-.45:0;if(error<best){selected={regions,coverage};best=error;}if(error===0)break;
- }
- while(selected.regions.length<4)selected.regions.push([0,0,0,1]);const palette=palettes[Math.floor(random()*palettes.length)];return {...selected,seed,density:.7+random()*.6,brightness:.15+random()*.25,warp:.2+random()*.6,dust:.2+random()*.4,primaryColor:palette[0],secondaryColor:palette[1],baseColor:[.0015+random()*.002,.002+random()*.003,.005+random()*.004]};
+const palettes = [
+  [
+    [0.09, 0.15, 0.25],
+    [0.12, 0.1, 0.22],
+  ],
+  [
+    [0.15, 0.09, 0.23],
+    [0.08, 0.12, 0.22],
+  ],
+  [
+    [0.05, 0.16, 0.17],
+    [0.07, 0.1, 0.2],
+  ],
+  [
+    [0.19, 0.09, 0.07],
+    [0.12, 0.1, 0.17],
+  ],
+  [
+    [0.09, 0.1, 0.14],
+    [0.13, 0.1, 0.12],
+  ],
+];
+export function spaceParameters(mapSeed) {
+  let x = Math.imul((mapSeed >>> 0) ^ 0x9e3779b9, 0x85ebca6b) >>> 0 || 1;
+  const seed = x,
+    random = () =>
+      (x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 4294967296;
+  let selected = null,
+    best = Infinity;
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const n = 1 + Math.floor(random() * 4),
+      regions = [];
+    for (let i = 0; i < n; i++) {
+      const y = random() * 2 - 1,
+        a = random() * Math.PI * 2,
+        r = Math.sqrt(1 - y * y),
+        angle = ((15 + random() * 50) * Math.PI) / 180;
+      regions.push([r * Math.cos(a), y, r * Math.sin(a), Math.cos(angle)]);
+    }
+    let count = 0;
+    for (let i = 0; i < 256; i++) {
+      const y = 1 - (2 * (i + 0.5)) / 256,
+        a = i * Math.PI * (3 - Math.sqrt(5)),
+        r = Math.sqrt(1 - y * y),
+        dx = r * Math.cos(a),
+        dz = r * Math.sin(a);
+      if (regions.some((q) => dx * q[0] + y * q[1] + dz * q[2] >= q[3]))
+        count++;
+    }
+    const coverage = count / 256,
+      error =
+        coverage < 0.15
+          ? 0.15 - coverage
+          : coverage > 0.45
+            ? coverage - 0.45
+            : 0;
+    if (error < best) {
+      selected = { regions, coverage };
+      best = error;
+    }
+    if (error === 0) break;
+  }
+  while (selected.regions.length < 4) selected.regions.push([0, 0, 0, 1]);
+  const palette = palettes[Math.floor(random() * palettes.length)];
+  return {
+    ...selected,
+    seed,
+    density: 0.7 + random() * 0.6,
+    brightness: 0.15 + random() * 0.25,
+    warp: 0.2 + random() * 0.6,
+    dust: 0.2 + random() * 0.4,
+    primaryColor: palette[0],
+    secondaryColor: palette[1],
+    baseColor: [
+      0.0015 + random() * 0.002,
+      0.002 + random() * 0.003,
+      0.005 + random() * 0.004,
+    ],
+  };
 }

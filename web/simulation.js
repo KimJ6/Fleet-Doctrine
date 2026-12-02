@@ -1,281 +1,2264 @@
-import {createProfiles,collectObservation,capturePublicFleets,planEnemy,planInvestment} from './enemy-ai.js?v=zone-rules-20261202a';
-import {advanceJumpClock,createArrivalSchedule} from './hyperspace.js?v=jumpvisual-20261201a';
-import { createCombatManeuver } from './combat-maneuver.js?v=jump-optimization-20261201a';
-import {createTactics} from './tactics.js?v=jump-optimization-20261201a';
-import {createMovementCollision} from './movement-collision.js?v=movement-20261201d';
-import {createCooperation} from './cooperation.js?v=movement-20261201d';
-import { createCombatResolution } from './combat-resolution.js?v=base-20261201a';
-import { createFormation } from './formation.js?v=variable-spacing-20261202b';
-import { selectMoveTarget, executeMotion, resolveMotion } from './movement-control.js?v=jump-optimization-20261201a';
-import { createNavigation } from './navigation.js?v=movement-20261201d';
-export { captureMuzzleChain, muzzlePoseFromData, buildWeaponAimSamples } from './muzzle-pose.js?v=runtime-20261201g';
-import { getRoster, rebuildRoster, invalidateRoster, invalidateAliveChange, nextFleetDisplayName, nextShipDisplayName } from './roster.js?v=jump-20261201f';
+import {
+  createProfiles,
+  collectObservation,
+  capturePublicFleets,
+  planEnemy,
+  planInvestment,
+} from "./enemy-ai.js";
+import { createHyperspace } from "./hyperspace.js";
+import { createCombatManeuver } from "./combat-maneuver.js";
+import { createTactics } from "./tactics.js";
+import { createMovementCollision } from "./movement-collision.js";
+import { createCooperation } from "./cooperation.js";
+import { createCombatResolution } from "./combat-resolution.js";
+import { createFormation } from "./formation.js";
+import {
+  selectMoveTarget,
+  executeMotion,
+  resolveMotion,
+} from "./movement-control.js";
+import { createNavigation } from "./navigation.js";
+export {
+  captureMuzzleChain,
+  muzzlePoseFromData,
+  buildWeaponAimSamples,
+} from "./muzzle-pose.js";
+import {
+  getRoster,
+  rebuildRoster,
+  invalidateRoster,
+  invalidateAliveChange,
+  nextFleetDisplayName,
+  nextShipDisplayName,
+} from "./roster.js";
 export { invalidateRoster, invalidateAliveChange };
-import * as THREE from 'three';
-import { ShipSpatialIndex } from './spatial-index.js?v=runtime-20261201g';
+import * as THREE from "three";
+import { ShipSpatialIndex } from "./spatial-index.js";
 export { ShipSpatialIndex };
-import { segmentSphere, findFirstContact, findFirstCompoundContact } from './hit-resolution.js?v=compound-20261129b';
+import {
+  segmentSphere,
+  findFirstContact,
+  findFirstCompoundContact,
+} from "./hit-resolution.js";
 export { segmentSphere };
-import { ZONES, SCORE_CONFIG, zoneCounts, scoreZones, createZones, updateZones } from './scoring.js?v=zone-rules-20261202a';
-export { ZONES, SCORE_CONFIG, zoneCounts, scoreZones };
-import { createEconomy } from './economy.js?v=quality-20261202a';
+import {
+  ZONES,
+  SCORE_CONFIG,
+  zoneCounts,
+  zoneCaptureSeconds,
+  scoreZones,
+  createZones,
+  updateZones,
+} from "./scoring.js";
+export { ZONES, SCORE_CONFIG, zoneCounts, zoneCaptureSeconds, scoreZones };
+import { createEconomy } from "./economy.js";
 
 // Prototype values: finite symmetric battlefield, command grid, and movement tuning.
-export const CONFIG = Object.freeze({ dt: 1/60, duration: 30, maxFrame: 0.25, maxSteps: 12, spacing: 4, weaponRange: 45, arrivalDistance: 0.04, arrivalSpeed: 0.1, shipSpeed: 5, acceleration: 4, turnRate: 1.4 });
-export const COMMAND_GRID = Object.freeze({ origin: Object.freeze({x:0,y:0,z:0}), spacing: 2, displaySpacing: 8 });
-export const BATTLEFIELD = Object.freeze({ min: Object.freeze({x:-120,y:-50,z:-120}), max: Object.freeze({x:120,y:50,z:120}) });
+export const CONFIG = Object.freeze({
+  dt: 1 / 60,
+  duration: 30,
+  maxFrame: 0.25,
+  maxSteps: 12,
+  spacing: 4,
+  weaponRange: 45,
+  arrivalDistance: 0.04,
+  arrivalSpeed: 0.1,
+  shipSpeed: 5,
+  acceleration: 4,
+  turnRate: 1.4,
+});
+export const COMMAND_GRID = Object.freeze({
+  origin: Object.freeze({ x: 0, y: 0, z: 0 }),
+  spacing: 2,
+  displaySpacing: 8,
+});
+export const BATTLEFIELD = Object.freeze({
+  min: Object.freeze({ x: -120, y: -50, z: -120 }),
+  max: Object.freeze({ x: 120, y: 50, z: 120 }),
+});
 // The command grid stays fixed; physical maneuvering has room around all six sides.
-export const MOVEMENT_BOUNDS = Object.freeze({min:Object.freeze({x:-160,y:-90,z:-160}),max:Object.freeze({x:160,y:90,z:160})});
-const vec=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
-const axes=['x','y','z'];
-export function gridToWorld(point, grid=COMMAND_GRID){
-  if(!grid || !Number.isFinite(grid.spacing) || grid.spacing<=0 || !axes.every(a=>Number.isFinite(grid.origin[a])))throw new Error('격자 설정이 올바르지 않습니다.');
-  if(!point || !['ix','iy','iz'].every(k=>Number.isSafeInteger(point[k])))throw new Error('격자 좌표는 안전한 정수여야 합니다.');
-  const p=vec(grid.origin.x+point.ix*grid.spacing,grid.origin.y+point.iy*grid.spacing,grid.origin.z+point.iz*grid.spacing);
-  if(!p.toArray().every(Number.isFinite))throw new Error('월드 좌표가 유효하지 않습니다.');return p;
+export const MOVEMENT_BOUNDS = Object.freeze({
+  min: Object.freeze({ x: -160, y: -90, z: -160 }),
+  max: Object.freeze({ x: 160, y: 90, z: 160 }),
+});
+const vec = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const axes = ["x", "y", "z"];
+export function gridToWorld(point, grid = COMMAND_GRID) {
+  if (
+    !grid ||
+    !Number.isFinite(grid.spacing) ||
+    grid.spacing <= 0 ||
+    !axes.every((a) => Number.isFinite(grid.origin[a]))
+  )
+    throw new Error("격자 설정이 올바르지 않습니다.");
+  if (
+    !point ||
+    !["ix", "iy", "iz"].every((k) => Number.isSafeInteger(point[k]))
+  )
+    throw new Error("격자 좌표는 안전한 정수여야 합니다.");
+  const p = vec(
+    grid.origin.x + point.ix * grid.spacing,
+    grid.origin.y + point.iy * grid.spacing,
+    grid.origin.z + point.iz * grid.spacing,
+  );
+  if (!p.toArray().every(Number.isFinite))
+    throw new Error("월드 좌표가 유효하지 않습니다.");
+  return p;
 }
-export function worldToNearestGrid(position,grid=COMMAND_GRID){
-  if(!position || !axes.every(a=>Number.isFinite(position[a])) || !grid || !Number.isFinite(grid.spacing) || grid.spacing<=0 || !axes.every(a=>Number.isFinite(grid.origin[a])))throw new Error('좌표 또는 격자 설정이 유효하지 않습니다.');
-  const round=value=>Math.sign(value)*Math.floor(Math.abs(value)+0.5);
-  const point={ix:round((position.x-grid.origin.x)/grid.spacing),iy:round((position.y-grid.origin.y)/grid.spacing),iz:round((position.z-grid.origin.z)/grid.spacing)};
-  gridToWorld(point,grid);return point;
+export function worldToNearestGrid(position, grid = COMMAND_GRID) {
+  if (
+    !position ||
+    !axes.every((a) => Number.isFinite(position[a])) ||
+    !grid ||
+    !Number.isFinite(grid.spacing) ||
+    grid.spacing <= 0 ||
+    !axes.every((a) => Number.isFinite(grid.origin[a]))
+  )
+    throw new Error("좌표 또는 격자 설정이 유효하지 않습니다.");
+  const round = (value) => Math.sign(value) * Math.floor(Math.abs(value) + 0.5);
+  const point = {
+    ix: round((position.x - grid.origin.x) / grid.spacing),
+    iy: round((position.y - grid.origin.y) / grid.spacing),
+    iz: round((position.z - grid.origin.z) / grid.spacing),
+  };
+  gridToWorld(point, grid);
+  return point;
 }
-export function insideBattlefield(p,bounds=BATTLEFIELD){return !!p && axes.every(a=>Number.isFinite(p[a]) && Number.isFinite(bounds.min[a]) && Number.isFinite(bounds.max[a]) && bounds.min[a]<=bounds.max[a] && p[a]>=bounds.min[a] && p[a]<=bounds.max[a]);}
-export const PATROL_MAX_POINTS=32;
-export const ENCOUNTER_CONFIG=Object.freeze({enter:38,exit:48,grace:2,minRange:24,maxRange:24,scanTicks:12});
-function resetEncounter(f,{reason='',retryAt=0}={}){
-  const e=f.encounter;Object.assign(e,{active:false,enemyId:null,policy:null,revision:f.tactics.revision,anchorRevision:f.tactics.anchorRevision,outside:0,defensePoint:null,defenseSource:null,defenseRotation:null,arrived:false,mode:'HOLD',target:null,face:null,breakthrough:null,lineEngaged:false,lineOffsets:null,lineBoundary:false,lineOutOfRange:false,lineOutside:0,lineNoShot:false,lineStall:0,contactLost:false,threatEntered:false,defenseBestError:Infinity,defenseBestHeadingError:Infinity,defenseStallTime:0,defenseReadyTime:0,defenseRosterKey:null,reason,retryAt});
-  f.safetyStop=false;f.pathBlockId=null;
+export function insideBattlefield(p, bounds = BATTLEFIELD) {
+  return (
+    !!p &&
+    axes.every(
+      (a) =>
+        Number.isFinite(p[a]) &&
+        Number.isFinite(bounds.min[a]) &&
+        Number.isFinite(bounds.max[a]) &&
+        bounds.min[a] <= bounds.max[a] &&
+        p[a] >= bounds.min[a] &&
+        p[a] <= bounds.max[a],
+    )
+  );
 }
-function resetColumnRoute(f){f.columnGoal=null;f.columnGoalKey=null;f.columnMode=null;f.patrolLoop=null;}
-export function setCombatPolicy(f,policy){
-  if(!['COLUMN','LINE','POINT_DEFENSE','BREAKTHROUGH'].includes(policy))throw Error('교전 대응이 올바르지 않습니다.');
-  if(f.tactics.policy!==policy){f.tactics.policy=policy;f.tactics.revision++;f.columnLeaderType=null;f.assembly=null;f.size.copy(sizeForSpacing(f.ships.length,f.spacingLevels,policy));resetEncounter(f);resetColumnRoute(f);f.columnPath=null;}
+export const PATROL_MAX_POINTS = 32;
+export const ENCOUNTER_CONFIG = Object.freeze({
+  enter: 38,
+  exit: 48,
+  grace: 2,
+  minRange: 24,
+  maxRange: 24,
+  scanTicks: 12,
+});
+function resetEncounter(f, { reason = "", retryAt = 0 } = {}) {
+  const e = f.encounter;
+  Object.assign(e, {
+    active: false,
+    enemyId: null,
+    policy: null,
+    revision: f.tactics.revision,
+    anchorRevision: f.tactics.anchorRevision,
+    outside: 0,
+    defensePoint: null,
+    defenseSource: null,
+    defenseRotation: null,
+    arrived: false,
+    mode: "HOLD",
+    target: null,
+    face: null,
+    breakthrough: null,
+    lineEngaged: false,
+    lineOffsets: null,
+    lineBoundary: false,
+    lineOutOfRange: false,
+    lineOutside: 0,
+    lineNoShot: false,
+    lineStall: 0,
+    contactLost: false,
+    threatEntered: false,
+    defenseBestError: Infinity,
+    defenseBestHeadingError: Infinity,
+    defenseStallTime: 0,
+    defenseReadyTime: 0,
+    defenseRosterKey: null,
+    reason,
+    retryAt,
+  });
+  f.safetyStop = false;
+  f.pathBlockId = null;
 }
-export function setDefenseAnchor(f,point){if(point!==null)validPoint(point);const next=point?copyPoint(point):null;if(JSON.stringify(f.tactics.defenseAnchor)!==JSON.stringify(next)){f.tactics.defenseAnchor=next;f.tactics.anchorRevision++;}}
-const copyPoint=p=>({ix:p.ix,iy:p.iy,iz:p.iz});
-const pointKey=p=>p.ix+','+p.iy+','+p.iz;
-function validPoint(point){const world=gridToWorld(point);if(!insideBattlefield(world))throw new Error('전장 경계 밖의 목표는 지정할 수 없습니다.');return world;}
-function refreshMovementTarget(f){const order=f.movement,point=order.policy==='PATROL'?order.patrolPoints[order.activeIndex]:order.movePoint;if(!point){f.destinationIndex=null;f.destination.copy(f.anchor);return;}f.destinationIndex=copyPoint(point);f.destination.copy(validPoint(point));}
+function resetColumnRoute(f) {
+  f.columnGoal = null;
+  f.columnGoalKey = null;
+  f.columnMode = null;
+  f.patrolLoop = null;
+}
+export function setCombatPolicy(f, policy) {
+  if (!["COLUMN", "LINE", "POINT_DEFENSE", "BREAKTHROUGH"].includes(policy))
+    throw Error("교전 대응이 올바르지 않습니다.");
+  if (f.tactics.policy !== policy) {
+    f.tactics.policy = policy;
+    f.tactics.revision++;
+    f.columnLeaderType = null;
+    f.assembly = null;
+    f.size.copy(sizeForSpacing(f.ships.length, f.spacingLevels, policy));
+    resetEncounter(f);
+    resetColumnRoute(f);
+    f.columnPath = null;
+  }
+}
+export function setDefenseAnchor(f, point) {
+  if (point !== null) validPoint(point);
+  const next = point ? copyPoint(point) : null;
+  if (JSON.stringify(f.tactics.defenseAnchor) !== JSON.stringify(next)) {
+    f.tactics.defenseAnchor = next;
+    f.tactics.anchorRevision++;
+  }
+}
+const copyPoint = (p) => ({ ix: p.ix, iy: p.iy, iz: p.iz });
+const pointKey = (p) => p.ix + "," + p.iy + "," + p.iz;
+function validPoint(point) {
+  const world = gridToWorld(point);
+  if (!insideBattlefield(world))
+    throw new Error("전장 경계 밖의 목표는 지정할 수 없습니다.");
+  return world;
+}
+function refreshMovementTarget(f) {
+  const order = f.movement,
+    point =
+      order.policy === "PATROL"
+        ? order.patrolPoints[order.activeIndex]
+        : order.movePoint;
+  if (!point) {
+    f.destinationIndex = null;
+    f.destination.copy(f.anchor);
+    return;
+  }
+  f.destinationIndex = copyPoint(point);
+  f.destination.copy(validPoint(point));
+}
 // The command corridor is independent of encounters and survives target changes.
-function resetLineOperation(f){if(f.encounter?.active&&f.encounter.policy==='LINE')resetEncounter(f);const m=f.movement,pts=m.patrolPoints??[],a=m.policy==='PATROL'&&pts.length>1?gridToWorld(pts[pts.length===2?1:(m.activeIndex+pts.length-1)%pts.length]):f.anchor.clone(),b=m.policy==='PATROL'&&pts.length>1?gridToWorld(pts[m.activeIndex??0]):m.movePoint?gridToWorld(m.movePoint):a.clone(),d=b.clone().sub(a);f.lineOperation={a,b,d,lengthSq:d.lengthSq(),rosterRevision:-1,range:0,segmentIndex:m.activeIndex??0};}
-function lineOperation(f){if(!f.lineOperation)resetLineOperation(f);const op=f.lineOperation,m=f.movement;if(m.policy==='PATROL'&&m.patrolPoints.length>2&&op.segmentIndex!==m.activeIndex)resetLineOperation(f);const current=f.lineOperation;if(current.rosterRevision!==(f.rosterRevision??0)){current.range=0;for(const ship of f.ships)if(ship.alive&&ship.fieldActive!==false)for(const w of ship.weapons??[]){const range=w.range??w.balance?.range;if(Number.isFinite(range))current.range=Math.max(current.range,range);}current.rosterRevision=f.rosterRevision??0;}return current;}
-const lineClosest=(op,p)=>op.a.clone().addScaledVector(op.d,op.lengthSq>1e-9?THREE.MathUtils.clamp(p.clone().sub(op.a).dot(op.d)/op.lengthSq,0,1):0);
-function lineDistanceSq(f,p){return p.distanceToSquared(lineClosest(lineOperation(f),p));}
-function lineLimit(f,p){const op=lineOperation(f),q=lineClosest(op,p),v=p.clone().sub(q),d=v.lengthSq(),r=op.range*.5;return d>r*r&&d>1e-9?q.addScaledVector(v,r/Math.sqrt(d)):p.clone();}
-export function setDestination(f,point){if(point===null&&f.movement.movePoint===null&&f.movement.policy==='MOVE'&&f.lineOperation)return;if(point!==null&&f.movement.policy==='MOVE'&&f.movement.movePoint&&pointKey(point)===pointKey(f.movement.movePoint))return;if(point===null){f.movement.movePoint=null;f.movement.policy='MOVE';f.movement.revision++;f.destinationIndex=null;f.destination.copy(f.anchor);f.arrived=false;resetColumnRoute(f);resetLineOperation(f);return;}validPoint(point);f.movement.movePoint=copyPoint(point);if(f.movement.policy==='MOVE'){refreshMovementTarget(f);f.arrived=false;resetColumnRoute(f);}resetLineOperation(f);}
-export function setMovementPolicy(f,policy){if(!['MOVE','PATROL'].includes(policy))throw Error('이동 명령이 올바르지 않습니다.');if(policy==='PATROL'&&new Set(f.movement.patrolPoints.map(pointKey)).size<2)throw Error('서로 다른 경유점 두 개 이상이 필요합니다.');if(f.movement.policy===policy)return;f.movement.policy=policy;refreshMovementTarget(f);f.arrived=false;resetColumnRoute(f);resetLineOperation(f);}
-export function setPatrolRoute(f,points){if(!Array.isArray(points)||points.length<2||points.length>PATROL_MAX_POINTS)throw Error('경유점은 2개 이상 32개 이하이어야 합니다.');const copy=points.map(p=>{validPoint(p);return copyPoint(p)});if(new Set(copy.map(pointKey)).size<2)throw Error('서로 다른 경유점 두 개 이상이 필요합니다.');const order=f.movement;if(JSON.stringify(order.patrolPoints)===JSON.stringify(copy))return false;order.patrolPoints=copy;order.revision++;order.activeIndex=0;if(order.policy==='PATROL'){refreshMovementTarget(f);f.arrived=false;resetColumnRoute(f);resetLineOperation(f);}return true;}
-function advancePatrol(f){const order=f.movement;if(order.policy!=='PATROL'||f.tactics.policy==='COLUMN'&&order.patrolPoints.length===2)return;const points=order.patrolPoints;if(points.length<2)return;const tolerance=f.tactics.policy==='COLUMN'?.8:CONFIG.arrivalDistance;let checked=0;while(checked<points.length&&(f.anchor.distanceTo(f.destination)<=tolerance||(f.previousAnchor&&new THREE.Line3(f.previousAnchor,f.anchor).closestPointToPoint(f.destination,true,vec()).distanceTo(f.destination)<=tolerance))){order.activeIndex=(order.activeIndex+1)%points.length;refreshMovementTarget(f);checked++;}if(checked){f.arrived=false;resetColumnRoute(f);}}
+function resetLineOperation(f) {
+  if (f.encounter?.active && f.encounter.policy === "LINE") resetEncounter(f);
+  const m = f.movement,
+    pts = m.patrolPoints ?? [],
+    a =
+      m.policy === "PATROL" && pts.length > 1
+        ? gridToWorld(
+            pts[
+              pts.length === 2
+                ? 1
+                : (m.activeIndex + pts.length - 1) % pts.length
+            ],
+          )
+        : f.anchor.clone(),
+    b =
+      m.policy === "PATROL" && pts.length > 1
+        ? gridToWorld(pts[m.activeIndex ?? 0])
+        : m.movePoint
+          ? gridToWorld(m.movePoint)
+          : a.clone(),
+    d = b.clone().sub(a);
+  f.lineOperation = {
+    a,
+    b,
+    d,
+    lengthSq: d.lengthSq(),
+    rosterRevision: -1,
+    range: 0,
+    segmentIndex: m.activeIndex ?? 0,
+  };
+}
+function lineOperation(f) {
+  if (!f.lineOperation) resetLineOperation(f);
+  const op = f.lineOperation,
+    m = f.movement;
+  if (
+    m.policy === "PATROL" &&
+    m.patrolPoints.length > 2 &&
+    op.segmentIndex !== m.activeIndex
+  )
+    resetLineOperation(f);
+  const current = f.lineOperation;
+  if (current.rosterRevision !== (f.rosterRevision ?? 0)) {
+    current.range = 0;
+    for (const ship of f.ships)
+      if (ship.alive && ship.fieldActive !== false)
+        for (const w of ship.weapons ?? []) {
+          const range = w.range ?? w.balance?.range;
+          if (Number.isFinite(range))
+            current.range = Math.max(current.range, range);
+        }
+    current.rosterRevision = f.rosterRevision ?? 0;
+  }
+  return current;
+}
+const lineClosest = (op, p) =>
+  op.a
+    .clone()
+    .addScaledVector(
+      op.d,
+      op.lengthSq > 1e-9
+        ? THREE.MathUtils.clamp(
+            p.clone().sub(op.a).dot(op.d) / op.lengthSq,
+            0,
+            1,
+          )
+        : 0,
+    );
+function lineDistanceSq(f, p) {
+  return p.distanceToSquared(lineClosest(lineOperation(f), p));
+}
+function lineLimit(f, p) {
+  const op = lineOperation(f),
+    q = lineClosest(op, p),
+    v = p.clone().sub(q),
+    d = v.lengthSq(),
+    r = op.range * 0.5;
+  return d > r * r && d > 1e-9
+    ? q.addScaledVector(v, r / Math.sqrt(d))
+    : p.clone();
+}
+export function setDestination(f, point) {
+  if (
+    point === null &&
+    f.movement.movePoint === null &&
+    f.movement.policy === "MOVE" &&
+    f.lineOperation
+  )
+    return;
+  if (
+    point !== null &&
+    f.movement.policy === "MOVE" &&
+    f.movement.movePoint &&
+    pointKey(point) === pointKey(f.movement.movePoint)
+  )
+    return;
+  if (point === null) {
+    f.movement.movePoint = null;
+    f.movement.policy = "MOVE";
+    f.movement.revision++;
+    f.destinationIndex = null;
+    f.destination.copy(f.anchor);
+    f.arrived = false;
+    resetColumnRoute(f);
+    resetLineOperation(f);
+    return;
+  }
+  validPoint(point);
+  f.movement.movePoint = copyPoint(point);
+  if (f.movement.policy === "MOVE") {
+    refreshMovementTarget(f);
+    f.arrived = false;
+    resetColumnRoute(f);
+  }
+  resetLineOperation(f);
+}
+export function setMovementPolicy(f, policy) {
+  if (!["MOVE", "PATROL"].includes(policy))
+    throw Error("이동 명령이 올바르지 않습니다.");
+  if (
+    policy === "PATROL" &&
+    new Set(f.movement.patrolPoints.map(pointKey)).size < 2
+  )
+    throw Error("서로 다른 경유점 두 개 이상이 필요합니다.");
+  if (f.movement.policy === policy) return;
+  f.movement.policy = policy;
+  refreshMovementTarget(f);
+  f.arrived = false;
+  resetColumnRoute(f);
+  resetLineOperation(f);
+}
+export function setPatrolRoute(f, points) {
+  if (
+    !Array.isArray(points) ||
+    points.length < 2 ||
+    points.length > PATROL_MAX_POINTS
+  )
+    throw Error("경유점은 2개 이상 32개 이하이어야 합니다.");
+  const copy = points.map((p) => {
+    validPoint(p);
+    return copyPoint(p);
+  });
+  if (new Set(copy.map(pointKey)).size < 2)
+    throw Error("서로 다른 경유점 두 개 이상이 필요합니다.");
+  const order = f.movement;
+  if (JSON.stringify(order.patrolPoints) === JSON.stringify(copy)) return false;
+  order.patrolPoints = copy;
+  order.revision++;
+  order.activeIndex = 0;
+  if (order.policy === "PATROL") {
+    refreshMovementTarget(f);
+    f.arrived = false;
+    resetColumnRoute(f);
+    resetLineOperation(f);
+  }
+  return true;
+}
+function advancePatrol(f) {
+  const order = f.movement;
+  if (
+    order.policy !== "PATROL" ||
+    (f.tactics.policy === "COLUMN" && order.patrolPoints.length === 2)
+  )
+    return;
+  const points = order.patrolPoints;
+  if (points.length < 2) return;
+  const tolerance =
+    f.tactics.policy === "COLUMN" ? 0.8 : CONFIG.arrivalDistance;
+  let checked = 0;
+  while (
+    checked < points.length &&
+    (f.anchor.distanceTo(f.destination) <= tolerance ||
+      (f.previousAnchor &&
+        new THREE.Line3(f.previousAnchor, f.anchor)
+          .closestPointToPoint(f.destination, true, vec())
+          .distanceTo(f.destination) <= tolerance))
+  ) {
+    order.activeIndex = (order.activeIndex + 1) % points.length;
+    refreshMovementTarget(f);
+    checked++;
+  }
+  if (checked) {
+    f.arrived = false;
+    resetColumnRoute(f);
+  }
+}
 // Two-point column patrol is an internal, fixed four-corner circuit.
-function columnPatrolLoop(f,leader,layout){
-  if(f.movement.policy!=='PATROL'||f.movement.patrolPoints.length!==2){f.patrolLoop=null;return null;}
-  const cached=f.patrolLoop;if(cached&&cached.movementRevision===f.movement.revision&&cached.layoutKey===layout.key&&cached.scale===layout.scale&&cached.maxRank===layout.maxRank&&cached.leaderId===leader.id)return cached;
-  const key={movementRevision:f.movement.revision,layoutKey:layout.key,scale:layout.scale,maxRank:layout.maxRank,leaderId:leader.id};
-  const A=gridToWorld(f.movement.patrolPoints[0]),B=gridToWorld(f.movement.patrolPoints[1]),axis=B.clone().sub(A),length=axis.length();if(length<1e-8)return null;axis.normalize();const offset=layout.byId.get(leader.id),radius=Math.max(...f.ships.filter(s=>s.alive).map(s=>s.collisionRadius??1.1)),half=Math.max(...layout.cells.map(c=>Math.hypot((c.x-offset.x)*layout.scale,(c.y-offset.y)*layout.scale)))+radius,margin=COOPERATION.clearance,gap=SPACING_LEVELS[f.spacingLevels.z]*layout.scale,width=Math.max(2*half+margin,(layout.totalDistance+gap)/2-length+margin),base=vec(0,1,0).cross(axis);if(base.lengthSq()<1e-8)base.set(1,0,0).cross(axis);base.normalize();
-  let chosen=null;for(const normal of [base,axis.clone().cross(base).normalize()]){const points=[A.clone().addScaledVector(normal,width/2),B.clone().addScaledVector(normal,width/2),B.clone().addScaledVector(normal,-width/2),A.clone().addScaledVector(normal,-width/2)],shift=vec();let valid=true;for(const k of axes){const low=Math.min(...points.map(p=>p[k])),high=Math.max(...points.map(p=>p[k])),min=MOVEMENT_BOUNDS.min[k]+half,max=MOVEMENT_BOUNDS.max[k]-half;if(high-low>max-min){valid=false;break;}shift[k]=low<min?min-low:high>max?max-high:0;}if(valid){points.forEach(p=>p.add(shift));chosen=points;break;}}
-  if(!chosen){f.patrolLoop={...key,valid:false,reason:'전장 경계 안에 순찰 경로를 배치할 공간이 없습니다.'};f.encounter.reason=f.patrolLoop.reason;return f.patrolLoop;}
-  const heading=vec(0,0,1).applyQuaternion(leader.rotation),candidates=[];for(const direction of [1,-1])for(let i=0;i<4;i++){const previous=chosen[(i-direction+4)%4],tangent=chosen[i].clone().sub(previous).normalize(),to=chosen[i].clone().sub(leader.position),penalty=Math.max(0,-heading.dot(tangent))*width;candidates.push({i,direction,cost:to.length()+penalty});}candidates.sort((a,b)=>a.cost-b.cost||b.direction-a.direction||a.i-b.i);f.slotVelocityHistory=null;f.patrolLoop={...key,valid:true,points:chosen,index:candidates[0].i,direction:candidates[0].direction,previous:leader.position.clone()};return f.patrolLoop;
+function columnPatrolLoop(f, leader, layout) {
+  if (f.movement.policy !== "PATROL" || f.movement.patrolPoints.length !== 2) {
+    f.patrolLoop = null;
+    return null;
+  }
+  const cached = f.patrolLoop;
+  if (
+    cached &&
+    cached.movementRevision === f.movement.revision &&
+    cached.layoutKey === layout.key &&
+    cached.scale === layout.scale &&
+    cached.maxRank === layout.maxRank &&
+    cached.leaderId === leader.id
+  )
+    return cached;
+  const key = {
+    movementRevision: f.movement.revision,
+    layoutKey: layout.key,
+    scale: layout.scale,
+    maxRank: layout.maxRank,
+    leaderId: leader.id,
+  };
+  const A = gridToWorld(f.movement.patrolPoints[0]),
+    B = gridToWorld(f.movement.patrolPoints[1]),
+    axis = B.clone().sub(A),
+    length = axis.length();
+  if (length < 1e-8) return null;
+  axis.normalize();
+  const offset = layout.byId.get(leader.id),
+    radius = Math.max(
+      ...f.ships.filter((s) => s.alive).map((s) => s.collisionRadius ?? 1.1),
+    ),
+    half =
+      Math.max(
+        ...layout.cells.map((c) =>
+          Math.hypot(
+            (c.x - offset.x) * layout.scale,
+            (c.y - offset.y) * layout.scale,
+          ),
+        ),
+      ) + radius,
+    margin = COOPERATION.clearance,
+    gap = SPACING_LEVELS[f.spacingLevels.z] * layout.scale,
+    width = Math.max(
+      2 * half + margin,
+      (layout.totalDistance + gap) / 2 - length + margin,
+    ),
+    base = vec(0, 1, 0).cross(axis);
+  if (base.lengthSq() < 1e-8) base.set(1, 0, 0).cross(axis);
+  base.normalize();
+  let chosen = null;
+  for (const normal of [base, axis.clone().cross(base).normalize()]) {
+    const points = [
+        A.clone().addScaledVector(normal, width / 2),
+        B.clone().addScaledVector(normal, width / 2),
+        B.clone().addScaledVector(normal, -width / 2),
+        A.clone().addScaledVector(normal, -width / 2),
+      ],
+      shift = vec();
+    let valid = true;
+    for (const k of axes) {
+      const low = Math.min(...points.map((p) => p[k])),
+        high = Math.max(...points.map((p) => p[k])),
+        min = MOVEMENT_BOUNDS.min[k] + half,
+        max = MOVEMENT_BOUNDS.max[k] - half;
+      if (high - low > max - min) {
+        valid = false;
+        break;
+      }
+      shift[k] = low < min ? min - low : high > max ? max - high : 0;
+    }
+    if (valid) {
+      points.forEach((p) => p.add(shift));
+      chosen = points;
+      break;
+    }
+  }
+  if (!chosen) {
+    f.patrolLoop = {
+      ...key,
+      valid: false,
+      reason: "전장 경계 안에 순찰 경로를 배치할 공간이 없습니다.",
+    };
+    f.encounter.reason = f.patrolLoop.reason;
+    return f.patrolLoop;
+  }
+  const heading = vec(0, 0, 1).applyQuaternion(leader.rotation),
+    candidates = [];
+  for (const direction of [1, -1])
+    for (let i = 0; i < 4; i++) {
+      const previous = chosen[(i - direction + 4) % 4],
+        tangent = chosen[i].clone().sub(previous).normalize(),
+        to = chosen[i].clone().sub(leader.position),
+        penalty = Math.max(0, -heading.dot(tangent)) * width;
+      candidates.push({ i, direction, cost: to.length() + penalty });
+    }
+  candidates.sort(
+    (a, b) => a.cost - b.cost || b.direction - a.direction || a.i - b.i,
+  );
+  f.slotVelocityHistory = null;
+  f.patrolLoop = {
+    ...key,
+    valid: true,
+    points: chosen,
+    index: candidates[0].i,
+    direction: candidates[0].direction,
+    previous: leader.position.clone(),
+  };
+  return f.patrolLoop;
 }
-function advanceColumnLoop(f,leader,loop){if(!loop?.valid||f.safetyStop||leader.yieldState||f.columnPath?.returning)return;const target=loop.points[loop.index],next=loop.points[(loop.index+loop.direction+4)%4],previous=loop.points[(loop.index-loop.direction+4)%4],tolerance=Math.min(1,previous.distanceTo(target)/4,target.distanceTo(next)/4),swept=new THREE.Line3(loop.previous,leader.position).closestPointToPoint(target,true,vec()).distanceTo(target);if(leader.position.distanceTo(target)<=tolerance||swept<=tolerance){loop.index=(loop.index+loop.direction+4)%4;f.columnGoal=null;f.slotVelocityHistory=null;}loop.previous.copy(leader.position);}
+function advanceColumnLoop(f, leader, loop) {
+  if (
+    !loop?.valid ||
+    f.safetyStop ||
+    leader.yieldState ||
+    f.columnPath?.returning
+  )
+    return;
+  const target = loop.points[loop.index],
+    next = loop.points[(loop.index + loop.direction + 4) % 4],
+    previous = loop.points[(loop.index - loop.direction + 4) % 4],
+    tolerance = Math.min(
+      1,
+      previous.distanceTo(target) / 4,
+      target.distanceTo(next) / 4,
+    ),
+    swept = new THREE.Line3(loop.previous, leader.position)
+      .closestPointToPoint(target, true, vec())
+      .distanceTo(target);
+  if (leader.position.distanceTo(target) <= tolerance || swept <= tolerance) {
+    loop.index = (loop.index + loop.direction + 4) % 4;
+    f.columnGoal = null;
+    f.slotVelocityHistory = null;
+  }
+  loop.previous.copy(leader.position);
+}
 
-
-let balanceConfig=null;
-export function configureBalance(balance){balanceConfig=balance;Object.assign(SCORE_CONFIG,{tickCount:balance.rules.score_interval_sec/CONFIG.dt,zoneIncome:balance.rules.zone_income??1,homeBase:balance.rules.home_base_income??2,ownedFactor:balance.rules.home_owned_factor??.5,maximumFactor:balance.rules.home_maximum_factor??.5,captureNormal:balance.rules.capture_normal_sec??10,captureEnhanced:balance.rules.capture_enhanced_sec??30,captureHome:balance.rules.capture_home_sec??60,enhancedShieldMultiplier:balance.rules.enhanced_shield_multiplier??2,homeShieldMultiplier:balance.rules.home_shield_multiplier??3,enhancedCombatEfficiency:balance.rules.enhanced_combat_shield_efficiency??.5,homeCombatEfficiency:balance.rules.home_combat_shield_efficiency??.5,shieldPerSecond:balance.rules.shield_regen_per_sec??5,homeHullPerSecond:balance.rules.home_hull_regen_per_sec??10,repairDelay:balance.rules.repair_delay_sec??5,victory:balance.rules.victory_score});Object.assign(ECONOMY_CONFIG,{price:balance.ship.price,maxOwned:balance.rules.max_owned??64});}
-export const ship=(id,fleetId,shipType='LC01')=>{const spec=balanceConfig?.shipSpecs?.get(shipType)??(shipType==='LC01'?balanceConfig?.ship:null);if(balanceConfig&&!spec)throw Error('함선 기동 설정을 찾을 수 없습니다: '+shipType);return {id,fleetId,shipType,position:vec(),velocity:vec(),rotation:new THREE.Quaternion(),hp:spec?.max_hp??1000,maxHp:spec?.max_hp??1000,shield:spec?.max_shield??0,maxShield:spec?.max_shield??0,forwardSpeed:spec?.forward_speed??CONFIG.shipSpeed,maneuver:spec?.maneuver??null,propulsionForward:0,propulsionVertical:0,propulsionLateral:0,propulsionMode:'MAIN',yawVelocity:0,pitchVelocity:0,rollVelocity:0,alive:true,weapons:[]};};
-function fleet(id,team,anchor,destination,count){
-  const ships=Array.from({length:count},(_,i)=>ship(`${id}-${i+1}`,id));
-  const f={id,team,formationRevision:0,rosterRevision:0,anchor:anchor.clone(),velocity:vec(),rotation:new THREE.Quaternion(),destination:vec(),destinationIndex:null,movement:{policy:'MOVE',movePoint:null,patrolPoints:[],revision:0,activeIndex:0},tactics:{policy:'COLUMN',revision:0,defenseAnchor:null,anchorRevision:0},encounter:{active:false,enemyId:null,policy:null,revision:0,anchorRevision:0,outside:0,defensePoint:null,defenseSource:null,arrived:false,mode:'HOLD'},size:vec(8,8,8),spacingLevels:{x:'normal',y:'normal',z:'normal'},ships,arrived:false,lastHorizontal:vec(0,0,1),posture:'MOVING',pathBlockId:null};
-  f.size.copy(sizeForSpacing(count,f.spacingLevels,'COLUMN'));setDestination(f,worldToNearestGrid(destination));return f;
+let balanceConfig = null;
+export function configureBalance(balance) {
+  balanceConfig = balance;
+  Object.assign(SCORE_CONFIG, {
+    tickCount: balance.rules.score_interval_sec / CONFIG.dt,
+    zoneIncome: balance.rules.zone_income ?? 1,
+    homeBase: balance.rules.home_base_income ?? 2,
+    ownedFactor: balance.rules.home_owned_factor ?? 0.5,
+    maximumFactor: balance.rules.home_maximum_factor ?? 0.5,
+    captureNormal: balance.rules.capture_normal_sec ?? 10,
+    captureEnhanced: balance.rules.capture_enhanced_sec ?? 30,
+    captureHome: balance.rules.capture_home_sec ?? 60,
+    enhancedShieldMultiplier: balance.rules.enhanced_shield_multiplier ?? 2,
+    homeShieldMultiplier: balance.rules.home_shield_multiplier ?? 3,
+    enhancedCombatEfficiency:
+      balance.rules.enhanced_combat_shield_efficiency ?? 0.5,
+    homeCombatEfficiency: balance.rules.home_combat_shield_efficiency ?? 0.5,
+    shieldPerSecond: balance.rules.shield_regen_per_sec ?? 5,
+    homeHullPerSecond: balance.rules.home_hull_regen_per_sec ?? 10,
+    repairDelay: balance.rules.repair_delay_sec ?? 5,
+    victory: balance.rules.victory_score,
+  });
+  Object.assign(ECONOMY_CONFIG, {
+    price: balance.ship.price,
+    maxOwned: balance.rules.max_owned ?? 64,
+  });
 }
-const {dimensions,grid,SPACING_LEVELS,FORMATION_CONFIG,effectiveSpacing,columnDimensions,columnLayout,columnLeader,sizeForSpacing,validateSize,rawSlotsInOrder,assignSlots,rawSlots,chooseDefenseRotation,updateColumnPath,sampleColumnPath,columnPathSlots,slots,formationSlotVelocities,constrainedColumnSlots,beginSlotRead,endSlotRead}=createFormation({CONFIG,BATTLEFIELD:MOVEMENT_BOUNDS,axes,vec,pointKey,resetColumnRoute,insideBattlefield:p=>insideBattlefield(p,MOVEMENT_BOUNDS)});
-export {dimensions,grid,SPACING_LEVELS,FORMATION_CONFIG,effectiveSpacing,columnDimensions,sizeForSpacing,validateSize,slots,formationSlotVelocities};
-const {NAVIGATION_CONFIG,choosePropulsion,navigateShip,integrateManeuver,steerShip,cloneManeuverState,predictManeuver}=createNavigation({CONFIG,BATTLEFIELD:MOVEMENT_BOUNDS,axes,vec,facing});
-export {NAVIGATION_CONFIG,navigateShip,integrateManeuver,steerShip,cloneManeuverState,predictManeuver};
-const approach=(a,b,step)=>a+THREE.MathUtils.clamp(b-a,-step,step);
-export function declareHyperspace(state,f,target,policy){
-  if(state.phase!=='PREPARATION'||state.aiPlanningSession?.phase==='REVEALED'||f.emptyDraft||!target||!['COLUMN','LINE','BREAKTHROUGH','POINT_DEFENSE'].includes(policy))throw Error('도약할 함대와 목적지, 진형을 확인하세요.');
-  if(f.jump&& !['FAILED','COMPLETE'].includes(f.jump.phase))throw Error('이미 도약이 예정된 함대입니다.');
-  const destination=gridToWorld(target),direction=destination.clone().sub(f.anchor);if(direction.lengthSq()<1)throw Error('현재 위치와 다른 목적지를 선택하세요.');
-  if(!insideBattlefield(destination))throw Error('도약 목적지는 명령 범위 안에 있어야 합니다.');
-  f.jump={phase:'DECLARED',turnId:(state.turnId??0)+1,destination,direction:direction.normalize(),policy,declared:true,previousPolicy:f.tactics.policy,previousMovement:structuredClone(f.movement),previousDestination:f.destination.clone(),previousIndex:f.destinationIndex?{...f.destinationIndex}:null};return f.jump;
+export const ship = (id, fleetId, shipType = "LC01") => {
+  const spec =
+    balanceConfig?.shipSpecs?.get(shipType) ??
+    (shipType === "LC01" ? balanceConfig?.ship : null);
+  if (balanceConfig && !spec)
+    throw Error("함선 기동 설정을 찾을 수 없습니다: " + shipType);
+  return {
+    id,
+    fleetId,
+    shipType,
+    position: vec(),
+    velocity: vec(),
+    rotation: new THREE.Quaternion(),
+    hp: spec?.max_hp ?? 1000,
+    maxHp: spec?.max_hp ?? 1000,
+    shield: spec?.max_shield ?? 0,
+    maxShield: spec?.max_shield ?? 0,
+    forwardSpeed: spec?.forward_speed ?? CONFIG.shipSpeed,
+    maneuver: spec?.maneuver ?? null,
+    propulsionForward: 0,
+    propulsionVertical: 0,
+    propulsionLateral: 0,
+    propulsionMode: "MAIN",
+    yawVelocity: 0,
+    pitchVelocity: 0,
+    rollVelocity: 0,
+    alive: true,
+    weapons: [],
+  };
+};
+function fleet(id, team, anchor, destination, count) {
+  const ships = Array.from({ length: count }, (_, i) =>
+    ship(`${id}-${i + 1}`, id),
+  );
+  const f = {
+    id,
+    team,
+    formationRevision: 0,
+    rosterRevision: 0,
+    anchor: anchor.clone(),
+    velocity: vec(),
+    rotation: new THREE.Quaternion(),
+    destination: vec(),
+    destinationIndex: null,
+    movement: {
+      policy: "MOVE",
+      movePoint: null,
+      patrolPoints: [],
+      revision: 0,
+      activeIndex: 0,
+    },
+    tactics: {
+      policy: "COLUMN",
+      revision: 0,
+      defenseAnchor: null,
+      anchorRevision: 0,
+    },
+    encounter: {
+      active: false,
+      enemyId: null,
+      policy: null,
+      revision: 0,
+      anchorRevision: 0,
+      outside: 0,
+      defensePoint: null,
+      defenseSource: null,
+      arrived: false,
+      mode: "HOLD",
+    },
+    size: vec(8, 8, 8),
+    spacingLevels: { x: "normal", y: "normal", z: "normal" },
+    ships,
+    arrived: false,
+    lastHorizontal: vec(0, 0, 1),
+    posture: "MOVING",
+    pathBlockId: null,
+  };
+  f.size.copy(sizeForSpacing(count, f.spacingLevels, "COLUMN"));
+  setDestination(f, worldToNearestGrid(destination));
+  return f;
 }
-export function cancelHyperspace(state,f){if(state.phase!=='PREPARATION'||f.jump?.phase!=='DECLARED'||f.jump.publicLocked)return false;f.jump=null;return true;}
-function changeJumpField(state,f,active){for(const ship of f.ships)if(ship.alive){ship.fieldActive=active;ship.jumpState=active?null:f.jump.phase;if(active){ship.aimRevision=undefined;ship.aimTargetId=null;ship.aimAlternatives=[];ship.weaponLastPlanTick=undefined;}}invalidateRoster(state);f.columnPath=null;f.slotVelocityHistory=null;f.aimCandidates=null;}
-function chooseJumpPreparationAnchor(state,f){const original=f.anchor.clone(),others=state.fleets.filter(other=>other!==f).flatMap(other=>other.ships.filter(s=>s.alive&&s.fieldActive!==false));for(const offset of [vec(),vec(8,0,0),vec(-8,0,0),vec(0,0,8),vec(0,0,-8),vec(0,8,0),vec(0,-8,0)]){f.anchor.copy(original).add(offset);const points=rawSlots(f);if(f.ships.every((ship,i)=>!ship.alive||(()=>{const p=points[i],r=ship.collisionRadius??1.1;return p&&axes.every(k=>p[k]-r>=MOVEMENT_BOUNDS.min[k]&&p[k]+r<=MOVEMENT_BOUNDS.max[k])&&!others.some(other=>p.distanceToSquared(other.position)<(r+(other.collisionRadius??1.1))**2);})()))return; }f.anchor.copy(original);}
-function startJump(state,f){const j=f.jump;if(advanceJumpClock(j,state.turnId,0)!=='CHARGE')return;state.homeIncomeDisabledTurnId??={};state.homeIncomeDisabledTurnId[f.team]=state.turnId;setCombatPolicy(f,j.policy);setDestination(f,null);f.encounter.active=false;const flat=j.direction.clone().setY(0);if(flat.lengthSq()>1e-8){flat.normalize();f.rotation.copy(facing(flat,vec(0,1,0)));f.lastHorizontal.copy(flat);}f.columnPath=null;f.slotVelocityHistory=null;f.aimCandidates=null;chooseJumpPreparationAnchor(state,f);const ids=new Set(f.ships.map(s=>s.id));if(state.recoveryIncidents){state.recoveryIncidents=state.recoveryIncidents.filter(incident=>{if(![...incident.members].some(id=>ids.has(id)))return true;for(const id of incident.members){const member=state.roster?.shipById.get(id);if(member)member.recoveryCommand=null;state.recoveryOwners?.delete(id);}return false;});state.recovery=state.recoveryIncidents[0]??null;}for(const ship of f.ships)if(ship.alive){ship.jumpState='CHARGING';ship.combatMove=null;ship.aimTargetId=null;ship.aimTargetPosition=null;ship.aimAlternatives=[];ship.aimRevision=undefined;ship.weaponLastPlanTick=undefined;ship.aimWorld=null;ship.aimPlannedRevision=null;ship.combatRecoveryRequested=false;ship.aimRecoveryActive=false;ship.aimRecoveryStage=0;ship.yieldState=null;ship.recoveryCommand=null;ship.evasion=null;for(const weapon of ship.weapons??[]){weapon.targetId=null;weapon.aimYaw=undefined;weapon.aimPitch=undefined;for(const ray of weapon.activeRays?.values()??[])state.onRayVisualStop?.(ray.activationId);weapon.activeRays?.clear();}ship.activeRayCount=0;}}
-// Shared screen-grid candidates; broader rings are evaluated only when needed.
-const JUMP_OFFSETS=(()=>{const a=[];for(let x=-4;x<=4;x++)for(let y=-4;y<=4;y++)for(let z=-4;z<=4;z++)a.push({x:x*COMMAND_GRID.displaySpacing,y:y*COMMAND_GRID.displaySpacing,z:z*COMMAND_GRID.displaySpacing,ring:Math.max(Math.abs(x),Math.abs(y),Math.abs(z)),d:x*x+y*y+z*z});return a.sort((a,b)=>a.d-b.d||a.x-b.x||a.y-b.y||a.z-b.z);})();
-function safeJumpPlacement(state,f,center,preferred=null){
-  const members=(f.jump.members??[]).map(item=>({item,ship:f.ships.find(s=>s.id===item.id&&s.alive)})).filter(v=>v.ship).sort((a,b)=>(b.ship.collisionRadius??1.1)-(a.ship.collisionRadius??1.1)||a.ship.id.localeCompare(b.ship.id));if(!members.length)return null;
-  const reach=32+Math.max(...members.map(({item})=>item.offset.length()))+24;
-  const others=[];for(const other of state.fleets){if(other===f)continue;for(const ship of other.ships)if(ship.alive&&ship.fieldActive!==false&&ship.position.distanceToSquared(center)<=reach*reach)others.push({position:ship.position,radius:ship.collisionRadius??1.1});if(other.jump?.placement&&other.ships.some(s=>s.alive&&s.fieldActive===false))for(const item of other.jump.placement.placed)if(item.ship.alive&&item.point.distanceToSquared(center)<=reach*reach)others.push({position:item.point,radius:item.radius});}
-  const safe=(point,radius,placed)=>!axes.some(k=>point[k]-radius<MOVEMENT_BOUNDS.min[k]||point[k]+radius>MOVEMENT_BOUNDS.max[k])&&!others.some(o=>point.distanceToSquared(o.position)<(radius+o.radius)**2)&&!placed.some(o=>point.distanceToSquared(o.point)<(radius+o.radius)**2);
-  if(preferred){const placed=[];for(const {ship} of members){const saved=preferred.placed.find(p=>p.ship.id===ship.id),radius=ship.collisionRadius??1.1;if(!saved||!safe(saved.point,radius,placed))break;placed.push({ship,point:saved.point.clone(),radius});}if(placed.length===members.length)return {origin:preferred.origin.clone(),placed};}
-  for(const offset of JUMP_OFFSETS){if(offset.ring>2)continue;const origin=center.clone().add(offset),placed=[];for(const {item,ship} of members){const point=origin.clone().add(item.offset),radius=ship.collisionRadius??1.1;if(!safe(point,radius,placed))break;placed.push({ship,point,radius});}if(placed.length===members.length)return {origin,placed};}
-  // Individual correction is atomic: temporary points are committed only as a complete plan.
-  for(const ring of [2,3,4]){const placed=[];for(const {item,ship} of members){const desired=center.clone().add(item.offset),radius=ship.collisionRadius??1.1,saved=preferred?.placed.find(p=>p.ship.id===ship.id)?.point;let point=saved&&safe(saved,radius,placed)?saved.clone():null;for(const offset of JUMP_OFFSETS){if(point)break;if(offset.ring>ring)continue;const candidate=desired.clone().add(offset);if(safe(candidate,radius,placed)){point=candidate;break;}}if(!point)break;placed.push({ship,point,radius});}if(placed.length===members.length)return {origin:center.clone(),placed};}
-  return null;
-}
-
-function jumpFacing(f,ship){const direction=f.jump.direction,horizontal=Math.hypot(direction.x,direction.z),limit=ship.maneuver.max_pitch_radians??THREE.MathUtils.degToRad(ship.maneuver.max_pitch_angle),pitch=THREE.MathUtils.clamp(Math.atan2(direction.y,horizontal),-limit,limit);if(horizontal>1e-8)return vec(direction.x/horizontal*Math.cos(pitch),Math.sin(pitch),direction.z/horizontal*Math.cos(pitch));const flat=vec(0,0,1).applyQuaternion(f.rotation).setY(0).normalize();return flat.multiplyScalar(Math.cos(pitch)).setY(Math.sin(pitch));}
-function jumpReadiness(f){
-  const j=f.jump,goals=slots(f),alive=f.ships.filter(s=>s.alive);if(!alive.length)return {ready:false,reason:'준비 중 전멸'};
-  for(const ship of alive){const goal=goals[f.ships.indexOf(ship)];if(!goal)return {ready:false,reason:'진형 슬롯 없음'};if(ship.position.distanceTo(goal)>3)return {ready:false,reason:ship.displayName+' 진형 위치 미도달'};if(ship.velocity.length()>1)return {ready:false,reason:ship.displayName+' 감속 중'};const bow=vec(0,0,1).applyQuaternion(ship.rotation),reference=jumpFacing(f,ship);if(bow.dot(reference)<Math.SQRT1_2)return {ready:false,reason:ship.displayName+' 도약 방향 정렬 중'};}
-  return {ready:true,reason:''};
-}
-function advanceFleetJumps(state){const tick=state.turnTick??0,seed=state.zones?.mapSeed??0,rank=id=>{let h=seed;for(const c of id)h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;},ordered=state.fleets.filter(f=>f.jump).slice().sort((a,b)=>rank(a.id)-rank(b.id)||a.id.localeCompare(b.id));for(const f of ordered){const j=f.jump;if(!j)continue;if(j.phase==='CHARGING'&&!f.ships.some(s=>s.alive)){j.phase='FAILED';j.reason='준비 중 전멸';continue;}const action=j.phase==='RETURN_WAIT'&&tick>=300?(j.phase='ARRIVAL_PENDING','ARRIVAL'):advanceJumpClock(j,state.turnId,tick);if(action==='DEPARTURE'){const alive=f.ships.filter(s=>s.alive),ready=alive.length>0&&f.anchor.toArray().every(Number.isFinite)&&j.destination.toArray().every(Number.isFinite)&&alive.every(s=>s.position.toArray().every(Number.isFinite)&&s.rotation.toArray().every(Number.isFinite));if(!ready){j.phase='FAILED';j.reason=alive.length?'함선 위치 또는 자세가 유효하지 않음':'준비 중 전멸';for(const s of alive){s.jumpState=null;s.aimRevision=undefined;s.weaponLastPlanTick=undefined;}f.aimCandidates=null;if(alive.length){setCombatPolicy(f,j.previousPolicy);f.movement=structuredClone(j.previousMovement);f.destination.copy(j.previousDestination);f.destinationIndex=j.previousIndex;f.columnPath=null;f.slotVelocityHistory=null;}continue;}j.origin=f.anchor.clone();j.members=alive.map(s=>({id:s.id,offset:s.position.clone().sub(f.anchor),rotation:s.rotation.clone()}));let seed=(state.turnId*2654435761)>>>0;for(const c of f.id)seed=(Math.imul(seed,31)+c.charCodeAt(0))>>>0;const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);j.departureDelays=new Map(createArrivalSchedule(alive,random).map(item=>[item.id,item.delay]));j.departureStart=state.time;j.visualStart=state.time;j.phase='IN_TRANSIT';changeJumpField(state,f,false);}else if(action==='ARRIVAL'){const destinationPlacement=j.returnOnly?null:safeJumpPlacement(state,f,j.destination,j.placement);const placement=destinationPlacement??safeJumpPlacement(state,f,j.origin,j.returnOnly?j.placement:null)??safeJumpPlacement(state,f,vec(0,0,f.team==='ALLY'?96:-96));if(!placement){j.phase='RETURN_PENDING';j.returnOnly=true;j.reason='목적지 및 복귀 공간 부족: 다음 준비 단계에 복귀 대기';continue;}j.returnOnly=!destinationPlacement;j.placement=placement;j.result=j.returnOnly?'RETURNED':'ARRIVED';if(j.result==='RETURNED')j.reason='목적지 점유로 복귀';let visualSeed=(state.turnId*2654435761)>>>0;for(const c of f.id)visualSeed=(Math.imul(visualSeed,31)+c.charCodeAt(0))>>>0;const visualRandom=()=>((visualSeed=(Math.imul(visualSeed,1664525)+1013904223)>>>0)/4294967296);j.schedule=createArrivalSchedule(placement.placed.map(x=>x.ship),visualRandom);j.visualStart=state.time;j.phase='ARRIVING';}else if(action==='ACTIVATE'){const destinationPlacement=j.result==='ARRIVED'?safeJumpPlacement(state,f,j.destination,j.placement):null;const placement=destinationPlacement??safeJumpPlacement(state,f,j.origin,j.result==='RETURNED'?j.placement:null)??safeJumpPlacement(state,f,vec(0,0,f.team==='ALLY'?96:-96));if(!placement){j.phase='RETURN_PENDING';j.returnOnly=true;j.reason='활성화 위치 차단: 다음 준비 단계에 복귀 대기';continue;}if(!destinationPlacement){j.result='RETURNED';j.reason='활성화 위치 차단으로 복귀';}j.placement=placement;f.anchor.copy(placement.origin);f.destination.copy(f.anchor);f.columnPath=null;f.slotVelocityHistory=null;f.formationAssignment=null;f.referenceSettled=false;f.arrived=false;f.aimCandidates=null;for(const {ship,point} of placement.placed){ship.position.copy(point);const saved=j.members.find(m=>m.id===ship.id);if(saved)ship.rotation.copy(saved.rotation);ship.velocity.set(0,0,0);ship.propulsionForward=ship.propulsionVertical=ship.propulsionLateral=0;}j.phase=j.result==='RETURNED'?'FAILED':'COMPLETE';if(j.phase==='COMPLETE')j.completedTurnId=state.turnId;changeJumpField(state,f,true);if(j.result==='RETURNED'){setCombatPolicy(f,j.previousPolicy);f.movement=structuredClone(j.previousMovement);f.destination.copy(j.previousDestination);f.destinationIndex=j.previousIndex;}else setCombatPolicy(f,j.policy);resetLineOperation(f);}}
-}
-export function initialState(mapSeed){
-  const fleets=[fleet('A','ALLY',vec(-8,0,96),vec(-8,0,0),4),fleet('B','ALLY',vec(8,0,96),vec(8,0,0),4),fleet('E','ENEMY',vec(-8,0,-96),vec(-8,0,0),4),fleet('F','ENEMY',vec(8,0,-96),vec(8,0,0),4)];
-  const names={ALLY:0,ENEMY:0},shipNames={};for(const f of fleets){f.displayName=nextFleetDisplayName(names,f.team);for(const unit of f.ships)unit.displayName=nextShipDisplayName(shipNames,f.team,unit.shipType);}
-  for(const f of fleets){const forward=vec(0,0,f.team==='ALLY'?-1:1);f.rotation.copy(facing(forward,vec(0,1,0)));f.lastHorizontal.copy(vec(forward.x,0,forward.z).normalize());const points=slots(f);f.ships.forEach((s,i)=>{s.position.copy(points[i]);s.rotation.copy(f.rotation);});if(f.team==='ALLY')setDestination(f,null);}const initial={phase:'PREPARATION',time:0,remaining:CONFIG.duration,fleets,zones:createZones(mapSeed),zoneMaximum:{ALLY:0,ENEMY:0},turnId:0,shotEffects:[],fxRequests:[],attackEvents:[],nextAttackId:1,combatStats:{},scores:{ALLY:0,ENEMY:0},scoreTicks:0,result:null,combat:null,reserves:[],purchaseResults:{},nextShipId:1,nextFleetId:1,displayFleetSerial:names,displayShipSerial:shipNames,preparationId:0,aiPrepared:-1,assetsAvailable:true,stalledDeployments:0};initial.enemyPublicSnapshot=capturePublicFleets(initial);return initial;
+const {
+  dimensions,
+  grid,
+  SPACING_LEVELS,
+  FORMATION_CONFIG,
+  effectiveSpacing,
+  columnDimensions,
+  columnLayout,
+  columnLeader,
+  sizeForSpacing,
+  validateSize,
+  rawSlotsInOrder,
+  assignSlots,
+  rawSlots,
+  chooseDefenseRotation,
+  updateColumnPath,
+  sampleColumnPath,
+  columnPathSlots,
+  slots,
+  formationSlotVelocities,
+  constrainedColumnSlots,
+  beginSlotRead,
+  endSlotRead,
+} = createFormation({
+  CONFIG,
+  BATTLEFIELD: MOVEMENT_BOUNDS,
+  axes,
+  vec,
+  pointKey,
+  resetColumnRoute,
+  insideBattlefield: (p) => insideBattlefield(p, MOVEMENT_BOUNDS),
+});
+export {
+  dimensions,
+  grid,
+  SPACING_LEVELS,
+  FORMATION_CONFIG,
+  effectiveSpacing,
+  columnDimensions,
+  sizeForSpacing,
+  validateSize,
+  slots,
+  formationSlotVelocities,
+};
+const {
+  NAVIGATION_CONFIG,
+  choosePropulsion,
+  navigateShip,
+  integrateManeuver,
+  steerShip,
+  cloneManeuverState,
+  predictManeuver,
+} = createNavigation({
+  CONFIG,
+  BATTLEFIELD: MOVEMENT_BOUNDS,
+  axes,
+  vec,
+  facing,
+});
+export {
+  NAVIGATION_CONFIG,
+  navigateShip,
+  integrateManeuver,
+  steerShip,
+  cloneManeuverState,
+  predictManeuver,
+};
+const approach = (a, b, step) => a + THREE.MathUtils.clamp(b - a, -step, step);
+const {
+  declareHyperspace,
+  cancelHyperspace,
+  advanceFleetJumps,
+  jumpFacing,
+  jumpReadiness,
+  prepareJumpTurn,
+} = createHyperspace({
+  THREE,
+  COMMAND_GRID,
+  MOVEMENT_BOUNDS,
+  axes,
+  vec,
+  gridToWorld,
+  insideBattlefield,
+  rawSlots,
+  slots,
+  facing,
+  setCombatPolicy,
+  setDestination,
+  resetLineOperation,
+  invalidateRoster,
+});
+export { declareHyperspace, cancelHyperspace };
+export function initialState(mapSeed) {
+  const fleets = [
+    fleet("A", "ALLY", vec(-8, 0, 96), vec(-8, 0, 0), 4),
+    fleet("B", "ALLY", vec(8, 0, 96), vec(8, 0, 0), 4),
+    fleet("E", "ENEMY", vec(-8, 0, -96), vec(-8, 0, 0), 4),
+    fleet("F", "ENEMY", vec(8, 0, -96), vec(8, 0, 0), 4),
+  ];
+  const names = { ALLY: 0, ENEMY: 0 },
+    shipNames = {};
+  for (const f of fleets) {
+    f.displayName = nextFleetDisplayName(names, f.team);
+    for (const unit of f.ships)
+      unit.displayName = nextShipDisplayName(shipNames, f.team, unit.shipType);
+  }
+  for (const f of fleets) {
+    const forward = vec(0, 0, f.team === "ALLY" ? -1 : 1);
+    f.rotation.copy(facing(forward, vec(0, 1, 0)));
+    f.lastHorizontal.copy(vec(forward.x, 0, forward.z).normalize());
+    const points = slots(f);
+    f.ships.forEach((s, i) => {
+      s.position.copy(points[i]);
+      s.rotation.copy(f.rotation);
+    });
+    if (f.team === "ALLY") setDestination(f, null);
+  }
+  const initial = {
+    phase: "PREPARATION",
+    time: 0,
+    remaining: CONFIG.duration,
+    fleets,
+    zones: createZones(mapSeed),
+    zoneMaximum: { ALLY: 0, ENEMY: 0 },
+    turnId: 0,
+    shotEffects: [],
+    fxRequests: [],
+    attackEvents: [],
+    nextAttackId: 1,
+    combatStats: {},
+    scores: { ALLY: 0, ENEMY: 0 },
+    scoreTicks: 0,
+    result: null,
+    combat: null,
+    reserves: [],
+    purchaseResults: {},
+    nextShipId: 1,
+    nextFleetId: 1,
+    displayFleetSerial: names,
+    displayShipSerial: shipNames,
+    preparationId: 0,
+    aiPrepared: -1,
+    assetsAvailable: true,
+    stalledDeployments: 0,
+  };
+  initial.enemyPublicSnapshot = capturePublicFleets(initial);
+  return initial;
 }
 // User-created empty fleets are drafts until a ship or reserve is assigned.
-export function createEmptyFleet(state,sourceId){
-  if(state.phase!=='PREPARATION'||state.result)return {ok:false,reason:'준비 단계에서만 함대를 추가할 수 있습니다.'};
-  const source=state.fleets.find(f=>f.id===sourceId&&f.team==='ALLY');if(!source)return {ok:false,reason:'선택한 함대를 찾을 수 없습니다.'};
-  if(state.fleets.some(f=>f.team==='ALLY'&&f.emptyDraft&&f.ships.length===0))return {ok:false,reason:'먼저 빈 함대에 함선을 배치하세요.'};
-  let id;do{id='ALLY-F'+state.nextFleetId++;}while(state.fleets.some(f=>f.id===id));
-  const created=fleet(id,'ALLY',source.anchor,source.anchor,0);state.displayFleetSerial??={ALLY:state.fleets.filter(f=>f.team==='ALLY').length,ENEMY:state.fleets.filter(f=>f.team==='ENEMY').length};created.displayName=nextFleetDisplayName(state.displayFleetSerial,'ALLY');setDestination(created,null);created.emptyDraft=true;created.rotation.copy(source.rotation);created.lastHorizontal.copy(source.lastHorizontal);created.spacingLevels={...source.spacingLevels};created.size.copy(sizeForSpacing(0,created.spacingLevels));state.fleets.push(created);invalidateRoster(state,created);return {ok:true,fleet:created};
+export function createEmptyFleet(state, sourceId) {
+  if (state.phase !== "PREPARATION" || state.result)
+    return { ok: false, reason: "준비 단계에서만 함대를 추가할 수 있습니다." };
+  const source = state.fleets.find(
+    (f) => f.id === sourceId && f.team === "ALLY",
+  );
+  if (!source) return { ok: false, reason: "선택한 함대를 찾을 수 없습니다." };
+  if (
+    state.fleets.some(
+      (f) => f.team === "ALLY" && f.emptyDraft && f.ships.length === 0,
+    )
+  )
+    return { ok: false, reason: "먼저 빈 함대에 함선을 배치하세요." };
+  let id;
+  do {
+    id = "ALLY-F" + state.nextFleetId++;
+  } while (state.fleets.some((f) => f.id === id));
+  const created = fleet(id, "ALLY", source.anchor, source.anchor, 0);
+  state.displayFleetSerial ??= {
+    ALLY: state.fleets.filter((f) => f.team === "ALLY").length,
+    ENEMY: state.fleets.filter((f) => f.team === "ENEMY").length,
+  };
+  created.displayName = nextFleetDisplayName(state.displayFleetSerial, "ALLY");
+  setDestination(created, null);
+  created.emptyDraft = true;
+  created.rotation.copy(source.rotation);
+  created.lastHorizontal.copy(source.lastHorizontal);
+  created.spacingLevels = { ...source.spacingLevels };
+  created.size.copy(sizeForSpacing(0, created.spacingLevels));
+  state.fleets.push(created);
+  invalidateRoster(state, created);
+  return { ok: true, fleet: created };
 }
 // Phase 3 prototype: values are tuning settings, not final game balance.
-export const ECONOMY_CONFIG={typeId:'light-cruiser-01',price:30,maxOwned:64,spawnSpacing:4,spawnDepth:4,spawnRadius:1.1};
-const {purchaseShip,assignReserve,deployReserves}=createEconomy({ECONOMY_CONFIG,BATTLEFIELD:MOVEMENT_BOUNDS,ShipSpatialIndex,axes,vec,ship,fleet,sizeForSpacing,slots,invalidateRoster,nextFleetDisplayName,nextShipDisplayName,getShipSpec:type=>balanceConfig?.shipSpecs?.get(type)});
-export {purchaseShip,assignReserve,deployReserves};
-function fleetFactoryForReserve(id,team){const position=vec(0,0,team==='ALLY'?96:-96),created=fleet(id,team,position,position,0);created.emptyDraft=true;setDestination(created,null);return created;}
-const pointForAI=p=>({x:p.x,y:p.y,z:p.z});
-export function isNewCombatTurn(state){return state.phase==='PREPARATION'&&!state.result&&(state.turnId===0||state.remaining<=0);}
-function applyEnemyCommand(f,cmd){const target=cmd.target?worldToNearestGrid(cmd.target):null,points=cmd.patrol?.length===2?cmd.patrol.map(p=>worldToNearestGrid(p)):null;if(target&&!insideBattlefield(gridToWorld(target))||points&&points.some(p=>!insideBattlefield(gridToWorld(p)))||points&&pointKey(points[0])===pointKey(points[1]))throw Error('AI 목표 좌표가 유효하지 않습니다.');setCombatPolicy(f,cmd.policy);setDefenseAnchor(f,cmd.policy==='POINT_DEFENSE'?target:null);if(points){setPatrolRoute(f,points);setMovementPolicy(f,'PATROL');}else{setMovementPolicy(f,'MOVE');setDestination(f,target);}}
-export function prepareEnemyAI(state){
- if(!isNewCombatTurn(state))return null;const turn=state.turnId+1,memory=state.enemyAiMemory??={lastCommittedTurnId:0,history:[],opponentPeak:0};if(memory.lastCommittedTurnId===turn)return memory.lastDecision;
- const lastDecision=memory.lastDecision,actual=lastDecision?.startScores?{scoreDelta:(state.scores.ENEMY-state.scores.ALLY)-(lastDecision.startScores.ENEMY-lastDecision.startScores.ALLY),expectedScoreDelta:lastDecision.plan?.assessment?.base?.scoreAt30??null,turns:turn-lastDecision.turn}:null;const planningStarted=performance.now(),profiles=state.enemyAiProfiles??=createProfiles(balanceConfig,state.shipSpawnRadii,state.aiWeaponProfiles),obs=collectObservation(state,balanceConfig,profiles,turn,BATTLEFIELD,gridToWorld);obs.movementBounds=MOVEMENT_BOUNDS;memory.opponentPeak=Math.max(memory.opponentPeak,obs.peaks.ALLY);
- const revealed=state.aiPlanningSession?.turn===turn&&state.aiPlanningSession.phase==='REVEALED';obs.publicJumpNotices=revealed?state.publicJumpNotices??[]:[];for(const known of memory.publicJumps??[]){if(known.turn+1!==turn||obs.fleets.some(f=>f.id===known.fleet.id))continue;const f=structuredClone(known.fleet);f.ships.forEach(ship=>{ship.active=false;});f.locked=true;f.jump={phase:'IN_TRANSIT',destination:{...known.destination},origin:{...f.position},turnId:known.turn};obs.fleets.push(f);}memory.publicJumps=(memory.publicJumps??[]).filter(j=>j.turn+1>=turn);
- let plan;try{plan=planEnemy(obs,memory,{allowJump:!revealed,maxPairs:revealed?24:64});}catch(error){console.error('적 지휘 예측 실패',error);plan={commands:Object.fromEntries(obs.fleets.filter(f=>f.team==='ENEMY'&&!f.locked&&!f.draft).map(f=>[f.id,{kind:'HOLD',target:null,policy:f.policy||'COLUMN'}])),error:String(error),jump:null};}
- if(!revealed){for(const jump of plan.jumps??(plan.jump?[plan.jump]:[])){const fleet=state.fleets.find(f=>f.id===jump.fleetId&&f.team==='ENEMY');try{if(!fleet)throw Error('도약 함대 없음');declareHyperspace(state,fleet,worldToNearestGrid(jump.target),jump.policy);}catch(error){(plan.jumpFailures??=[]).push({fleetId:jump.fleetId,reason:error.message});}}
-  const declarations=state.fleets.filter(f=>f.jump?.phase==='DECLARED'&&f.jump.turnId===turn);if(declarations.length){for(const f of declarations)f.jump.publicLocked=true;state.publicJumpNotices=declarations.map(f=>({fleetId:f.id,team:f.team,destination:pointForAI(f.jump.destination),policy:f.jump.policy,turn}));for(const notice of state.publicJumpNotices.filter(n=>n.team==='ALLY')){const fleet=obs.fleets.find(f=>f.id===notice.fleetId&&f.team==='ALLY');if(fleet){memory.publicJumps??=[];memory.publicJumps=memory.publicJumps.filter(j=>j.fleet.id!==fleet.id);memory.publicJumps.push({turn,destination:{...notice.destination},fleet:structuredClone(fleet)});}}state.aiPlanningSession={turn,phase:'REVEALED',jump:plan.jump};return {turn,awaitResponse:true,plan};}}
- let investment=null;try{if(plan.assessment)investment=planInvestment(obs,plan);}catch(error){console.warn('적 구매 예측 실패',error);}
- const actions=[];if(investment){let target=state.fleets.find(f=>f.id===(investment.draftId??investment.fleetId));if(investment.mode==='draft'&&!target){let id;do{id='ENEMY-F'+state.nextFleetId++;}while(state.fleets.some(f=>f.id===id));target=fleetFactoryForReserve(id,'ENEMY');target.displayName=nextFleetDisplayName(state.displayFleetSerial,'ENEMY');state.fleets.push(target);invalidateRoster(state,target);}
-  if(target){investment.actualFleetId=target.id;for(const id of investment.reserveIds??[]){const result=assignReserve(state,'ENEMY',id,target.id);actions.push({kind:'assign',id,ok:result.ok,reason:result.reason});}const purchases=investment.purchases??Array(investment.count??0).fill(investment.type);for(let i=0;i<purchases.length;i++){const result=purchaseShip(state,'ENEMY',purchases[i],'ai:enemy:'+turn+':'+i);actions.push({kind:'purchase',type:purchases[i],ok:result.ok,reason:result.reason});if(result.ok){const assigned=assignReserve(state,'ENEMY',result.shipId,target.id);actions.push({kind:'assign',id:result.shipId,ok:assigned.ok,reason:assigned.reason});}}}}
- for(const [id,cmd] of Object.entries(plan.commands)){const f=state.fleets.find(x=>x.id===id&&x.team==='ENEMY');if(!f||f.emptyDraft||f.jump&&!['FAILED','COMPLETE'].includes(f.jump.phase)||cmd.kind==='KEEP')continue;if(investment?.mode==='reinforce'&&investment.fleetId===id){actions.push({kind:'command',fleet:id,ok:true,reason:'증원 배치 후 적용 대기'});continue;}try{applyEnemyCommand(f,cmd);actions.push({kind:'command',fleet:id,operation:cmd.kind,zone:cmd.zone,ok:true});}catch(error){actions.push({kind:'command',fleet:id,ok:false,reason:error.message});}}
-
- memory.operationsByFleet??={};const previousOperations=structuredClone(memory.operationsByFleet),operationResults=[];for(const f of obs.fleets.filter(f=>f.team==='ENEMY')){const previous=memory.operationsByFleet[f.id],command=plan.commands[f.id];if(!command||actions.some(a=>a.kind==='command'&&a.fleet===f.id&&!a.ok))continue;const distance=command.target?Math.hypot(f.position.x-command.target.x,f.position.y-command.target.y,f.position.z-command.target.z):0,zoneId=command.zone??(command.kind==='KEEP'?previous?.zone:null),zone=obs.zones.find(z=>z.id===zoneId),health=f.ships.reduce((n,s)=>n+s.hp+s.shield,0),enemies=obs.fleets.filter(e=>e.team==='ALLY').reduce((n,e)=>n+e.ships.length,0),same=previous&&previous.zone===zoneId&&zoneId!=null,improved=same&&(distance<previous.distance-1||zone?.progress>previous.progress+.05||zone?.owner!==previous.owner||health>previous.health+1||enemies<previous.enemies);const completed=!!previous?.zone&&zone?.id===previous.zone&&zone.owner==='ENEMY'&&['CAPTURE','INTERDICT','DEFEND'].includes(previous.kind),failed=!!previous?.zone&&!obs.zones.some(z=>z.id===previous.zone),stalled=!!same&&!improved,stallTurns=stalled?(previous.stallTurns??0)+1:0;if(previous)operationResults.push({fleet:f.id,previous:previous.kind,zone:previous.zone,completed,failed,stalled,progressDistance:previous.target?previous.distance-Math.hypot(f.position.x-previous.target.x,f.position.y-previous.target.y,f.position.z-previous.target.z):null,healthChange:health-previous.health});memory.operationsByFleet[f.id]={kind:command.kind==='KEEP'?(previous?.kind??'KEEP'):command.kind,zone:command.zone??(command.kind==='KEEP'?previous?.zone:null),target:command.target??(command.kind==='KEEP'?previous?.target:null),distance,progress:zone?.progress??0,owner:zone?.owner??null,health,enemies,stallTurns,completed,failed};}memory.publicPositions=Object.fromEntries(obs.fleets.filter(f=>f.team==='ALLY').map(f=>[f.id,{...f.position}]));if(state.aiPlanningSession?.turn===turn)state.aiPlanningSession.phase='COMMITTED';memory.lastCommittedTurnId=turn;memory.lastPublicScores={...obs.scores};memory.lastDecision={turn,operationResults,previousOperations,startScores:{...obs.scores},actual,observation:{scores:{...obs.scores},income:obs.publicIncome,unknown:obs.unknown},plan,investment,actions,planningMs:performance.now()-planningStarted};memory.history.push(memory.lastDecision);if(memory.history.length>10)memory.history.shift();if(state.profile)console.info('AI decision',memory.lastDecision);return memory.lastDecision;
+export const ECONOMY_CONFIG = {
+  typeId: "light-cruiser-01",
+  price: 30,
+  maxOwned: 64,
+  spawnSpacing: 4,
+  spawnDepth: 4,
+  spawnRadius: 1.1,
+};
+const { purchaseShip, assignReserve, deployReserves } = createEconomy({
+  ECONOMY_CONFIG,
+  BATTLEFIELD: MOVEMENT_BOUNDS,
+  ShipSpatialIndex,
+  axes,
+  vec,
+  ship,
+  fleet,
+  sizeForSpacing,
+  slots,
+  invalidateRoster,
+  nextFleetDisplayName,
+  nextShipDisplayName,
+  getShipSpec: (type) => balanceConfig?.shipSpecs?.get(type),
+});
+export { purchaseShip, assignReserve, deployReserves };
+function fleetFactoryForReserve(id, team) {
+  const position = vec(0, 0, team === "ALLY" ? 96 : -96),
+    created = fleet(id, team, position, position, 0);
+  created.emptyDraft = true;
+  setDestination(created, null);
+  return created;
 }
-
-export function finalizeEnemyAI(state,deployment){const decision=state.enemyAiMemory?.lastDecision;if(decision&&deployment)decision.deployment={deployed:deployment.deployed,waiting:deployment.waiting,failures:[...(deployment.failures??[])]};const investment=decision?.investment;if(!investment||!investment.actualFleetId)return;if(investment.mode==='reinforce'){const f=state.fleets.find(f=>f.id===investment.actualFleetId&&f.team==='ENEMY'),failed=decision.actions.some(a=>(a.kind==='purchase'||a.kind==='assign')&&!a.ok)||state.reserves.some(r=>r.team==='ENEMY'&&r.fleetId===investment.actualFleetId&&r.status==='ASSIGNED');if(f&&!failed){try{const cmd=decision.plan.commands[f.id];if(cmd&&cmd.kind!=='KEEP')applyEnemyCommand(f,cmd);decision.actions.push({kind:'reinforcement-command',fleet:f.id,ok:true});}catch(error){const memory=state.enemyAiMemory,previous=decision.previousOperations?.[f.id];if(previous)memory.operationsByFleet[f.id]=previous;else delete memory.operationsByFleet[f.id];decision.actions.push({kind:'reinforcement-command',fleet:f.id,ok:false,reason:error.message});}}else {const memory=state.enemyAiMemory,previous=decision.previousOperations?.[investment.actualFleetId];if(previous)memory.operationsByFleet[investment.actualFleetId]=previous;else delete memory.operationsByFleet[investment.actualFleetId];decision.actions.push({kind:'reinforcement-command',fleet:investment.actualFleetId,ok:false,reason:'증원 실패: 기존 명령 유지'});}return;}if(investment.mode!=='draft')return;const f=state.fleets.find(f=>f.id===investment.actualFleetId&&f.team==='ENEMY');if(!f||f.emptyDraft||!f.ships.some(s=>s.alive&&s.fieldActive!==false))return;try{setCombatPolicy(f,investment.policy);setMovementPolicy(f,'MOVE');setDestination(f,investment.target?worldToNearestGrid(investment.target):null);decision.actions.push({kind:'deployed-command',fleet:f.id,zone:investment.zone,ok:true});}catch(error){decision.actions.push({kind:'deployed-command',fleet:f.id,ok:false,reason:error.message});}}
-export function checkRecovery(state){
-  if(state.result)return;const can=team=>state.scores[team]>=0||state.fleets.some(f=>f.team===team&&f.ships.some(s=>s.alive))||state.reserves.some(r=>r.team===team&&(r.status==='OWNED'||r.status==='ASSIGNED'))||state.scores[team]>=ECONOMY_CONFIG.price;
-  const ally=can('ALLY'),enemy=can('ENEMY');if(!ally||!enemy){state.result=!ally&&!enemy?'DRAW':ally?'ALLY':'ENEMY';state.phase='RESULT';}
+const pointForAI = (p) => ({ x: p.x, y: p.y, z: p.z });
+export function isNewCombatTurn(state) {
+  return (
+    state.phase === "PREPARATION" &&
+    !state.result &&
+    (state.turnId === 0 || state.remaining <= 0)
+  );
 }
-function facing(forward,up){const right=up.clone().cross(forward).normalize();return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,forward.clone().cross(right).normalize(),forward));}
-function updateOrientation(f,direction,dt){
-  if(direction.lengthSq()<1e-10)return;const forward=direction.clone().normalize(),flat=vec(forward.x,0,forward.z);
-  if(flat.lengthSq()>1e-8)f.lastHorizontal.copy(flat.normalize());
-  let up=vec(0,1,0).applyQuaternion(f.rotation);up.addScaledVector(forward,-up.dot(forward));
-  if(up.lengthSq()<1e-8){up=f.lastHorizontal.clone();up.addScaledVector(forward,-up.dot(forward));if(up.lengthSq()<1e-8){up=vec(1,0,0);up.addScaledVector(forward,-up.dot(forward));}}
-  f.rotation.rotateTowards(facing(forward,up.normalize()),CONFIG.turnRate*dt);
-}
-export function fleetManeuverLimits(f){
-  const revision=f.rosterRevision??0;if(f.maneuverLimitsRevision===revision)return f.cachedManeuverLimits;
-  let cruise=Infinity,verticalCruise=Infinity,acceleration=Infinity,verticalAcceleration=Infinity,brake=Infinity,count=0;const maneuverTypes=new Map();
-  for(const ship of f.ships){if(!ship.alive)continue;count++;const c=ship.maneuver;const prior=maneuverTypes.get(c);if(prior===undefined||ship.forwardSpeed<prior)maneuverTypes.set(c,ship.forwardSpeed);cruise=Math.min(cruise,ship.forwardSpeed);verticalCruise=Math.min(verticalCruise,c.max_vertical_speed);acceleration=Math.min(acceleration,c.forward_acceleration);verticalAcceleration=Math.min(verticalAcceleration,c.vertical_acceleration);brake=Math.min(brake,c.normal_brake_deceleration??c.brake_deceleration);}
-  f.maneuverLimitsRevision=revision;return f.cachedManeuverLimits=count?{cruise:.8*cruise,verticalCruise:.8*verticalCruise,acceleration:.8*acceleration,verticalAcceleration:.8*verticalAcceleration,brake,maneuverTypes}:null;
-}
-function directionalCruise(f,direction){
-  const h=Math.hypot(direction.x,direction.z),y=direction.y;if(h<.01)return f.motionLimits.verticalCruise;let limit=Infinity;
-  for(const [maneuver,speed] of f.motionLimits.maneuverTypes){const pitch=maneuver.max_pitch_radians??THREE.MathUtils.degToRad(maneuver.max_pitch_angle),theta=THREE.MathUtils.clamp(Math.atan2(y,h),-pitch,pitch),forwardFactor=h/Math.cos(theta),verticalFactor=Math.abs(y-h*Math.tan(theta));let allowed=Math.min(speed,speed/forwardFactor);if(verticalFactor>1e-8)allowed=Math.min(allowed,maneuver.max_vertical_speed/verticalFactor);limit=Math.min(limit,allowed);}
-  return .8*limit;
-}
-function moveAnchor(f,dt){
-  const alive=f.ships.filter(s=>s.alive),limits=fleetManeuverLimits(f);f.motionLimits=limits;if(!limits){f.velocity.set(0,0,0);f.referenceArrived=false;return;}
-  const e=f.encounter,active=e.active;if(f.jump?.phase==='CHARGING'){f.velocity.set(0,0,0);f.columnSpeed=0;f.referenceArrived=true;return;}if(!active)advancePatrol(f);f.previousAnchor=f.anchor.clone();
-  const lag=f.motionSlotError??0,gap=SPACING_LEVELS[f.spacingLevels.z]*(f.tactics.policy==='COLUMN'?columnLayout(f).scale:1),requestedFeedback=lag>gap*2?THREE.MathUtils.clamp(gap*2/lag,.5,1):1;f.motionProgressFactor=approach(f.motionProgressFactor??1,requestedFeedback,dt);const feedback=f.motionProgressFactor;
-  if(f.tactics.policy==='COLUMN'){
-    const layout=columnLayout(f),leader=columnLeader(f);if(!leader){f.velocity.set(0,0,0);f.columnSpeed=0;f.motionLimits=null;f.encounter.reason='동일 함종 선두 승계 함선이 없습니다.';return;}const offset=layout.byId.get(leader.id),frame=f.columnPath?.frame??f.rotation,loop=columnPatrolLoop(f,leader,layout);advanceColumnLoop(f,leader,loop);if(loop&&!loop.valid){f.columnSpeed=0;f.columnGoalBlocked=true;return;}if(loop?.valid){f.columnGoal=loop.points[loop.index].clone();f.columnGoalFinal=true;f.columnGoalBlocked=false;const direction=f.columnGoal.clone().sub(leader.position),speed=direction.lengthSq()>1e-8?directionalCruise(f,direction.normalize()):limits.cruise,desired=f.safetyStop?0:speed*feedback;f.columnSpeed=approach(f.columnSpeed??0,desired,(desired<(f.columnSpeed??0)?limits.brake:limits.acceleration)*dt);f.referenceArrived=false;return;}if(!f.destinationIndex){f.columnGoal=leader.position.clone();f.columnGoalFinal=true;f.columnSpeed=approach(f.columnSpeed??0,0,limits.brake*dt);f.referenceArrived=false;f.posture='IDLE';return;}const key=[pointKey(f.destinationIndex),f.movement.policy,layout.key].join(':');
-    if(!f.columnGoal||f.columnGoalKey!==key){f.columnGoal=f.destination.clone().add(vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(frame));f.columnGoalKey=key;f.columnGoalFinal=layout.maxRank===0;f.columnGoalBlocked=false;}
-    if(!f.columnGoalFinal&&leader.position.distanceTo(f.columnGoal)<1.2){const direction=vec(0,0,1).applyQuaternion(frame).normalize();f.columnGoal.addScaledVector(direction,layout.totalDistance/2);f.columnGoalFinal=true;f.columnGoalBlocked=!insideBattlefield(f.columnGoal,MOVEMENT_BOUNDS);}
-    const route=f.columnGoal.clone().sub(leader.position),travel=route.lengthSq()>1e-8?directionalCruise(f,route.normalize()):limits.cruise;const desired=f.safetyStop||f.columnGoalBlocked?0:travel*feedback;f.columnSpeed=approach(f.columnSpeed??0,desired,(desired<(f.columnSpeed??0)?limits.brake:limits.acceleration)*dt);f.referenceArrived=f.columnGoalFinal&&leader.position.distanceTo(f.columnGoal)<.3&&leader.velocity.length()<.5;f.posture=f.safetyStop?'ENGAGING':'MOVING';return;
+function applyEnemyCommand(f, cmd) {
+  const target = cmd.target ? worldToNearestGrid(cmd.target) : null,
+    points =
+      cmd.patrol?.length === 2
+        ? cmd.patrol.map((p) => worldToNearestGrid(p))
+        : null;
+  if (
+    (target && !insideBattlefield(gridToWorld(target))) ||
+    (points && points.some((p) => !insideBattlefield(gridToWorld(p)))) ||
+    (points && pointKey(points[0]) === pointKey(points[1]))
+  )
+    throw Error("AI 목표 좌표가 유효하지 않습니다.");
+  setCombatPolicy(f, cmd.policy);
+  setDefenseAnchor(f, cmd.policy === "POINT_DEFENSE" ? target : null);
+  if (points) {
+    setPatrolRoute(f, points);
+    setMovementPolicy(f, "PATROL");
+  } else {
+    setMovementPolicy(f, "MOVE");
+    setDestination(f, target);
   }
-  const tacticalStop=f.assembly?.phase==='ASSEMBLE'||active&&(e.policy==='LINE'&&e.lineEngaged||e.policy==='BREAKTHROUGH'&&e.breakthrough?.phase==='FORMATION');
-  if(tacticalStop){if(!f.tacticalStopActive){f.tacticalStopActive=true;f.tacticalAnchor=null;f.referenceSettled=false;}if(!f.tacticalAnchor&&f.velocity.length()<=CONFIG.arrivalSpeed){f.tacticalAnchor=f.anchor.clone();f.velocity.set(0,0,0);f.slotVelocityHistory=null;}}
-  else{f.tacticalStopActive=false;f.tacticalAnchor=null;}
-  if(!f.destinationIndex&&!active&&!tacticalStop)f.destination.copy(f.tactics.policy==='LINE'?lineOperation(f).a:f.anchor);const target=tacticalStop?(f.tacticalAnchor??f.anchor):(active?e.target:f.destination),delta=target.clone().sub(f.anchor),distance=delta.length(),fixed=!tacticalStop&&!active&&f.movement.policy==='MOVE',sameTarget=f.referenceTarget&&f.referenceTarget.distanceTo(target)<=.12;
-  if(!sameTarget){f.referenceSettled=false;f.referenceTarget=target.clone();}
-  if(f.referenceSettled&&distance>.12)f.referenceSettled=false;
-  const direction=distance>1e-8?delta.clone().normalize():vec();let speed=tacticalStop||f.safetyStop||f.referenceSettled||fixed&&distance<=CONFIG.arrivalDistance?0:Math.min(directionalCruise(f,direction)*feedback,Math.sqrt(2*limits.brake*distance),distance/dt);
+}
+export function prepareEnemyAI(state) {
+  if (!isNewCombatTurn(state)) return null;
+  const turn = state.turnId + 1,
+    memory = (state.enemyAiMemory ??= {
+      lastCommittedTurnId: 0,
+      history: [],
+      opponentPeak: 0,
+    });
+  if (memory.lastCommittedTurnId === turn) return memory.lastDecision;
+  const lastDecision = memory.lastDecision,
+    actual = lastDecision?.startScores
+      ? {
+          scoreDelta:
+            state.scores.ENEMY -
+            state.scores.ALLY -
+            (lastDecision.startScores.ENEMY - lastDecision.startScores.ALLY),
+          expectedScoreDelta:
+            lastDecision.plan?.assessment?.base?.scoreAt30 ?? null,
+          turns: turn - lastDecision.turn,
+        }
+      : null;
+  const planningStarted = performance.now(),
+    profiles = (state.enemyAiProfiles ??= createProfiles(
+      balanceConfig,
+      state.shipSpawnRadii,
+      state.aiWeaponProfiles,
+    )),
+    obs = collectObservation(
+      state,
+      balanceConfig,
+      profiles,
+      turn,
+      BATTLEFIELD,
+      gridToWorld,
+    );
+  obs.movementBounds = MOVEMENT_BOUNDS;
+  memory.opponentPeak = Math.max(memory.opponentPeak, obs.peaks.ALLY);
+  const revealed =
+    state.aiPlanningSession?.turn === turn &&
+    state.aiPlanningSession.phase === "REVEALED";
+  obs.publicJumpNotices = revealed ? (state.publicJumpNotices ?? []) : [];
+  for (const known of memory.publicJumps ?? []) {
+    if (
+      known.turn + 1 !== turn ||
+      obs.fleets.some((f) => f.id === known.fleet.id)
+    )
+      continue;
+    const f = structuredClone(known.fleet);
+    f.ships.forEach((ship) => {
+      ship.active = false;
+    });
+    f.locked = true;
+    f.jump = {
+      phase: "IN_TRANSIT",
+      destination: { ...known.destination },
+      origin: { ...f.position },
+      turnId: known.turn,
+    };
+    obs.fleets.push(f);
+  }
+  memory.publicJumps = (memory.publicJumps ?? []).filter(
+    (j) => j.turn + 1 >= turn,
+  );
+  let plan;
+  try {
+    plan = planEnemy(obs, memory, {
+      allowJump: !revealed,
+      maxPairs: revealed ? 24 : 64,
+    });
+  } catch (error) {
+    console.error("적 지휘 예측 실패", error);
+    plan = {
+      commands: Object.fromEntries(
+        obs.fleets
+          .filter((f) => f.team === "ENEMY" && !f.locked && !f.draft)
+          .map((f) => [
+            f.id,
+            { kind: "HOLD", target: null, policy: f.policy || "COLUMN" },
+          ]),
+      ),
+      error: String(error),
+      jump: null,
+    };
+  }
+  if (!revealed) {
+    for (const jump of plan.jumps ?? (plan.jump ? [plan.jump] : [])) {
+      const fleet = state.fleets.find(
+        (f) => f.id === jump.fleetId && f.team === "ENEMY",
+      );
+      try {
+        if (!fleet) throw Error("도약 함대 없음");
+        declareHyperspace(
+          state,
+          fleet,
+          worldToNearestGrid(jump.target),
+          jump.policy,
+        );
+      } catch (error) {
+        (plan.jumpFailures ??= []).push({
+          fleetId: jump.fleetId,
+          reason: error.message,
+        });
+      }
+    }
+    const declarations = state.fleets.filter(
+      (f) => f.jump?.phase === "DECLARED" && f.jump.turnId === turn,
+    );
+    if (declarations.length) {
+      for (const f of declarations) f.jump.publicLocked = true;
+      state.publicJumpNotices = declarations.map((f) => ({
+        fleetId: f.id,
+        team: f.team,
+        destination: pointForAI(f.jump.destination),
+        policy: f.jump.policy,
+        turn,
+      }));
+      for (const notice of state.publicJumpNotices.filter(
+        (n) => n.team === "ALLY",
+      )) {
+        const fleet = obs.fleets.find(
+          (f) => f.id === notice.fleetId && f.team === "ALLY",
+        );
+        if (fleet) {
+          memory.publicJumps ??= [];
+          memory.publicJumps = memory.publicJumps.filter(
+            (j) => j.fleet.id !== fleet.id,
+          );
+          memory.publicJumps.push({
+            turn,
+            destination: { ...notice.destination },
+            fleet: structuredClone(fleet),
+          });
+        }
+      }
+      state.aiPlanningSession = { turn, phase: "REVEALED", jump: plan.jump };
+      return { turn, awaitResponse: true, plan };
+    }
+  }
+  let investment = null;
+  try {
+    if (plan.assessment) investment = planInvestment(obs, plan);
+  } catch (error) {
+    console.warn("적 구매 예측 실패", error);
+  }
+  const actions = [];
+  if (investment) {
+    let target = state.fleets.find(
+      (f) => f.id === (investment.draftId ?? investment.fleetId),
+    );
+    if (investment.mode === "draft" && !target) {
+      let id;
+      do {
+        id = "ENEMY-F" + state.nextFleetId++;
+      } while (state.fleets.some((f) => f.id === id));
+      target = fleetFactoryForReserve(id, "ENEMY");
+      target.displayName = nextFleetDisplayName(
+        state.displayFleetSerial,
+        "ENEMY",
+      );
+      state.fleets.push(target);
+      invalidateRoster(state, target);
+    }
+    if (target) {
+      investment.actualFleetId = target.id;
+      for (const id of investment.reserveIds ?? []) {
+        const result = assignReserve(state, "ENEMY", id, target.id);
+        actions.push({
+          kind: "assign",
+          id,
+          ok: result.ok,
+          reason: result.reason,
+        });
+      }
+      const purchases =
+        investment.purchases ??
+        Array(investment.count ?? 0).fill(investment.type);
+      for (let i = 0; i < purchases.length; i++) {
+        const result = purchaseShip(
+          state,
+          "ENEMY",
+          purchases[i],
+          "ai:enemy:" + turn + ":" + i,
+        );
+        actions.push({
+          kind: "purchase",
+          type: purchases[i],
+          ok: result.ok,
+          reason: result.reason,
+        });
+        if (result.ok) {
+          const assigned = assignReserve(
+            state,
+            "ENEMY",
+            result.shipId,
+            target.id,
+          );
+          actions.push({
+            kind: "assign",
+            id: result.shipId,
+            ok: assigned.ok,
+            reason: assigned.reason,
+          });
+        }
+      }
+    }
+  }
+  for (const [id, cmd] of Object.entries(plan.commands)) {
+    const f = state.fleets.find((x) => x.id === id && x.team === "ENEMY");
+    if (
+      !f ||
+      f.emptyDraft ||
+      (f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase)) ||
+      cmd.kind === "KEEP"
+    )
+      continue;
+    if (investment?.mode === "reinforce" && investment.fleetId === id) {
+      actions.push({
+        kind: "command",
+        fleet: id,
+        ok: true,
+        reason: "증원 배치 후 적용 대기",
+      });
+      continue;
+    }
+    try {
+      applyEnemyCommand(f, cmd);
+      actions.push({
+        kind: "command",
+        fleet: id,
+        operation: cmd.kind,
+        zone: cmd.zone,
+        ok: true,
+      });
+    } catch (error) {
+      actions.push({
+        kind: "command",
+        fleet: id,
+        ok: false,
+        reason: error.message,
+      });
+    }
+  }
 
-  const desired=direction.clone().multiplyScalar(speed),rate=desired.lengthSq()<f.velocity.lengthSq()?limits.brake:limits.acceleration,change=desired.sub(f.velocity);f.velocity.add(change.clampLength(0,rate*dt));f.anchor.addScaledVector(f.velocity,dt);
-  if(fixed&&f.anchor.distanceTo(target)<=CONFIG.arrivalDistance&&f.velocity.length()<=CONFIG.arrivalSpeed){f.anchor.copy(target);f.velocity.set(0,0,0);if(!f.referenceSettled)f.slotVelocityHistory=null;f.referenceSettled=true;}
-  let face=active&&e.face?e.face:distance>.15?direction:vec();if(face&&face.lengthSq()>1e-8){const normalized=face.clone().normalize();if(e.policy==='LINE'&&e.lineEngaged){if(!f.lineFacing||f.lineFacing.angleTo(normalized)>THREE.MathUtils.degToRad(8))f.lineFacing=normalized.clone();face=f.lineFacing;}else f.lineFacing=null;const forward=face.clone().normalize();let up=vec(0,1,0).applyQuaternion(f.rotation);up.addScaledVector(forward,-up.dot(forward));if(up.lengthSq()<1e-8){up=f.lastHorizontal.clone();up.addScaledVector(forward,-up.dot(forward));}if(up.lengthSq()>1e-8)f.rotation.rotateTowards(facing(forward,up.normalize()),alive[0].maneuver.max_yaw_rate*dt);if(Math.hypot(forward.x,forward.z)>1e-5)f.lastHorizontal.set(forward.x,0,forward.z).normalize();}
-  f.referenceArrived=!active&&f.referenceSettled;f.posture=active?'ENGAGING':f.referenceArrived?'IDLE':'MOVING';
+  memory.operationsByFleet ??= {};
+  const previousOperations = structuredClone(memory.operationsByFleet),
+    operationResults = [];
+  for (const f of obs.fleets.filter((f) => f.team === "ENEMY")) {
+    const previous = memory.operationsByFleet[f.id],
+      command = plan.commands[f.id];
+    if (
+      !command ||
+      actions.some((a) => a.kind === "command" && a.fleet === f.id && !a.ok)
+    )
+      continue;
+    const distance = command.target
+        ? Math.hypot(
+            f.position.x - command.target.x,
+            f.position.y - command.target.y,
+            f.position.z - command.target.z,
+          )
+        : 0,
+      zoneId =
+        command.zone ?? (command.kind === "KEEP" ? previous?.zone : null),
+      zone = obs.zones.find((z) => z.id === zoneId),
+      health = f.ships.reduce((n, s) => n + s.hp + s.shield, 0),
+      enemies = obs.fleets
+        .filter((e) => e.team === "ALLY")
+        .reduce((n, e) => n + e.ships.length, 0),
+      same = previous && previous.zone === zoneId && zoneId != null,
+      improved =
+        same &&
+        (distance < previous.distance - 1 ||
+          zone?.progress > previous.progress + 0.05 ||
+          zone?.owner !== previous.owner ||
+          health > previous.health + 1 ||
+          enemies < previous.enemies);
+    const completed =
+        !!previous?.zone &&
+        zone?.id === previous.zone &&
+        zone.owner === "ENEMY" &&
+        ["CAPTURE", "INTERDICT", "DEFEND"].includes(previous.kind),
+      failed =
+        !!previous?.zone && !obs.zones.some((z) => z.id === previous.zone),
+      stalled = !!same && !improved,
+      stallTurns = stalled ? (previous.stallTurns ?? 0) + 1 : 0;
+    if (previous)
+      operationResults.push({
+        fleet: f.id,
+        previous: previous.kind,
+        zone: previous.zone,
+        completed,
+        failed,
+        stalled,
+        progressDistance: previous.target
+          ? previous.distance -
+            Math.hypot(
+              f.position.x - previous.target.x,
+              f.position.y - previous.target.y,
+              f.position.z - previous.target.z,
+            )
+          : null,
+        healthChange: health - previous.health,
+      });
+    memory.operationsByFleet[f.id] = {
+      kind: command.kind === "KEEP" ? (previous?.kind ?? "KEEP") : command.kind,
+      zone: command.zone ?? (command.kind === "KEEP" ? previous?.zone : null),
+      target:
+        command.target ?? (command.kind === "KEEP" ? previous?.target : null),
+      distance,
+      progress: zone?.progress ?? 0,
+      owner: zone?.owner ?? null,
+      health,
+      enemies,
+      stallTurns,
+      completed,
+      failed,
+    };
+  }
+  memory.publicPositions = Object.fromEntries(
+    obs.fleets
+      .filter((f) => f.team === "ALLY")
+      .map((f) => [f.id, { ...f.position }]),
+  );
+  if (state.aiPlanningSession?.turn === turn)
+    state.aiPlanningSession.phase = "COMMITTED";
+  memory.lastCommittedTurnId = turn;
+  memory.lastPublicScores = { ...obs.scores };
+  memory.lastDecision = {
+    turn,
+    operationResults,
+    previousOperations,
+    startScores: { ...obs.scores },
+    actual,
+    observation: {
+      scores: { ...obs.scores },
+      income: obs.publicIncome,
+      unknown: obs.unknown,
+    },
+    plan,
+    investment,
+    actions,
+    planningMs: performance.now() - planningStarted,
+  };
+  memory.history.push(memory.lastDecision);
+  if (memory.history.length > 10) memory.history.shift();
+  if (state.profile) console.info("AI decision", memory.lastDecision);
+  return memory.lastDecision;
+}
+
+export function finalizeEnemyAI(state, deployment) {
+  const decision = state.enemyAiMemory?.lastDecision;
+  if (decision && deployment)
+    decision.deployment = {
+      deployed: deployment.deployed,
+      waiting: deployment.waiting,
+      failures: [...(deployment.failures ?? [])],
+    };
+  const investment = decision?.investment;
+  if (!investment || !investment.actualFleetId) return;
+  if (investment.mode === "reinforce") {
+    const f = state.fleets.find(
+        (f) => f.id === investment.actualFleetId && f.team === "ENEMY",
+      ),
+      failed =
+        decision.actions.some(
+          (a) => (a.kind === "purchase" || a.kind === "assign") && !a.ok,
+        ) ||
+        state.reserves.some(
+          (r) =>
+            r.team === "ENEMY" &&
+            r.fleetId === investment.actualFleetId &&
+            r.status === "ASSIGNED",
+        );
+    if (f && !failed) {
+      try {
+        const cmd = decision.plan.commands[f.id];
+        if (cmd && cmd.kind !== "KEEP") applyEnemyCommand(f, cmd);
+        decision.actions.push({
+          kind: "reinforcement-command",
+          fleet: f.id,
+          ok: true,
+        });
+      } catch (error) {
+        const memory = state.enemyAiMemory,
+          previous = decision.previousOperations?.[f.id];
+        if (previous) memory.operationsByFleet[f.id] = previous;
+        else delete memory.operationsByFleet[f.id];
+        decision.actions.push({
+          kind: "reinforcement-command",
+          fleet: f.id,
+          ok: false,
+          reason: error.message,
+        });
+      }
+    } else {
+      const memory = state.enemyAiMemory,
+        previous = decision.previousOperations?.[investment.actualFleetId];
+      if (previous)
+        memory.operationsByFleet[investment.actualFleetId] = previous;
+      else delete memory.operationsByFleet[investment.actualFleetId];
+      decision.actions.push({
+        kind: "reinforcement-command",
+        fleet: investment.actualFleetId,
+        ok: false,
+        reason: "증원 실패: 기존 명령 유지",
+      });
+    }
+    return;
+  }
+  if (investment.mode !== "draft") return;
+  const f = state.fleets.find(
+    (f) => f.id === investment.actualFleetId && f.team === "ENEMY",
+  );
+  if (
+    !f ||
+    f.emptyDraft ||
+    !f.ships.some((s) => s.alive && s.fieldActive !== false)
+  )
+    return;
+  try {
+    setCombatPolicy(f, investment.policy);
+    setMovementPolicy(f, "MOVE");
+    setDestination(
+      f,
+      investment.target ? worldToNearestGrid(investment.target) : null,
+    );
+    decision.actions.push({
+      kind: "deployed-command",
+      fleet: f.id,
+      zone: investment.zone,
+      ok: true,
+    });
+  } catch (error) {
+    decision.actions.push({
+      kind: "deployed-command",
+      fleet: f.id,
+      ok: false,
+      reason: error.message,
+    });
+  }
+}
+export function checkRecovery(state) {
+  if (state.result) return;
+  const can = (team) =>
+    state.scores[team] >= 0 ||
+    state.fleets.some((f) => f.team === team && f.ships.some((s) => s.alive)) ||
+    state.reserves.some(
+      (r) =>
+        r.team === team && (r.status === "OWNED" || r.status === "ASSIGNED"),
+    ) ||
+    state.scores[team] >= ECONOMY_CONFIG.price;
+  const ally = can("ALLY"),
+    enemy = can("ENEMY");
+  if (!ally || !enemy) {
+    state.result = !ally && !enemy ? "DRAW" : ally ? "ALLY" : "ENEMY";
+    state.phase = "RESULT";
+  }
+}
+function facing(forward, up) {
+  const right = up.clone().cross(forward).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(
+      right,
+      forward.clone().cross(right).normalize(),
+      forward,
+    ),
+  );
+}
+function updateOrientation(f, direction, dt) {
+  if (direction.lengthSq() < 1e-10) return;
+  const forward = direction.clone().normalize(),
+    flat = vec(forward.x, 0, forward.z);
+  if (flat.lengthSq() > 1e-8) f.lastHorizontal.copy(flat.normalize());
+  let up = vec(0, 1, 0).applyQuaternion(f.rotation);
+  up.addScaledVector(forward, -up.dot(forward));
+  if (up.lengthSq() < 1e-8) {
+    up = f.lastHorizontal.clone();
+    up.addScaledVector(forward, -up.dot(forward));
+    if (up.lengthSq() < 1e-8) {
+      up = vec(1, 0, 0);
+      up.addScaledVector(forward, -up.dot(forward));
+    }
+  }
+  f.rotation.rotateTowards(
+    facing(forward, up.normalize()),
+    CONFIG.turnRate * dt,
+  );
+}
+export function fleetManeuverLimits(f) {
+  const revision = f.rosterRevision ?? 0;
+  if (f.maneuverLimitsRevision === revision) return f.cachedManeuverLimits;
+  let cruise = Infinity,
+    verticalCruise = Infinity,
+    acceleration = Infinity,
+    verticalAcceleration = Infinity,
+    brake = Infinity,
+    count = 0;
+  const maneuverTypes = new Map();
+  for (const ship of f.ships) {
+    if (!ship.alive) continue;
+    count++;
+    const c = ship.maneuver;
+    const prior = maneuverTypes.get(c);
+    if (prior === undefined || ship.forwardSpeed < prior)
+      maneuverTypes.set(c, ship.forwardSpeed);
+    cruise = Math.min(cruise, ship.forwardSpeed);
+    verticalCruise = Math.min(verticalCruise, c.max_vertical_speed);
+    acceleration = Math.min(acceleration, c.forward_acceleration);
+    verticalAcceleration = Math.min(
+      verticalAcceleration,
+      c.vertical_acceleration,
+    );
+    brake = Math.min(
+      brake,
+      c.normal_brake_deceleration ?? c.brake_deceleration,
+    );
+  }
+  f.maneuverLimitsRevision = revision;
+  return (f.cachedManeuverLimits = count
+    ? {
+        cruise: 0.8 * cruise,
+        verticalCruise: 0.8 * verticalCruise,
+        acceleration: 0.8 * acceleration,
+        verticalAcceleration: 0.8 * verticalAcceleration,
+        brake,
+        maneuverTypes,
+      }
+    : null);
+}
+function directionalCruise(f, direction) {
+  const h = Math.hypot(direction.x, direction.z),
+    y = direction.y;
+  if (h < 0.01) return f.motionLimits.verticalCruise;
+  let limit = Infinity;
+  for (const [maneuver, speed] of f.motionLimits.maneuverTypes) {
+    const pitch =
+        maneuver.max_pitch_radians ??
+        THREE.MathUtils.degToRad(maneuver.max_pitch_angle),
+      theta = THREE.MathUtils.clamp(Math.atan2(y, h), -pitch, pitch),
+      forwardFactor = h / Math.cos(theta),
+      verticalFactor = Math.abs(y - h * Math.tan(theta));
+    let allowed = Math.min(speed, speed / forwardFactor);
+    if (verticalFactor > 1e-8)
+      allowed = Math.min(allowed, maneuver.max_vertical_speed / verticalFactor);
+    limit = Math.min(limit, allowed);
+  }
+  return 0.8 * limit;
+}
+function moveAnchor(f, dt) {
+  const alive = f.ships.filter((s) => s.alive),
+    limits = fleetManeuverLimits(f);
+  f.motionLimits = limits;
+  if (!limits) {
+    f.velocity.set(0, 0, 0);
+    f.referenceArrived = false;
+    return;
+  }
+  const e = f.encounter,
+    active = e.active;
+  if (f.jump?.phase === "CHARGING") {
+    f.velocity.set(0, 0, 0);
+    f.columnSpeed = 0;
+    f.referenceArrived = true;
+    return;
+  }
+  if (!active) advancePatrol(f);
+  f.previousAnchor = f.anchor.clone();
+  const lag = f.motionSlotError ?? 0,
+    gap =
+      SPACING_LEVELS[f.spacingLevels.z] *
+      (f.tactics.policy === "COLUMN" ? columnLayout(f).scale : 1),
+    requestedFeedback =
+      lag > gap * 2 ? THREE.MathUtils.clamp((gap * 2) / lag, 0.5, 1) : 1;
+  f.motionProgressFactor = approach(
+    f.motionProgressFactor ?? 1,
+    requestedFeedback,
+    dt,
+  );
+  const feedback = f.motionProgressFactor;
+  if (f.tactics.policy === "COLUMN") {
+    const layout = columnLayout(f),
+      leader = columnLeader(f);
+    if (!leader) {
+      f.velocity.set(0, 0, 0);
+      f.columnSpeed = 0;
+      f.motionLimits = null;
+      f.encounter.reason = "동일 함종 선두 승계 함선이 없습니다.";
+      return;
+    }
+    const offset = layout.byId.get(leader.id),
+      frame = f.columnPath?.frame ?? f.rotation,
+      loop = columnPatrolLoop(f, leader, layout);
+    advanceColumnLoop(f, leader, loop);
+    if (loop && !loop.valid) {
+      f.columnSpeed = 0;
+      f.columnGoalBlocked = true;
+      return;
+    }
+    if (loop?.valid) {
+      f.columnGoal = loop.points[loop.index].clone();
+      f.columnGoalFinal = true;
+      f.columnGoalBlocked = false;
+      const direction = f.columnGoal.clone().sub(leader.position),
+        speed =
+          direction.lengthSq() > 1e-8
+            ? directionalCruise(f, direction.normalize())
+            : limits.cruise,
+        desired = f.safetyStop ? 0 : speed * feedback;
+      f.columnSpeed = approach(
+        f.columnSpeed ?? 0,
+        desired,
+        (desired < (f.columnSpeed ?? 0) ? limits.brake : limits.acceleration) *
+          dt,
+      );
+      f.referenceArrived = false;
+      return;
+    }
+    if (!f.destinationIndex) {
+      f.columnGoal = leader.position.clone();
+      f.columnGoalFinal = true;
+      f.columnSpeed = approach(f.columnSpeed ?? 0, 0, limits.brake * dt);
+      f.referenceArrived = false;
+      f.posture = "IDLE";
+      return;
+    }
+    const key = [
+      pointKey(f.destinationIndex),
+      f.movement.policy,
+      layout.key,
+    ].join(":");
+    if (!f.columnGoal || f.columnGoalKey !== key) {
+      f.columnGoal = f.destination
+        .clone()
+        .add(
+          vec(
+            offset.x * layout.scale,
+            offset.y * layout.scale,
+            0,
+          ).applyQuaternion(frame),
+        );
+      f.columnGoalKey = key;
+      f.columnGoalFinal = layout.maxRank === 0;
+      f.columnGoalBlocked = false;
+    }
+    if (!f.columnGoalFinal && leader.position.distanceTo(f.columnGoal) < 1.2) {
+      const direction = vec(0, 0, 1).applyQuaternion(frame).normalize();
+      f.columnGoal.addScaledVector(direction, layout.totalDistance / 2);
+      f.columnGoalFinal = true;
+      f.columnGoalBlocked = !insideBattlefield(f.columnGoal, MOVEMENT_BOUNDS);
+    }
+    const route = f.columnGoal.clone().sub(leader.position),
+      travel =
+        route.lengthSq() > 1e-8
+          ? directionalCruise(f, route.normalize())
+          : limits.cruise;
+    const desired = f.safetyStop || f.columnGoalBlocked ? 0 : travel * feedback;
+    f.columnSpeed = approach(
+      f.columnSpeed ?? 0,
+      desired,
+      (desired < (f.columnSpeed ?? 0) ? limits.brake : limits.acceleration) *
+        dt,
+    );
+    f.referenceArrived =
+      f.columnGoalFinal &&
+      leader.position.distanceTo(f.columnGoal) < 0.3 &&
+      leader.velocity.length() < 0.5;
+    f.posture = f.safetyStop ? "ENGAGING" : "MOVING";
+    return;
+  }
+  const tacticalStop =
+    f.assembly?.phase === "ASSEMBLE" ||
+    (active &&
+      ((e.policy === "LINE" && e.lineEngaged) ||
+        (e.policy === "BREAKTHROUGH" &&
+          e.breakthrough?.phase === "FORMATION")));
+  if (tacticalStop) {
+    if (!f.tacticalStopActive) {
+      f.tacticalStopActive = true;
+      f.tacticalAnchor = null;
+      f.referenceSettled = false;
+    }
+    if (!f.tacticalAnchor && f.velocity.length() <= CONFIG.arrivalSpeed) {
+      f.tacticalAnchor = f.anchor.clone();
+      f.velocity.set(0, 0, 0);
+      f.slotVelocityHistory = null;
+    }
+  } else {
+    f.tacticalStopActive = false;
+    f.tacticalAnchor = null;
+  }
+  if (!f.destinationIndex && !active && !tacticalStop)
+    f.destination.copy(
+      f.tactics.policy === "LINE" ? lineOperation(f).a : f.anchor,
+    );
+  const target = tacticalStop
+      ? (f.tacticalAnchor ?? f.anchor)
+      : active
+        ? e.target
+        : f.destination,
+    delta = target.clone().sub(f.anchor),
+    distance = delta.length(),
+    fixed = !tacticalStop && !active && f.movement.policy === "MOVE",
+    sameTarget =
+      f.referenceTarget && f.referenceTarget.distanceTo(target) <= 0.12;
+  if (!sameTarget) {
+    f.referenceSettled = false;
+    f.referenceTarget = target.clone();
+  }
+  if (f.referenceSettled && distance > 0.12) f.referenceSettled = false;
+  const direction = distance > 1e-8 ? delta.clone().normalize() : vec();
+  let speed =
+    tacticalStop ||
+    f.safetyStop ||
+    f.referenceSettled ||
+    (fixed && distance <= CONFIG.arrivalDistance)
+      ? 0
+      : Math.min(
+          directionalCruise(f, direction) * feedback,
+          Math.sqrt(2 * limits.brake * distance),
+          distance / dt,
+        );
+
+  const desired = direction.clone().multiplyScalar(speed),
+    rate =
+      desired.lengthSq() < f.velocity.lengthSq()
+        ? limits.brake
+        : limits.acceleration,
+    change = desired.sub(f.velocity);
+  f.velocity.add(change.clampLength(0, rate * dt));
+  f.anchor.addScaledVector(f.velocity, dt);
+  if (
+    fixed &&
+    f.anchor.distanceTo(target) <= CONFIG.arrivalDistance &&
+    f.velocity.length() <= CONFIG.arrivalSpeed
+  ) {
+    f.anchor.copy(target);
+    f.velocity.set(0, 0, 0);
+    if (!f.referenceSettled) f.slotVelocityHistory = null;
+    f.referenceSettled = true;
+  }
+  let face = active && e.face ? e.face : distance > 0.15 ? direction : vec();
+  if (face && face.lengthSq() > 1e-8) {
+    const normalized = face.clone().normalize();
+    if (e.policy === "LINE" && e.lineEngaged) {
+      if (
+        !f.lineFacing ||
+        f.lineFacing.angleTo(normalized) > THREE.MathUtils.degToRad(8)
+      )
+        f.lineFacing = normalized.clone();
+      face = f.lineFacing;
+    } else f.lineFacing = null;
+    const forward = face.clone().normalize();
+    let up = vec(0, 1, 0).applyQuaternion(f.rotation);
+    up.addScaledVector(forward, -up.dot(forward));
+    if (up.lengthSq() < 1e-8) {
+      up = f.lastHorizontal.clone();
+      up.addScaledVector(forward, -up.dot(forward));
+    }
+    if (up.lengthSq() > 1e-8)
+      f.rotation.rotateTowards(
+        facing(forward, up.normalize()),
+        alive[0].maneuver.max_yaw_rate * dt,
+      );
+    if (Math.hypot(forward.x, forward.z) > 1e-5)
+      f.lastHorizontal.set(forward.x, 0, forward.z).normalize();
+  }
+  f.referenceArrived = !active && f.referenceSettled;
+  f.posture = active ? "ENGAGING" : f.referenceArrived ? "IDLE" : "MOVING";
 }
 // Data-only target scoring; reserved damage is a per-fleet planning estimate, never HP mutation.
-export function chooseCombatTarget(candidates,previousId,reservedDamage,shotDamage,range=45){
-  let best=null,bestScore=Infinity;for(const item of candidates){const enemy=item.enemy;if(!enemy?.alive||!Number.isFinite(enemy.hp)||enemy.hp<=0||!Number.isFinite(item.distance))continue;
-    const reserved=reservedDamage.get(enemy.id)||0,overkill=Math.max(0,(reserved+shotDamage-enemy.hp)/enemy.hp);
-    const score=item.distance/(range*range)+overkill*.6-(enemy.id===previousId?.08:0);
-    if(score<bestScore-1e-9||(Math.abs(score-bestScore)<=1e-9&&(!best||enemy.id.localeCompare(best.id)<0))){best=enemy;bestScore=score;}
-  }return best;
+export function chooseCombatTarget(
+  candidates,
+  previousId,
+  reservedDamage,
+  shotDamage,
+  range = 45,
+) {
+  let best = null,
+    bestScore = Infinity;
+  for (const item of candidates) {
+    const enemy = item.enemy;
+    if (
+      !enemy?.alive ||
+      !Number.isFinite(enemy.hp) ||
+      enemy.hp <= 0 ||
+      !Number.isFinite(item.distance)
+    )
+      continue;
+    const reserved = reservedDamage.get(enemy.id) || 0,
+      overkill = Math.max(0, (reserved + shotDamage - enemy.hp) / enemy.hp);
+    const score =
+      item.distance / (range * range) +
+      overkill * 0.6 -
+      (enemy.id === previousId ? 0.08 : 0);
+    if (
+      score < bestScore - 1e-9 ||
+      (Math.abs(score - bestScore) <= 1e-9 &&
+        (!best || enemy.id.localeCompare(best.id) < 0))
+    ) {
+      best = enemy;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 // Spatial index implementation is shared with combat queries.
 
-const {makeBreakthroughPlan,updateBreakthrough,updateEncounters,COLUMN_STOP_CONFIG,updateSafety,updateLineOffsets,updateBreakthroughEvasion}=createTactics({vec,axes,CONFIG,ENCOUNTER_CONFIG,BATTLEFIELD:MOVEMENT_BOUNDS,ShipSpatialIndex,insideBattlefield:p=>insideBattlefield(p,MOVEMENT_BOUNDS),effectiveSpacing,facing,rawSlots,fleetManeuverLimits,validPoint,chooseDefenseRotation,slots,resetEncounter,assignSlots,rawSlotsInOrder,segmentSphere,SPACING_LEVELS,lineOperation,lineDistanceSq,lineLimit,getBalance:()=>balanceConfig});
-export {makeBreakthroughPlan,updateBreakthrough,COLUMN_STOP_CONFIG,updateBreakthroughEvasion};
-const {updateAimTargets,aimFromBase,planCombatMoves,updateAimProgress,updateCombatMoveProgress}=createCombatManeuver({CONFIG,ENCOUNTER_CONFIG,vec,getRoster,lineOperation,lineDistanceSq,getBalance:()=>balanceConfig});
-export {aimFromBase};
+const {
+  makeBreakthroughPlan,
+  updateBreakthrough,
+  updateEncounters,
+  COLUMN_STOP_CONFIG,
+  updateSafety,
+  updateLineOffsets,
+  updateBreakthroughEvasion,
+} = createTactics({
+  vec,
+  axes,
+  CONFIG,
+  ENCOUNTER_CONFIG,
+  BATTLEFIELD: MOVEMENT_BOUNDS,
+  ShipSpatialIndex,
+  insideBattlefield: (p) => insideBattlefield(p, MOVEMENT_BOUNDS),
+  effectiveSpacing,
+  facing,
+  rawSlots,
+  fleetManeuverLimits,
+  validPoint,
+  chooseDefenseRotation,
+  slots,
+  resetEncounter,
+  assignSlots,
+  rawSlotsInOrder,
+  segmentSphere,
+  SPACING_LEVELS,
+  lineOperation,
+  lineDistanceSq,
+  lineLimit,
+  getBalance: () => balanceConfig,
+});
+export {
+  makeBreakthroughPlan,
+  updateBreakthrough,
+  COLUMN_STOP_CONFIG,
+  updateBreakthroughEvasion,
+};
+const {
+  updateAimTargets,
+  aimFromBase,
+  planCombatMoves,
+  updateAimProgress,
+  updateCombatMoveProgress,
+} = createCombatManeuver({
+  CONFIG,
+  ENCOUNTER_CONFIG,
+  vec,
+  getRoster,
+  lineOperation,
+  lineDistanceSq,
+  getBalance: () => balanceConfig,
+});
+export { aimFromBase };
 
-const {resolveShipCollisions}=createMovementCollision({vec,segmentSphere});
-export {resolveShipCollisions};
-const {COOPERATION,updateCooperation,updateRecovery}=createCooperation({vec,axes,BATTLEFIELD:MOVEMENT_BOUNDS,CONFIG,segmentSphere,pointKey,getRoster});
-export {updateCooperation};
-function addProfile(state,key,start){if(start!==null)state.profile.ms[key]=(state.profile.ms[key]||0)+(performance.now()-start);}
-const {combatTick,allocateVisualDamage}=createCombatResolution({ShipSpatialIndex,findFirstContact,findFirstCompoundContact,addProfile,invalidateAliveChange,SCORE_CONFIG,scoreZones,updateZones});
-export {allocateVisualDamage};
-export function step(state,dt=CONFIG.dt){
-  if(state.phase!=='RUNNING')return;
-  advanceFleetJumps(state);const all=getRoster(state).liveShips,snapshot=state.positionSnapshot??=new Map();for(const ship of all){let point=snapshot.get(ship.id);if(!point)snapshot.set(ship.id,point=vec());point.copy(ship.position);}for(const id of snapshot.keys())if(!state.roster.shipById.get(id)?.alive)snapshot.delete(id);
-  const profileStart=state.profile?performance.now():null;
-  const movementIndex=state.movementIndex?state.movementIndex.rebuild(all,snapshot):(state.movementIndex=new ShipSpatialIndex(all,snapshot));movementIndex.rosterVersion=state.rosterVersion??0;movementIndex.columnMaxSpeed=Math.max(CONFIG.shipSpeed,...all.map(s=>Math.max(s.velocity.length(),(s.forwardSpeed??CONFIG.shipSpeed))));addProfile(state,'movementIndex',profileStart);
-  for(const f of state.fleets){if(!f.ships.some(s=>s.alive&&s.fieldActive!==false))continue;if(f.tactics.policy!=='BREAKTHROUGH'){f.assembly=null;continue;}const revision=f.formationRevision??0;if(f.assembly?.formationRevision!==revision||f.assembly?.tacticRevision!==f.tactics.revision){f.assembly={formationRevision:revision,tacticRevision:f.tactics.revision,phase:'ASSEMBLE',readyTime:0};f.tacticalStopActive=false;f.tacticalAnchor=null;f.slotVelocityHistory=null;}}
-  for(const fleet of state.fleets)beginSlotRead(fleet);
-  const encounterStart=state.profile?performance.now():null;updateEncounters(state,dt,movementIndex);addProfile(state,'encounters',encounterStart);
-  const evasionStart=state.profile?performance.now():null;updateBreakthroughEvasion(state,movementIndex,snapshot);addProfile(state,'evasion',evasionStart);
-  const aimSearchStart=state.profile?performance.now():null;updateAimTargets(state,movementIndex,snapshot);addProfile(state,'aimSearch',aimSearchStart);
-  for(const fleet of state.fleets)beginSlotRead(fleet);
-  const safetyStart=state.profile?performance.now():null;updateSafety(state,movementIndex,snapshot,dt);addProfile(state,'safety',safetyStart);
-  for(const fleet of state.fleets)beginSlotRead(fleet);
-  for(const f of state.fleets){if(f.jump&&['IN_TRANSIT','ARRIVING','ARRIVAL_PENDING','ACTIVATION_PENDING','RETURN_PENDING','RETURN_WAIT'].includes(f.jump.phase)){f.preparedMovement=null;continue;}f.motionTime=(f.motionTime||0)+dt;moveAnchor(f,dt);if(!f.motionLimits){f.preparedMovement=null;continue;}if(f.tactics.policy!=='COLUMN')updateColumnPath(f,false);const lineStart=state.profile?performance.now():null;updateLineOffsets(f,state,movementIndex,snapshot);addProfile(state,'lineOffsets',lineStart);const points=f.tactics.policy==='COLUMN'&&f.jump?.phase!=='CHARGING'?constrainedColumnSlots(f):slots(f);const aliveIndices=f.ships.map((ship,i)=>ship.alive?i:-1).filter(i=>i>=0);f.motionSlotError=Math.max(0,...aliveIndices.filter(i=>f.tactics.policy!=='COLUMN'||f.ships[i].id!==f.columnLeaderId).map(i=>f.ships[i].position.distanceTo(f.ships[i].motionOwner==='COMBAT'&&f.ships[i].combatMove?f.ships[i].combatMove.goal:points[i])));
-    const basePoints=f.tactics.policy==='LINE'&&f.encounter.active&&f.encounter.lineOffsets?.size?points.map((point,i)=>{const offset=f.encounter.lineOffsets.get(f.ships[i].id);return offset?point.clone().sub(offset):point;}):points;const slotVelocities=formationSlotVelocities(f,basePoints,dt);f.slotReferenceVelocities=slotVelocities;
-    f.preparedMovement={points,aliveIndices,slotVelocities};f.ships.forEach((ship,i)=>{if(!ship.alive)return;const pathAuthority=f.tactics.policy==='COLUMN'&&f.jump?.phase!=='CHARGING'&&ship.id===f.columnLeaderId,mustProgress=pathAuthority&&!!f.destinationIndex&&!f.referenceArrived&&!f.safetyStop;Object.assign(ship.baseIntent??={}, {reference:pathAuthority?ship.position:points[i],pathAuthority,mustProgress,mustAssemble:f.assembly?.phase==='ASSEMBLE'||f.jump?.phase==='CHARGING',mainTravel:ship.propulsionMode==='MAIN'&&(ship.position.distanceToSquared(points[i])>16||slotVelocities[i].lengthSq()>(ship.maneuver?.max_auxiliary_speed??ship.forwardSpeed*.3)**2),mustFace:f.encounter?.breakthrough?.phase==='FORMATION'&&f.assembly?.phase==='READY',safety:f.tactics.policy==='COLUMN'&&(f.safetyStop||f.columnGoalBlocked)&&f.columnMode!=='HOLD'||f.tactics.policy==='LINE'&&f.safetyStop&&!f.encounter.lineEngaged,pathReturning:pathAuthority&&!!f.columnPath?.returning,pathFolded:f.tactics.policy==='COLUMN'&&!!f.columnFoldedIds?.has(ship.id)});(ship.normalTarget??=vec()).copy(points[i]);});
-    if(slotVelocities){const tracked=aliveIndices.filter(i=>f.tactics.policy!=='COLUMN'||f.ships[i].id!==f.columnLeaderId);f.formationRatio=tracked.length?tracked.filter(i=>f.ships[i].position.distanceTo(points[i])<=.8&&f.ships[i].velocity.distanceTo(slotVelocities[i])<=.5&&!f.ships[i].yieldState&&!f.columnFoldedIds?.has(f.ships[i].id)).length/tracked.length:1;}
+const { resolveShipCollisions } = createMovementCollision({
+  vec,
+  segmentSphere,
+});
+export { resolveShipCollisions };
+const { COOPERATION, updateCooperation, updateRecovery } = createCooperation({
+  vec,
+  axes,
+  BATTLEFIELD: MOVEMENT_BOUNDS,
+  CONFIG,
+  segmentSphere,
+  pointKey,
+  getRoster,
+});
+export { updateCooperation };
+function addProfile(state, key, start) {
+  if (start !== null)
+    state.profile.ms[key] =
+      (state.profile.ms[key] || 0) + (performance.now() - start);
+}
+export const { combatTick, allocateVisualDamage } = createCombatResolution({
+  ShipSpatialIndex,
+  findFirstContact,
+  findFirstCompoundContact,
+  addProfile,
+  invalidateAliveChange,
+  SCORE_CONFIG,
+  scoreZones,
+  updateZones,
+});
+function finishSimulationTick(state, dt) {
+  state.turnTick = (state.turnTick ?? 0) + 1;
+  state.time += dt;
+  state.remaining = Math.max(0, state.remaining - dt);
+  if (state.phase === "RUNNING" && state.remaining <= 1e-9) {
+    state.enemyPublicSnapshot = capturePublicFleets(state);
+    state.remaining = 0;
+    state.phase = "PREPARATION";
+    state.preparationId++;
   }
-  updateCooperation(state,movementIndex,snapshot,dt);updateRecovery(state,movementIndex,snapshot,dt);planCombatMoves(state,all,movementIndex,snapshot,{battlefield:MOVEMENT_BOUNDS,spacing:CONFIG.spacing,segmentSphere});
-  for(const f of state.fleets){if(!f.preparedMovement||!f.motionLimits)continue;const {points,aliveIndices,slotVelocities}=f.preparedMovement;const breakthrough=f.encounter.breakthrough;if(breakthrough?.phase==='CHARGE'&&f.ships.some(ship=>ship.alive&&(ship.yieldState||ship.recoveryCommand||ship.blockedBy))){breakthrough.phase='FORMATION';breakthrough.readyTime=0;}
-    f.ships.forEach((s,i)=>{
-      if(!s.alive)return;if(s.aimRecoveryPolicy!==f.tactics.policy){s.aimRecoveryPolicy=f.tactics.policy;s.aimRecoveryActive=false;s.aimRecoveryStage=0;s.aimRecoveryTarget=null;s.aimPlannedRevision=undefined;}
-      const {target,recovery,separating,owner}=selectMoveTarget(f,s,points[i],snapshot);const aimTarget=state.roster.liveShipById.get(s.aimTargetId),aimTargetValid=s.jumpState!=='CHARGING'&&!!aimTarget&&state.roster.teamByFleet.get(aimTarget.fleetId)!==f.team&&s.weapons.some(w=>s.position.distanceToSquared(aimTarget.position)<=(w.range??CONFIG.weaponRange)**2);const motion=resolveMotion({f,s,i,slotVelocities,target,recovery,separating,owner,snapshot,dt,vec,choosePropulsion,aimTargetValid});
-      let face=f.jump?.phase==='CHARGING'?jumpFacing(f,s):vec(0,0,1).applyQuaternion(f.rotation);
-      if(f.tactics.policy==='POINT_DEFENSE'&&f.jump?.phase!=='CHARGING'){
-        const radial=points[i].clone().sub(f.anchor);radial.y=0;
-        if(radial.lengthSq()>1e-8)face=radial.normalize();
+}
+function captureMovementSnapshot(state, ships) {
+  const snapshot = (state.positionSnapshot ??= new Map());
+  for (const ship of ships) {
+    let point = snapshot.get(ship.id);
+    if (!point) snapshot.set(ship.id, (point = vec()));
+    point.copy(ship.position);
+  }
+  for (const id of snapshot.keys())
+    if (!state.roster.shipById.get(id)?.alive) snapshot.delete(id);
+  return snapshot;
+}
+
+export function step(state, dt = CONFIG.dt) {
+  if (state.phase !== "RUNNING" || state.simulationPaused) return;
+  // Jump transitions precede the authoritative roster and movement snapshot.
+  advanceFleetJumps(state);
+  const all = getRoster(state).liveShips,
+    snapshot = captureMovementSnapshot(state, all);
+  const profileStart = state.profile ? performance.now() : null;
+  const movementIndex = state.movementIndex
+    ? state.movementIndex.rebuild(all, snapshot)
+    : (state.movementIndex = new ShipSpatialIndex(all, snapshot));
+  movementIndex.rosterVersion = state.rosterVersion ?? 0;
+  movementIndex.columnMaxSpeed = Math.max(
+    CONFIG.shipSpeed,
+    ...all.map((s) =>
+      Math.max(s.velocity.length(), s.forwardSpeed ?? CONFIG.shipSpeed),
+    ),
+  );
+  addProfile(state, "movementIndex", profileStart);
+  for (const f of state.fleets) {
+    if (!f.ships.some((s) => s.alive && s.fieldActive !== false)) continue;
+    if (f.tactics.policy !== "BREAKTHROUGH") {
+      f.assembly = null;
+      continue;
+    }
+    const revision = f.formationRevision ?? 0;
+    if (
+      f.assembly?.formationRevision !== revision ||
+      f.assembly?.tacticRevision !== f.tactics.revision
+    ) {
+      f.assembly = {
+        formationRevision: revision,
+        tacticRevision: f.tactics.revision,
+        phase: "ASSEMBLE",
+        readyTime: 0,
+      };
+      f.tacticalStopActive = false;
+      f.tacticalAnchor = null;
+      f.slotVelocityHistory = null;
+    }
+  }
+  // Encounter and safety stages retain their existing slot-cache boundaries.
+  for (const fleet of state.fleets) beginSlotRead(fleet);
+  const encounterStart = state.profile ? performance.now() : null;
+  updateEncounters(state, dt, movementIndex);
+  addProfile(state, "encounters", encounterStart);
+  const evasionStart = state.profile ? performance.now() : null;
+  updateBreakthroughEvasion(state, movementIndex, snapshot);
+  addProfile(state, "evasion", evasionStart);
+  const aimSearchStart = state.profile ? performance.now() : null;
+  updateAimTargets(state, movementIndex, snapshot);
+  addProfile(state, "aimSearch", aimSearchStart);
+  for (const fleet of state.fleets) beginSlotRead(fleet);
+  const safetyStart = state.profile ? performance.now() : null;
+  updateSafety(state, movementIndex, snapshot, dt);
+  addProfile(state, "safety", safetyStart);
+  for (const fleet of state.fleets) beginSlotRead(fleet);
+  for (const f of state.fleets) {
+    if (
+      f.jump &&
+      [
+        "IN_TRANSIT",
+        "ARRIVING",
+        "ARRIVAL_PENDING",
+        "ACTIVATION_PENDING",
+        "RETURN_PENDING",
+        "RETURN_WAIT",
+      ].includes(f.jump.phase)
+    ) {
+      f.preparedMovement = null;
+      continue;
+    }
+    f.motionTime = (f.motionTime || 0) + dt;
+    moveAnchor(f, dt);
+    if (!f.motionLimits) {
+      f.preparedMovement = null;
+      continue;
+    }
+    if (f.tactics.policy !== "COLUMN") updateColumnPath(f, false);
+    const lineStart = state.profile ? performance.now() : null;
+    updateLineOffsets(f, state, movementIndex, snapshot);
+    addProfile(state, "lineOffsets", lineStart);
+    const points =
+      f.tactics.policy === "COLUMN" && f.jump?.phase !== "CHARGING"
+        ? constrainedColumnSlots(f)
+        : slots(f);
+    const aliveIndices = f.ships
+      .map((ship, i) => (ship.alive ? i : -1))
+      .filter((i) => i >= 0);
+    f.motionSlotError = Math.max(
+      0,
+      ...aliveIndices
+        .filter(
+          (i) =>
+            f.tactics.policy !== "COLUMN" || f.ships[i].id !== f.columnLeaderId,
+        )
+        .map((i) =>
+          f.ships[i].position.distanceTo(
+            f.ships[i].motionOwner === "COMBAT" && f.ships[i].combatMove
+              ? f.ships[i].combatMove.goal
+              : points[i],
+          ),
+        ),
+    );
+    const basePoints =
+      f.tactics.policy === "LINE" &&
+      f.encounter.active &&
+      f.encounter.lineOffsets?.size
+        ? points.map((point, i) => {
+            const offset = f.encounter.lineOffsets.get(f.ships[i].id);
+            return offset ? point.clone().sub(offset) : point;
+          })
+        : points;
+    const slotVelocities = formationSlotVelocities(f, basePoints, dt);
+    f.slotReferenceVelocities = slotVelocities;
+    f.preparedMovement = { points, aliveIndices, slotVelocities };
+    f.ships.forEach((ship, i) => {
+      if (!ship.alive) return;
+      const pathAuthority =
+          f.tactics.policy === "COLUMN" &&
+          f.jump?.phase !== "CHARGING" &&
+          ship.id === f.columnLeaderId,
+        mustProgress =
+          pathAuthority &&
+          !!f.destinationIndex &&
+          !f.referenceArrived &&
+          !f.safetyStop;
+      Object.assign((ship.baseIntent ??= {}), {
+        reference: pathAuthority ? ship.position : points[i],
+        pathAuthority,
+        mustProgress,
+        mustAssemble:
+          f.assembly?.phase === "ASSEMBLE" || f.jump?.phase === "CHARGING",
+        mainTravel:
+          ship.propulsionMode === "MAIN" &&
+          (ship.position.distanceToSquared(points[i]) > 16 ||
+            slotVelocities[i].lengthSq() >
+              (ship.maneuver?.max_auxiliary_speed ?? ship.forwardSpeed * 0.3) **
+                2),
+        mustFace:
+          f.encounter?.breakthrough?.phase === "FORMATION" &&
+          f.assembly?.phase === "READY",
+        safety:
+          (f.tactics.policy === "COLUMN" &&
+            (f.safetyStop || f.columnGoalBlocked) &&
+            f.columnMode !== "HOLD") ||
+          (f.tactics.policy === "LINE" &&
+            f.safetyStop &&
+            !f.encounter.lineEngaged),
+        pathReturning: pathAuthority && !!f.columnPath?.returning,
+        pathFolded:
+          f.tactics.policy === "COLUMN" && !!f.columnFoldedIds?.has(ship.id),
+      });
+      (ship.normalTarget ??= vec()).copy(points[i]);
+    });
+    if (slotVelocities) {
+      const tracked = aliveIndices.filter(
+        (i) =>
+          f.tactics.policy !== "COLUMN" || f.ships[i].id !== f.columnLeaderId,
+      );
+      f.formationRatio = tracked.length
+        ? tracked.filter(
+            (i) =>
+              f.ships[i].position.distanceTo(points[i]) <= 0.8 &&
+              f.ships[i].velocity.distanceTo(slotVelocities[i]) <= 0.5 &&
+              !f.ships[i].yieldState &&
+              !f.columnFoldedIds?.has(f.ships[i].id),
+          ).length / tracked.length
+        : 1;
+    }
+  }
+  // Resolve intents before integrating individual ship motion.
+  updateCooperation(state, movementIndex, snapshot, dt);
+  updateRecovery(state, movementIndex, snapshot, dt);
+  planCombatMoves(state, all, movementIndex, snapshot, {
+    battlefield: MOVEMENT_BOUNDS,
+    spacing: CONFIG.spacing,
+    segmentSphere,
+  });
+  for (const f of state.fleets) {
+    if (!f.preparedMovement || !f.motionLimits) continue;
+    const { points, aliveIndices, slotVelocities } = f.preparedMovement;
+    const breakthrough = f.encounter.breakthrough;
+    if (
+      breakthrough?.phase === "CHARGE" &&
+      f.ships.some(
+        (ship) =>
+          ship.alive &&
+          (ship.yieldState || ship.recoveryCommand || ship.blockedBy),
+      )
+    ) {
+      breakthrough.phase = "FORMATION";
+      breakthrough.readyTime = 0;
+    }
+    f.ships.forEach((s, i) => {
+      if (!s.alive) return;
+      if (s.aimRecoveryPolicy !== f.tactics.policy) {
+        s.aimRecoveryPolicy = f.tactics.policy;
+        s.aimRecoveryActive = false;
+        s.aimRecoveryStage = 0;
+        s.aimRecoveryTarget = null;
+        s.aimPlannedRevision = undefined;
       }
-      let up=vec(0,1,0);if(Math.abs(face.clone().normalize().dot(up))>.999)up=vec(1,0,0);
-      const base=facing(face.clone().normalize(),up),aimStart=state.profile?performance.now():null,aimRotation=s.aimPermitted?aimFromBase(s,base,snapshot.get(s.id),true,Math.PI):null;updateAimProgress(s,aimRotation,state.time);addProfile(state,'aimPlan',aimStart);
-    executeMotion({s,target,face,aimRotation,snapshot,dt,steerShip,motion});
-      s.position.clamp(vec(MOVEMENT_BOUNDS.min.x,MOVEMENT_BOUNDS.min.y,MOVEMENT_BOUNDS.min.z),vec(MOVEMENT_BOUNDS.max.x,MOVEMENT_BOUNDS.max.y,MOVEMENT_BOUNDS.max.z));
+      const { target, recovery, separating, owner } = selectMoveTarget(
+        f,
+        s,
+        points[i],
+        snapshot,
+      );
+      const aimTarget = state.roster.liveShipById.get(s.aimTargetId),
+        aimTargetValid =
+          s.jumpState !== "CHARGING" &&
+          !!aimTarget &&
+          state.roster.teamByFleet.get(aimTarget.fleetId) !== f.team &&
+          s.weapons.some(
+            (w) =>
+              s.position.distanceToSquared(aimTarget.position) <=
+              (w.range ?? CONFIG.weaponRange) ** 2,
+          );
+      const motion = resolveMotion({
+        f,
+        s,
+        i,
+        slotVelocities,
+        target,
+        recovery,
+        separating,
+        owner,
+        snapshot,
+        dt,
+        vec,
+        choosePropulsion,
+        aimTargetValid,
+      });
+      let face =
+        f.jump?.phase === "CHARGING"
+          ? jumpFacing(f, s)
+          : vec(0, 0, 1).applyQuaternion(f.rotation);
+      if (
+        f.tactics.policy === "POINT_DEFENSE" &&
+        f.jump?.phase !== "CHARGING"
+      ) {
+        const radial = points[i].clone().sub(f.anchor);
+        radial.y = 0;
+        if (radial.lengthSq() > 1e-8) face = radial.normalize();
+      }
+      let up = vec(0, 1, 0);
+      if (Math.abs(face.clone().normalize().dot(up)) > 0.999) up = vec(1, 0, 0);
+      const base = facing(face.clone().normalize(), up),
+        aimStart = state.profile ? performance.now() : null,
+        aimRotation = s.aimPermitted
+          ? aimFromBase(s, base, snapshot.get(s.id), true, Math.PI)
+          : null;
+      updateAimProgress(s, aimRotation, state.time);
+      addProfile(state, "aimPlan", aimStart);
+      executeMotion({
+        s,
+        target,
+        face,
+        aimRotation,
+        snapshot,
+        dt,
+        steerShip,
+        motion,
+      });
+      s.position.clamp(
+        vec(
+          MOVEMENT_BOUNDS.min.x,
+          MOVEMENT_BOUNDS.min.y,
+          MOVEMENT_BOUNDS.min.z,
+        ),
+        vec(
+          MOVEMENT_BOUNDS.max.x,
+          MOVEMENT_BOUNDS.max.y,
+          MOVEMENT_BOUNDS.max.z,
+        ),
+      );
     });
   }
-  const collisionStart=state.profile?performance.now():null,priority=new Map(state.fleets.flatMap(f=>f.ships.map((s,i)=>{const slot=f.tactics.policy==='COLUMN'?columnLayout(f).byId.get(s.id):null;return [s.id,{group:slot?slot.ix+','+slot.iy:s.id,rank:slot?slot.rank:i}];})));resolveShipCollisions(all,movementIndex,snapshot,priority,state.roster.orderedLiveShips);addProfile(state,'movementCollision',collisionStart);
-  for(const ship of all)updateCombatMoveProgress(ship,state.time,dt);
-  for(const f of state.fleets){
-    beginSlotRead(f);if(f.jump&&['IN_TRANSIT','ARRIVING','RETURN_PENDING','RETURN_WAIT'].includes(f.jump.phase))continue;if(f.tactics.policy==='COLUMN'&&f.jump?.phase!=='CHARGING'){updateColumnPath(f);const path=f.columnPath,leader=columnLeader(f);if(path?.points.length&&leader){const layout=columnLayout(f),sample=sampleColumnPath(path,layout.totalDistance/2),previous=f.anchor.clone();f.anchor.copy(sample.position);f.velocity.copy(f.anchor).sub(previous).divideScalar(dt);f.rotation.copy(sample.frame);f.referenceArrived=leader.motionOwner==='BASE'&&!!f.columnGoal&&leader.position.distanceTo(f.columnGoal)<.3&&leader.velocity.length()<.5&&f.anchor.distanceTo(f.destination)<.8;}}
-    if(f.tactics.policy==='COLUMN'&&f.safetyStop&&f.columnMode==='BRAKE'&&f.velocity.length()<=.1&&f.ships.filter(s=>s.alive).every(s=>s.velocity.length()<=.1))f.columnMode='HOLD';
-    const goals=f.tactics.policy==='COLUMN'?slots(f,true):(f.preparedMovement?.points??slots(f)),alive=f.ships.map((s,i)=>({s,i})).filter(({s})=>s.alive);if(f.assembly?.phase==='ASSEMBLE'){const tolerance=Math.max(.8,.25*effectiveSpacing(f.spacingLevels.x,'BREAKTHROUGH')*(f.formationAssignment?.scale??1)),ready=!!f.tacticalAnchor&&alive.length>0&&alive.every(({s,i})=>s.position.distanceTo(goals[i])<=tolerance&&s.velocity.distanceTo(f.slotReferenceVelocities[i])<=.5&&!s.yieldState&&!s.blockedBy&&!s.recoveryCommand);f.assembly.readyTime=ready?f.assembly.readyTime+dt:0;if(f.assembly.readyTime>=.3){f.assembly.phase='READY';f.tacticalStopActive=false;f.tacticalAnchor=null;f.slotVelocityHistory=null;}}const settled=f.referenceArrived&&f.movement.policy==='MOVE'&&alive.length>0&&alive.every(({s,i})=>s.position.distanceTo(goals[i])<=.8&&s.velocity.length()<=.5);
-    f.formationSettleTime=settled?(f.formationSettleTime||0)+dt:0;f.arrived=settled&&f.formationSettleTime>=.5;
+  // Collision resolution and formation settlement follow motion integration.
+  const collisionStart = state.profile ? performance.now() : null,
+    priority = new Map(
+      state.fleets.flatMap((f) =>
+        f.ships.map((s, i) => {
+          const slot =
+            f.tactics.policy === "COLUMN"
+              ? columnLayout(f).byId.get(s.id)
+              : null;
+          return [
+            s.id,
+            {
+              group: slot ? slot.ix + "," + slot.iy : s.id,
+              rank: slot ? slot.rank : i,
+            },
+          ];
+        }),
+      ),
+    );
+  resolveShipCollisions(
+    all,
+    movementIndex,
+    snapshot,
+    priority,
+    state.roster.orderedLiveShips,
+  );
+  addProfile(state, "movementCollision", collisionStart);
+  for (const ship of all) updateCombatMoveProgress(ship, state.time, dt);
+  for (const f of state.fleets) {
+    beginSlotRead(f);
+    if (
+      f.jump &&
+      ["IN_TRANSIT", "ARRIVING", "RETURN_PENDING", "RETURN_WAIT"].includes(
+        f.jump.phase,
+      )
+    )
+      continue;
+    if (f.tactics.policy === "COLUMN" && f.jump?.phase !== "CHARGING") {
+      updateColumnPath(f);
+      const path = f.columnPath,
+        leader = columnLeader(f);
+      if (path?.points.length && leader) {
+        const layout = columnLayout(f),
+          sample = sampleColumnPath(path, layout.totalDistance / 2),
+          previous = f.anchor.clone();
+        f.anchor.copy(sample.position);
+        f.velocity.copy(f.anchor).sub(previous).divideScalar(dt);
+        f.rotation.copy(sample.frame);
+        f.referenceArrived =
+          leader.motionOwner === "BASE" &&
+          !!f.columnGoal &&
+          leader.position.distanceTo(f.columnGoal) < 0.3 &&
+          leader.velocity.length() < 0.5 &&
+          f.anchor.distanceTo(f.destination) < 0.8;
+      }
+    }
+    if (
+      f.tactics.policy === "COLUMN" &&
+      f.safetyStop &&
+      f.columnMode === "BRAKE" &&
+      f.velocity.length() <= 0.1 &&
+      f.ships.filter((s) => s.alive).every((s) => s.velocity.length() <= 0.1)
+    )
+      f.columnMode = "HOLD";
+    const goals =
+        f.tactics.policy === "COLUMN"
+          ? slots(f, true)
+          : (f.preparedMovement?.points ?? slots(f)),
+      alive = f.ships.map((s, i) => ({ s, i })).filter(({ s }) => s.alive);
+    if (f.assembly?.phase === "ASSEMBLE") {
+      const tolerance = Math.max(
+          0.8,
+          0.25 *
+            effectiveSpacing(f.spacingLevels.x, "BREAKTHROUGH") *
+            (f.formationAssignment?.scale ?? 1),
+        ),
+        ready =
+          !!f.tacticalAnchor &&
+          alive.length > 0 &&
+          alive.every(
+            ({ s, i }) =>
+              s.position.distanceTo(goals[i]) <= tolerance &&
+              s.velocity.distanceTo(f.slotReferenceVelocities[i]) <= 0.5 &&
+              !s.yieldState &&
+              !s.blockedBy &&
+              !s.recoveryCommand,
+          );
+      f.assembly.readyTime = ready ? f.assembly.readyTime + dt : 0;
+      if (f.assembly.readyTime >= 0.3) {
+        f.assembly.phase = "READY";
+        f.tacticalStopActive = false;
+        f.tacticalAnchor = null;
+        f.slotVelocityHistory = null;
+      }
+    }
+    const settled =
+      f.referenceArrived &&
+      f.movement.policy === "MOVE" &&
+      alive.length > 0 &&
+      alive.every(
+        ({ s, i }) =>
+          s.position.distanceTo(goals[i]) <= 0.8 && s.velocity.length() <= 0.5,
+      );
+    f.formationSettleTime = settled ? (f.formationSettleTime || 0) + dt : 0;
+    f.arrived = settled && f.formationSettleTime >= 0.5;
   }
-  for(const fleet of state.fleets){if(fleet.jump?.phase==='CHARGING'&&(state.turnTick??0)%30===0){const check=jumpReadiness(fleet);fleet.jump.ready=check.ready;fleet.jump.preparationReason=check.reason;}endSlotRead(fleet);}
-  const combatStart=state.profile?performance.now():null;combatTick(state,all,dt);addProfile(state,'combatTotal',combatStart);if(state.profile)state.profile.ticks++;
-  if(!state.result)checkRecovery(state);
-  state.turnTick=(state.turnTick??0)+1;state.time+=dt;state.remaining=Math.max(0,state.remaining-dt);if(state.phase==='RUNNING'&&state.remaining<=1e-9){state.enemyPublicSnapshot=capturePublicFleets(state);state.remaining=0;state.phase='PREPARATION';state.preparationId++;}
+  for (const fleet of state.fleets) {
+    if (fleet.jump?.phase === "CHARGING" && (state.turnTick ?? 0) % 30 === 0) {
+      const check = jumpReadiness(fleet);
+      fleet.jump.ready = check.ready;
+      fleet.jump.preparationReason = check.reason;
+    }
+    endSlotRead(fleet);
+  }
+  // Combat, scoring and turn-clock updates run after formation settlement.
+  const combatStart = state.profile ? performance.now() : null;
+  combatTick(state, all, dt);
+  addProfile(state, "combatTotal", combatStart);
+  if (state.profile) state.profile.ticks++;
+  if (!state.result) checkRecovery(state);
+  finishSimulationTick(state, dt);
 }
-export function start(state,onRemoveShip=()=>{}){if(state.phase!=='PREPARATION')return;const newTurn=isNewCombatTurn(state);if(newTurn&&state.time>0){for(const f of state.fleets){const dead=f.ships.filter(s=>!s.alive);if(!dead.length)continue;for(const ship of dead){onRemoveShip(ship);state.positionSnapshot?.delete(ship.id);state.recoveryOwners?.delete(ship.id);}f.ships=f.ships.filter(s=>s.alive);f.size.copy(sizeForSpacing(f.ships.length,f.spacingLevels,f.tactics.policy));f.formationAssignment=null;f.slotVelocityHistory=null;f.columnPath=null;f.preparedMovement=null;invalidateRoster(state,f);}}if(newTurn){if(state.remaining<=0)state.remaining=CONFIG.duration;state.turnId=(state.turnId??0)+1;state.turnTick=0;for(const f of state.fleets){if(f.jump?.phase==='DECLARED')startJump(state,f);else if(f.jump?.phase==='RETURN_PENDING'){f.jump.phase='RETURN_WAIT';f.jump.returnOnly=true;f.jump.placement=safeJumpPlacement(state,f,f.jump.origin);}else if(f.jump?.phase==='IN_TRANSIT'&&state.turnId>f.jump.turnId){f.jump.placement=safeJumpPlacement(state,f,f.jump.destination);}}}rebuildRoster(state);for(const f of state.fleets)f.aimCandidates=null;state.phase='RUNNING';}
+function removeDestroyedShips(state, onRemoveShip) {
+  for (const f of state.fleets) {
+    const dead = f.ships.filter((s) => !s.alive);
+    if (!dead.length) continue;
+    for (const ship of dead) {
+      onRemoveShip(ship);
+      state.positionSnapshot?.delete(ship.id);
+      state.recoveryOwners?.delete(ship.id);
+    }
+    f.ships = f.ships.filter((s) => s.alive);
+    f.size.copy(
+      sizeForSpacing(f.ships.length, f.spacingLevels, f.tactics.policy),
+    );
+    f.formationAssignment = null;
+    f.slotVelocityHistory = null;
+    f.columnPath = null;
+    f.preparedMovement = null;
+    invalidateRoster(state, f);
+  }
+}
+function beginCombatTurn(state) {
+  if (state.remaining <= 0) state.remaining = CONFIG.duration;
+  state.turnId = (state.turnId ?? 0) + 1;
+  state.turnTick = 0;
+  prepareJumpTurn(state);
+}
+export function start(state, onRemoveShip = () => {}) {
+  if (state.phase !== "PREPARATION") return;
+  const newTurn = isNewCombatTurn(state);
+  if (newTurn && state.time > 0) removeDestroyedShips(state, onRemoveShip);
+  if (newTurn) beginCombatTurn(state);
+  rebuildRoster(state);
+  for (const f of state.fleets) f.aimCandidates = null;
+  state.phase = "RUNNING";
+}

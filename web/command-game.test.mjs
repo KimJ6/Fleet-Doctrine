@@ -1,10 +1,39 @@
-import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {runtime} from '../rigging-test/node-runtime.mjs';
-import {rewriteGameImports} from './test-runtime.mjs';
-const rt=await runtime(),read=name=>readFile(new URL(name,import.meta.url),'utf8'),data=s=>'data:text/javascript;base64,'+Buffer.from(s).toString('base64');
-const economy=data(await read('./economy.js')),spatial=data(await read('./spatial-index.js')),hit=data(await read('./hit-resolution.js')),score=data((await read('./scoring.js')).replace("from 'three'",`from '${rt.threeURL}'`));
-const source=rewriteGameImports(await read('./simulation.js'),economy,rt.threeURL).replace(/\.\/spatial-index\.js\?v=[\w-]+/,spatial).replace(/\.\/hit-resolution\.js\?v=[\w-]+/,hit).replace(/\.\/scoring\.js\?v=[\w-]+/,score);
-const game=await rt.module(source),cmd=await import(data(await read('./command-draft.js'))),state=game.initialState(),fleet=state.fleets[0],target={ix:0,iy:0,iz:0},run=c=>cmd.executePlayerCommand(state,fleet,fleet.id,c,game);
-run({type:'MOVE',point:target,mode:'PATROL'});fleet.movement.activeIndex=1;const before=structuredClone(fleet.movement),destination=fleet.destination.clone(),index={...fleet.destinationIndex};run({type:'TACTIC',policy:'LINE'});run({type:'MOVE',point:target,mode:'PATROL'});assert.deepEqual(fleet.movement,before);assert(fleet.destination.equals(destination));assert.deepEqual(fleet.destinationIndex,index);
-assert.throws(()=>run({type:'MOVE',point:game.worldToNearestGrid(fleet.anchor),mode:'PATROL'}));assert.deepEqual(fleet.movement,before);run({type:'MOVE',point:target,mode:'MOVE'});assert.deepEqual(fleet.movement.movePoint,target);run({type:'DEFENSE',point:{ix:2,iy:2,iz:2}});assert.deepEqual(fleet.movement.movePoint,target);const saved=structuredClone(fleet.movement);run({type:'JUMP',point:{ix:10,iy:0,iz:10},policy:'LINE'});assert.deepEqual(fleet.movement,saved);assert.equal(fleet.jump.phase,'DECLARED');assert.throws(()=>run({type:'TACTIC',policy:'COLUMN'}));assert(game.cancelHyperspace(state,fleet));assert.deepEqual(fleet.movement,saved);console.log('PASS real simulation player command, patrol preservation and jump cancellation');
+import assert from "node:assert/strict";
+import * as game from "./simulation.js";
+import * as cmd from "./command-draft.js";
+const state = game.initialState(),
+  fleet = state.fleets[0],
+  target = { ix: 0, iy: 0, iz: 0 },
+  run = (c) => cmd.executePlayerCommand(state, fleet, fleet.id, c, game);
+run({ type: "MOVE", point: target, mode: "PATROL" });
+fleet.movement.activeIndex = 1;
+const before = structuredClone(fleet.movement),
+  destination = fleet.destination.clone(),
+  index = { ...fleet.destinationIndex };
+run({ type: "TACTIC", policy: "LINE" });
+run({ type: "MOVE", point: target, mode: "PATROL" });
+assert.deepEqual(fleet.movement, before);
+assert(fleet.destination.equals(destination));
+assert.deepEqual(fleet.destinationIndex, index);
+assert.throws(() =>
+  run({
+    type: "MOVE",
+    point: game.worldToNearestGrid(fleet.anchor),
+    mode: "PATROL",
+  }),
+);
+assert.deepEqual(fleet.movement, before);
+run({ type: "MOVE", point: target, mode: "MOVE" });
+assert.deepEqual(fleet.movement.movePoint, target);
+run({ type: "DEFENSE", point: { ix: 2, iy: 2, iz: 2 } });
+assert.deepEqual(fleet.movement.movePoint, target);
+const saved = structuredClone(fleet.movement);
+run({ type: "JUMP", point: { ix: 10, iy: 0, iz: 10 }, policy: "LINE" });
+assert.deepEqual(fleet.movement, saved);
+assert.equal(fleet.jump.phase, "DECLARED");
+assert.throws(() => run({ type: "TACTIC", policy: "COLUMN" }));
+assert(game.cancelHyperspace(state, fleet));
+assert.deepEqual(fleet.movement, saved);
+console.log(
+  "PASS real simulation player command, patrol preservation and jump cancellation",
+);
