@@ -2,7 +2,7 @@ import {incomeForUI} from './income-ui.js?v=layout-20261202b';
 import {createSpaceBackground} from './space-background.js?v=space-20261202a';
 import {jumpVisualState} from './hyperspace.js?v=jumpvisual-20261201a';
 import {createCommandPicker} from './command-picker.js?v=jump-grid-20261201a';
-import {createFleetPanel} from './fleet-panel.js?v=layout-20261202d';
+import {createFleetPanel} from './fleet-panel.js?v=variable-spacing-20261202a';
 import {createCommandEditor} from './command-editor.js?v=enemy-ai-20261202b';
 import { createBattleMinimap } from './battle-minimap.js?v=enemy-ai-20261202b';
 import { createTacticalGuides } from './tactical-guides.js?v=line-ui-20261201a';
@@ -12,7 +12,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CONFIG, COMMAND_GRID, BATTLEFIELD, MOVEMENT_BOUNDS, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, declareHyperspace, cancelHyperspace, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, finalizeEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=enemy-ai-20261202o';
+import { CONFIG, COMMAND_GRID, BATTLEFIELD, MOVEMENT_BOUNDS, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, declareHyperspace, cancelHyperspace, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, finalizeEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=variable-spacing-20261202b';
 import { approximateMoveBatch } from './ship-rig-adapter.js?v=runtime-20261201g';
 import { loadShipViews } from './ship-view.js?v=destroyer2-20261202';
 import { loadBalance } from './balance.js?v=jump-20261201f';
@@ -171,7 +171,7 @@ function updatePreview(){const point=draft?.kind==='DEFENSE'?draft.defense:draft
 }let draggedShip=null,draggedReserve=null,chosenShip=null;
 function swapShips(a,b){if(state.phase!=='PREPARATION'||draft||selected.jump&&!['FAILED','COMPLETE'].includes(selected.jump.phase)||!swapFleetShips(state,selected,a,b))return;chosenShip=null;refreshShips();updatePreview();}
 const shipCards=new Map();
-const {refreshShips,updateSelection:updateShipSelection,refreshInputs,refreshFleetTabs,refreshEconomy,updatePanel}=createFleetPanel({state,$,shipCards,getSelected:()=>selected,getDraft:()=>draft,getChosenShip:()=>chosenShip,setChosenShip:value=>{chosenShip=value;},focusFleet,focusShip,getDraggedShip:()=>draggedShip,setDraggedShip:value=>{draggedShip=value;},swapShips,friendly,dimensions,sizeForSpacing,assignReserve,setError,transfer,createEmptyFleet,selectFleet,resizeViewport,syncUI,getPanelOpen:()=>fleetPanelOpen,setPanelOpen:value=>{fleetPanelOpen=value;},getDraggedReserve:()=>draggedReserve,setDraggedReserve:value=>{draggedReserve=value;},balance,ECONOMY_CONFIG,purchaseShip,getPrepareUnitView:()=>prepareUnitView,getRoster,gridToWorld});
+const {refreshShips,updateSelection:updateShipSelection,refreshInputs,refreshFleetTabs,refreshEconomy,updatePanel}=createFleetPanel({state,$,shipCards,getSelected:()=>selected,getDraft:()=>draft,getChosenShip:()=>chosenShip,setChosenShip:value=>{chosenShip=value;},focusFleet,focusShip,getDraggedShip:()=>draggedShip,setDraggedShip:value=>{draggedShip=value;},swapShips,friendly,dimensions,sizeForSpacing,slots,assignReserve,setError,transfer,createEmptyFleet,selectFleet,resizeViewport,syncUI,getPanelOpen:()=>fleetPanelOpen,setPanelOpen:value=>{fleetPanelOpen=value;},getDraggedReserve:()=>draggedReserve,setDraggedReserve:value=>{draggedReserve=value;},balance,ECONOMY_CONFIG,purchaseShip,getPrepareUnitView:()=>prepareUnitView,getRoster,gridToWorld});
 function removeEmptyFleet(fleet){
   if(!removeEmptyFleetFromState(state,fleet,unit=>{const rig=rigs.get(unit.id),view=views.get(unit.id);if(view)scene.remove(view);rig?.safety.dispose();rigs.delete(unit.id);views.delete(unit.id);} ))return false;
   const index=friendly.indexOf(fleet);if(index>=0)friendly.splice(index,1);return true;

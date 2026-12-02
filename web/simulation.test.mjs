@@ -3,6 +3,12 @@ import {readFile} from 'node:fs/promises';
 import {runtime} from '../rigging-test/node-runtime.mjs';
 import {rewriteGameImports} from './test-runtime.mjs';
 const rt=await runtime(),T=rt.THREE;
+if(process.env.FLEET_SPACING_ONLY==='1'){
+  const {createFormation,requiredFormationSpacing}=await rt.module(await readFile(new URL('./formation.js',import.meta.url),'utf8')),vec=(x=0,y=0,z=0)=>new T.Vector3(x,y,z),formation=createFormation({CONFIG:{spacing:4},BATTLEFIELD:{min:vec(-1000,-1000,-1000),max:vec(1000,1000,1000)},axes:['x','y','z'],vec,pointKey:()=>'',resetColumnRoute:()=>{},insideBattlefield:()=>true});
+  for(const [base,expected] of [[4,[4,5.4,7.4]],[8,[8,9.4,11.4]],[12,[12,13.4,15.4]]])for(const [i,pair] of [[1.2,1.2],[1.2,3.2],[3.2,3.2]].entries())assert(Math.abs(requiredFormationSpacing(base,...pair)-expected[i])<1e-9);
+  for(const policy of ['COLUMN','LINE','BREAKTHROUGH','POINT_DEFENSE']){const ships=Array.from({length:32},(_,i)=>({id:'s'+i,alive:true,position:vec(i*10,0,0),collisionRadius:i%5?1.2:3.2})),fleet={ships,tactics:{policy,revision:0},spacingLevels:{x:'tight',y:'tight',z:'tight'},encounter:{active:false},rotation:new T.Quaternion(),anchor:vec(),size:vec(),rosterRevision:1,formationRevision:1},points=formation.rawSlots(fleet);for(let i=0;i<points.length;i++)for(let j=0;j<i;j++)assert(points[i].distanceTo(points[j])+1e-6>=ships[i].collisionRadius+ships[j].collisionRadius+.5,policy+' unsafe slots');console.log('PASS variable spacing',policy);}
+  process.exit(0);
+}
 let count=0;const pass=label=>{count++;console.log('PASS',label);};
  // Game-level regression checks share the pinned Three.js runtime.
  {

@@ -1,5 +1,5 @@
 import {fleetOrderSummary,formatWorld} from './status-ui.js?v=line-ui-20261201a';
-export function createFleetPanel({state,$,shipCards,getSelected,getDraft,getChosenShip,setChosenShip,getDraggedShip,setDraggedShip,swapShips,friendly,dimensions,sizeForSpacing,assignReserve,setError,transfer,createEmptyFleet,selectFleet,focusFleet,focusShip,resizeViewport,syncUI,getPanelOpen,setPanelOpen,getDraggedReserve,setDraggedReserve,balance,ECONOMY_CONFIG,purchaseShip,getPrepareUnitView,getRoster,gridToWorld}){
+export function createFleetPanel({state,$,shipCards,getSelected,getDraft,getChosenShip,setChosenShip,getDraggedShip,setDraggedShip,swapShips,friendly,dimensions,sizeForSpacing,slots,assignReserve,setError,transfer,createEmptyFleet,selectFleet,focusFleet,focusShip,resizeViewport,syncUI,getPanelOpen,setPanelOpen,getDraggedReserve,setDraggedReserve,balance,ECONOMY_CONFIG,purchaseShip,getPrepareUnitView,getRoster,gridToWorld}){
 let purchaseCounter=0,lastFleet=null,lastRevision=-1,lastEditable=null,suppressCardClick=false,toggleTimer=null,recentPurchase=null,scrollTimer=null,scrollSpeed=0;
 const cancelToggle=()=>{if(toggleTimer!==null)clearTimeout(toggleTimer);toggleTimer=null;};
 const stopScroll=()=>{if(scrollTimer!==null)clearInterval(scrollTimer);scrollTimer=null;scrollSpeed=0;};
@@ -23,7 +23,7 @@ function refreshInputs(){
   const selected=getSelected(),draft=getDraft();
   const ids=new Set([...selected.ships,...(selected.stagedShips??[])].filter(s=>s.alive).map(s=>s.id));for(const r of state.reserves)if(r.status==='ASSIGNED'&&r.fleetId===selected.id)ids.add(r.id);const count=ids.size;const summary=$('fleet-order-summary');summary.hidden=state.phase!=='PREPARATION'||!selected.emptyDraft||count<4;summary.textContent=summary.hidden?'':fleetOrderSummary(selected,gridToWorld);const levels=Object.values(selected.spacingLevels),common=levels.every(x=>x===levels[0])?levels[0]:null;$('spacing-label').textContent=common?'':'개별 설정';
   for(const button of document.querySelectorAll('[data-spacing]')){const checked=button.dataset.spacing===common;button.setAttribute('aria-checked',String(checked));button.tabIndex=checked||(!common&&button.dataset.spacing==='normal')?0:-1;button.disabled=state.phase!=='PREPARATION'||!!draft||locked(selected)||count<=1;}
-  const extent=sizeForSpacing(count,selected.spacingLevels,selected.tactics.policy);
+  const extent=count===selected.ships.length&&count>0&&slots?(slots(selected),selected.size):sizeForSpacing(count,selected.spacingLevels,selected.tactics.policy);
 
   for(const [i,axis] of ['x','y','z'].entries()) {
     const field=$(`spacing-${axis}`),single=extent[axis]<=1e-8;field.disabled=state.phase!=='PREPARATION'||!!draft||locked(selected)||single;

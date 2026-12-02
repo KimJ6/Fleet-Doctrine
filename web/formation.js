@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+export const FORMATION_SPACING_POLICY=Object.freeze({referenceRadius:1.5,minimumClearance:.5});
+export function requiredFormationSpacing(baseSpacing,radiusA,radiusB){
+  if(!Number.isFinite(baseSpacing)||baseSpacing<0||!Number.isFinite(radiusA)||radiusA<0||!Number.isFinite(radiusB)||radiusB<0)throw Error('진형 간격 또는 함선 충돌 반경이 올바르지 않습니다.');
+  const clearance=Math.max(FORMATION_SPACING_POLICY.minimumClearance,baseSpacing-2*FORMATION_SPACING_POLICY.referenceRadius);
+  return Math.max(baseSpacing,radiusA+radiusB+clearance);
+}
 export function createFormation({CONFIG,BATTLEFIELD,axes,vec,pointKey,resetColumnRoute,insideBattlefield}){
 const dimensionCache=new Map();
 function dimensions(n){
@@ -38,9 +44,20 @@ function columnLayout(f){
   const counts=new Map();for(const ship of f.ships)if(ship.alive){const slot=f.columnLayout.byId.get(ship.id);if(slot){const k=slot.ix+','+slot.iy;counts.set(k,(counts.get(k)||0)+1);}}
   for(const cell of f.columnLayout.cells){const members=f.ships.filter(s=>s.alive&&f.columnLayout.byId.get(s.id)?.ix===cell.ix&&f.columnLayout.byId.get(s.id)?.iy===cell.iy).sort((a,b)=>f.columnLayout.byId.get(a.id).rank-f.columnLayout.byId.get(b.id).rank||a.id.localeCompare(b.id));members.forEach((ship,rank)=>{f.columnLayout.byId.get(ship.id).rank=rank;});}
   f.columnLayout.maxRank=Math.max(0,...[...counts.values()].map(n=>n-1));
-    let scale=1;const alive=f.ships.filter(s=>s.alive&&f.columnLayout.byId.has(s.id)),gap=SPACING_LEVELS[f.spacingLevels.z];
-    for(let i=0;i<alive.length;i++)for(let j=0;j<i;j++){const a=f.columnLayout.byId.get(alive[i].id),b=f.columnLayout.byId.get(alive[j].id),distance=Math.hypot(a.x-b.x,a.y-b.y,(a.rank-b.rank)*gap),needed=(alive[i].collisionRadius??1.1)+(alive[j].collisionRadius??1.1);if(distance>1e-9)scale=Math.max(scale,needed/distance);}
-    f.columnLayout.scale=scale;const [x,y]=[f.columnLayout.x,f.columnLayout.y];f.size.set((x-1)*SPACING_LEVELS[f.spacingLevels.x]*scale,(y-1)*SPACING_LEVELS[f.spacingLevels.y]*scale,f.columnLayout.maxRank*gap*scale);f.slotVelocityHistory=null;
+    const layout=f.columnLayout,rankR=Array(layout.maxRank+1).fill(0),colR=Array(layout.x).fill(0),rowR=Array(layout.y).fill(0);
+    for(const ship of f.ships)if(ship.alive){const slot=layout.byId.get(ship.id);if(!slot)continue;const r=ship.collisionRadius??1.1;if(!Number.isFinite(r)||r<0)throw Error('함선 충돌 반경이 올바르지 않습니다.');rankR[slot.rank]=Math.max(rankR[slot.rank],r);colR[slot.ix]=Math.max(colR[slot.ix],r);rowR[slot.iy]=Math.max(rowR[slot.iy],r);}
+    const accumulate=(r,base)=>{const a=[0];for(let i=1;i<r.length;i++)a.push(a[i-1]+requiredFormationSpacing(base,r[i-1],r[i]));return a;};
+    const xs=accumulate(colR,SPACING_LEVELS[levels.x]),ys=accumulate(rowR,SPACING_LEVELS[levels.y]),rankDistance=accumulate(rankR,SPACING_LEVELS[levels.z]);
+    // A casualty does not compact a formation during its current operation.
+    if(!structureChanged&&previous?.rankDistance){
+      for(let i=1;i<rankDistance.length;i++)rankDistance[i]=Math.max(rankDistance[i],previous.rankDistance[i]??0,rankDistance[i-1]);
+      const oldX=Array(layout.x),oldY=Array(layout.y);for(const cell of layout.cells){oldX[cell.ix]=cell.x;oldY[cell.iy]=cell.y;}
+      for(let i=1;i<xs.length;i++)xs[i]=Math.max(xs[i],xs[i-1]+oldX[i]-oldX[i-1]);
+      for(let i=1;i<ys.length;i++)ys[i]=Math.max(ys[i],ys[i-1]+oldY[i]-oldY[i-1]);
+    }
+    const cx=(xs[0]+xs.at(-1))/2,cy=(ys[0]+ys.at(-1))/2;
+    for(const cell of layout.cells){cell.x=xs[cell.ix]-cx;cell.y=ys[cell.iy]-cy;}for(const slot of layout.byId.values()){slot.x=xs[slot.ix]-cx;slot.y=ys[slot.iy]-cy;}
+    layout.rankDistance=rankDistance;layout.totalDistance=rankDistance.at(-1);layout.scale=1;f.size.set(xs.at(-1)-xs[0],ys.at(-1)-ys[0],layout.totalDistance);f.slotVelocityHistory=null;
   f.columnLayout.rosterRevision=rosterRevision;
   }
   if(!f.ships.some(s=>s.alive&&s.id===f.columnLeaderId)){const candidates=f.ships.filter(s=>s.alive&&f.columnLayout.byId.has(s.id)&&(!f.columnLeaderType||s.shipType===f.columnLeaderType));candidates.sort((a,b)=>{const x=f.columnLayout.byId.get(a.id),y=f.columnLayout.byId.get(b.id);return x.rank-y.rank||(x.x*x.x+x.y*x.y)-(y.x*y.x+y.y*y.y)||a.id.localeCompare(b.id);});f.columnLeaderId=candidates[0]?.id??null;if(candidates[0]&&!f.columnLeaderType)f.columnLeaderType=candidates[0].shipType;}
@@ -65,7 +82,7 @@ function rawSlotsInOrder(f){
   const policy=f.tactics.policy, spacing=effectiveSpacing(f.spacingLevels.x,policy), offsets=[];
   if(policy==='COLUMN'){
     const layout=columnLayout(f),gap=SPACING_LEVELS[f.spacingLevels.z]*layout.scale;
-    for(let i=0;i<n;i++){const s=layout.byId.get(f.ships[i].id);offsets.push(s?vec(s.x*layout.scale,s.y*layout.scale,(layout.maxRank/2-s.rank)*gap):vec());}
+    for(let i=0;i<n;i++){const s=layout.byId.get(f.ships[i].id);offsets.push(s?vec(s.x,s.y,layout.totalDistance/2-layout.rankDistance[s.rank]):vec());}
   }else if(policy==='LINE'){
     return planarSlots(f,false).map(p=>p.applyQuaternion(f.rotation).add(f.anchor));
   }else if(policy==='BREAKTHROUGH'){
@@ -102,10 +119,18 @@ function assignSlots(f,points,includeOffsets=true){
     const candidates=[];for(const ship of f.ships)if(ship.alive)for(let i=0;i<points.length;i++)candidates.push({ship,i,cost:ship.position.distanceToSquared(points[i])});
     candidates.sort((a,b)=>a.cost-b.cost||a.ship.id.localeCompare(b.ship.id)||a.i-b.i);
     const byId=new Map(),used=new Set();for(const candidate of candidates)if(!byId.has(candidate.ship.id)&&!used.has(candidate.i)){byId.set(candidate.ship.id,candidate.i);used.add(candidate.i);}
-    let scale=1;const alive=f.ships.filter(ship=>ship.alive&&byId.has(ship.id));for(let i=0;i<alive.length;i++)for(let j=0;j<i;j++){const distance=points[byId.get(alive[i].id)].distanceTo(points[byId.get(alive[j].id)]),needed=(alive[i].collisionRadius??1.1)+(alive[j].collisionRadius??1.1);if(distance>1e-9)scale=Math.max(scale,needed/distance);}
-    f.formationAssignment={byId,scale,formationRevision:revision,tacticRevision:f.tactics.revision,count:f.ships.length,shipsRef:f.ships,spacingX:levels.x,spacingY:levels.y,spacingZ:levels.z,rosterRevision};if(points.length){const local=points.map(p=>p.clone().sub(f.anchor).multiplyScalar(scale));f.size.copy(new THREE.Box3().setFromPoints(local).getSize(vec()));}f.slotVelocityHistory=null;
+    const policy=f.tactics.policy,rotation=policy==='POINT_DEFENSE'&&f.encounter.active?(f.encounter.defenseRotation||f.rotation):f.rotation,inverse=rotation.clone().invert(),local=points.map(p=>p.clone().sub(f.anchor).applyQuaternion(inverse)),alive=f.ships.filter(ship=>ship.alive&&byId.has(ship.id)),base=effectiveSpacing(levels.x,policy);
+    if(policy==='LINE'){
+      const columns=Math.ceil(Math.sqrt(points.length)),rows=Math.ceil(points.length/columns),xr=Array(columns).fill(0),yr=Array(rows).fill(0);for(const s of alive){const i=byId.get(s.id),r=s.collisionRadius??1.1;xr[i%columns]=Math.max(xr[i%columns],r);yr[Math.floor(i/columns)]=Math.max(yr[Math.floor(i/columns)],r);}
+      const coords=(a,g)=>{const v=[0];for(let i=1;i<a.length;i++)v.push(v[i-1]+requiredFormationSpacing(g,a[i-1],a[i]));const center=(v[0]+v.at(-1))/2;return v.map(x=>x-center);},x=coords(xr,SPACING_LEVELS[levels.x]),y=coords(yr,SPACING_LEVELS[levels.y]);for(let i=0;i<local.length;i++)local[i].set(x[i%columns],y[Math.floor(i/columns)],0);
+    }else if(policy==='BREAKTHROUGH'){
+      const layers=[];for(const s of alive){const i=byId.get(s.id),layer=Math.floor((Math.sqrt(8*i+1)-1)/2);layers[layer]=Math.max(layers[layer]??0,s.collisionRadius??1.1);}let depth=0,previousRadius=0;for(let layer=0;layer<layers.length;layer++){if(layer)depth+=requiredFormationSpacing(base,layers[layer-1]??0,layers[layer]??0);const first=layer*(layer+1)/2,count=Math.min(layer+1,local.length-first),ring=count>1?Math.max(layer*base,requiredFormationSpacing(base,layers[layer],layers[layer])/(2*Math.sin(Math.PI/count)),previousRadius):layer?Math.max(layer*base,previousRadius):0;for(let k=0;k<count;k++){const angle=k/count*Math.PI*2+Math.PI/4;local[first+k].set(Math.cos(angle)*ring,Math.sin(angle)*ring,-depth);}previousRadius=ring;}
+    }else if(policy==='POINT_DEFENSE'&&local.length>1){
+      const radii=Array(local.length).fill(1.1);for(const s of alive)radii[byId.get(s.id)]=s.collisionRadius??1.1;const sphereRadius=local[0].length();for(let pass=0;pass<3;pass++){let changed=false;for(let i=0;i<local.length;i++)for(let j=0;j<i;j++){const need=requiredFormationSpacing(base,radii[i],radii[j]),delta=local[i].clone().sub(local[j]),d=delta.length();if(d>=need)continue;changed=true;if(d<1e-9)delta.set(1,0,0);else delta.multiplyScalar(1/d);const shift=(need-d)/2;local[i].addScaledVector(delta,shift).normalize().multiplyScalar(sphereRadius);local[j].addScaledVector(delta,-shift).normalize().multiplyScalar(sphereRadius);}if(!changed)break;}let scale=1;for(let i=0;i<local.length;i++)for(let j=0;j<i;j++){const d=local[i].distanceTo(local[j]),need=requiredFormationSpacing(base,radii[i],radii[j]);if(d>1e-9)scale=Math.max(scale,need/d);}for(const p of local)p.multiplyScalar(scale);
+    }
+    f.formationAssignment={byId,local,scale:1,formationRevision:revision,tacticRevision:f.tactics.revision,count:f.ships.length,shipsRef:f.ships,spacingX:levels.x,spacingY:levels.y,spacingZ:levels.z,rosterRevision};if(local.length)f.size.copy(new THREE.Box3().setFromPoints(local).getSize(vec()));f.slotVelocityHistory=null;
   }
-  f.formationAssignment.rosterRevision=rosterRevision;return f.ships.map((ship,i)=>{if(!ship.alive)return ship.position.clone();const index=f.formationAssignment.byId.get(ship.id);if(index===undefined||!points[index])throw Error('생존 함선의 진형 슬롯이 없습니다: '+ship.id);const point=points[index].clone().sub(f.anchor).multiplyScalar(f.formationAssignment.scale).add(f.anchor);if(includeOffsets&&f.tactics.policy==='LINE'&&f.encounter.active)point.add(f.encounter.lineOffsets?.get(ship.id)||vec());return point;});
+  f.formationAssignment.rosterRevision=rosterRevision;const rotation=f.tactics.policy==='POINT_DEFENSE'&&f.encounter.active?(f.encounter.defenseRotation||f.rotation):f.rotation;return f.ships.map((ship,i)=>{if(!ship.alive)return ship.position.clone();const index=f.formationAssignment.byId.get(ship.id);if(index===undefined||!points[index])throw Error('생존 함선의 진형 슬롯이 없습니다: '+ship.id);const point=f.formationAssignment.local[index].clone().applyQuaternion(rotation).add(f.anchor);if(includeOffsets&&f.tactics.policy==='LINE'&&f.encounter.active)point.add(f.encounter.lineOffsets?.get(ship.id)||vec());return point;});
 }
 function rawSlots(f){const points=rawSlotsInOrder(f);return f.tactics.policy==='COLUMN'?points.map((point,i)=>f.ships[i].alive?point:f.ships[i].position.clone()):assignSlots(f,points);}
 // Preserve the chosen center; try a bounded set of sphere orientations without clamping slots.
@@ -128,18 +153,18 @@ function updateColumnPath(f){
   if(f.tactics.policy!=='COLUMN'){f.columnPath=null;return;}
   const layout=columnLayout(f),gap=SPACING_LEVELS[f.spacingLevels.z]*layout.scale,leader=columnLeader(f);if(!leader){f.columnPath=null;return;}
   const offset=layout.byId.get(leader.id);if(!offset)return;
-  if(!f.columnPath){const frame=f.rotation.clone(),forward=vec(0,0,1).applyQuaternion(frame),forming=!!f.destinationIndex&&f.anchor.distanceTo(f.destination)<.8&&layout.maxRank>0,center=forming?f.anchor.clone().addScaledVector(forward,layout.maxRank*gap/2):leader.position.clone().sub(vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(frame)),points=[],frames=[];for(let i=0;i<Math.max(2,layout.maxRank+3);i++){points.push(center.clone().addScaledVector(forward,-gap*i));frames.push(frame.clone());}f.columnPath={points,frames,leaderId:leader.id,lastLeader:leader.position.clone(),frame,forming,previousRanks:new Map([...layout.byId].map(([id,slot])=>[id,slot.rank]))};if(forming){f.columnGoal=center.clone().add(vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(frame));f.columnGoalFinal=true;f.columnGoalBlocked=!insideBattlefield(f.columnGoal);}return;}
+  if(!f.columnPath){const frame=f.rotation.clone(),forward=vec(0,0,1).applyQuaternion(frame),forming=!!f.destinationIndex&&f.anchor.distanceTo(f.destination)<.8&&layout.maxRank>0,center=forming?f.anchor.clone().addScaledVector(forward,layout.totalDistance/2):leader.position.clone().sub(vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(frame)),points=[],frames=[];for(let i=0;i<Math.max(2,layout.maxRank+3);i++){points.push(center.clone().addScaledVector(forward,-gap*i));frames.push(frame.clone());}f.columnPath={points,frames,leaderId:leader.id,lastLeader:leader.position.clone(),frame,forming,previousDistances:new Map([...layout.byId].map(([id,slot])=>[id,layout.rankDistance[slot.rank]]))};if(forming){f.columnGoal=center.clone().add(vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(frame));f.columnGoalFinal=true;f.columnGoalBlocked=!insideBattlefield(f.columnGoal);}return;}
   const path=f.columnPath;
   if(path.leaderId!==leader.id){
-    const expected=(path.previousRanks?.get(leader.id)??offset.rank)*gap,lo=Math.max(0,expected-gap),hi=expected+gap;let travelled=0,best=Infinity,bestIndex=0,bestPoint=path.points[0].clone(),bestFrame=path.frames[0].clone();
+    const expected=(path.previousDistances?.get(leader.id)??layout.rankDistance[offset.rank]),lo=Math.max(0,expected-gap),hi=expected+gap;let travelled=0,best=Infinity,bestIndex=0,bestPoint=path.points[0].clone(),bestFrame=path.frames[0].clone();
     for(let i=1;i<path.points.length;i++){
       const segment=new THREE.Line3(path.points[i-1],path.points[i]),length=segment.distance();if(travelled+length<lo){travelled+=length;continue;}if(travelled>hi)break;
       const candidate=leader.position.clone().sub(vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(path.frames[i-1])),min=length?THREE.MathUtils.clamp((lo-travelled)/length,0,1):0,max=length?THREE.MathUtils.clamp((hi-travelled)/length,0,1):1,t=THREE.MathUtils.clamp(segment.closestPointToPointParameter(candidate,true),min,max),point=segment.at(t,vec()),distance=point.distanceToSquared(candidate);
       if(distance<best){best=distance;bestIndex=i;bestPoint=point;bestFrame=path.frames[i-1].clone().slerp(path.frames[i],t);}travelled+=length;
     }
-    if(bestIndex){path.points=[bestPoint,...path.points.slice(bestIndex)];path.frames=[bestFrame,...path.frames.slice(bestIndex)];path.frame.copy(bestFrame);}path.leaderId=leader.id;path.lastLeader.copy(leader.position);path.previousRanks=new Map([...layout.byId].map(([id,slot])=>[id,slot.rank]));path.ranksRevision=layout.rosterRevision;f.slotVelocityHistory=null;const loop=f.patrolLoop;resetColumnRoute(f);f.patrolLoop=loop;return;
+    if(bestIndex){path.points=[bestPoint,...path.points.slice(bestIndex)];path.frames=[bestFrame,...path.frames.slice(bestIndex)];path.frame.copy(bestFrame);}path.leaderId=leader.id;path.lastLeader.copy(leader.position);path.previousDistances=new Map([...layout.byId].map(([id,slot])=>[id,layout.rankDistance[slot.rank]]));path.ranksRevision=layout.rosterRevision;f.slotVelocityHistory=null;const loop=f.patrolLoop;resetColumnRoute(f);f.patrolLoop=loop;return;
   }
-  if(path.ranksRevision!==layout.rosterRevision){path.previousRanks=new Map([...layout.byId].map(([id,slot])=>[id,slot.rank]));path.ranksRevision=layout.rosterRevision;}
+  if(path.ranksRevision!==layout.rosterRevision){path.previousDistances=new Map([...layout.byId].map(([id,slot])=>[id,layout.rankDistance[slot.rank]]));path.ranksRevision=layout.rosterRevision;}
   if(path.forming){path.lastLeader.copy(leader.position);if(leader.position.distanceTo(f.columnGoal)<.3)path.forming=false;return;}
   if(leader.yieldState||leader.motionOwner==='COMBAT'||leader.motionOwner==='RECOVERY'||leader.motionOwner==='EVADE'){if(!path.yielding){path.returnPoint=path.lastLeader.clone();path.yielding=true;}path.lastLeader.copy(leader.position);return;}
   if(path.yielding){path.yielding=false;path.returning=true;f.slotVelocityHistory=null;}
@@ -151,7 +176,7 @@ function updateColumnPath(f){
   const rotation=new THREE.Quaternion().setFromUnitVectors(oldForward,nextForward);path.frame.premultiply(new THREE.Quaternion().identity().slerp(rotation,angle>limit?limit/angle:1)).normalize();
   const oldOffset=vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(oldFrame),newOffset=vec(offset.x*layout.scale,offset.y*layout.scale,0).applyQuaternion(path.frame),center=path.points[0].clone().add(delta).add(oldOffset).sub(newOffset);path.lastLeader.copy(leader.position);
   if(!path.points[1]||path.points[1].distanceToSquared(center)>.0025){path.points.unshift(center);path.frames.unshift(path.frame.clone());}else{path.points[0].copy(center);path.frames[0].copy(path.frame);}
-  let length=0;for(let i=1;i<path.points.length;i++){length+=path.points[i-1].distanceTo(path.points[i]);if(length>(layout.maxRank+3)*gap){path.points.splice(i+1);path.frames.splice(i+1);break;}}
+  let length=0;for(let i=1;i<path.points.length;i++){length+=path.points[i-1].distanceTo(path.points[i]);if(length>layout.totalDistance+3*gap){path.points.splice(i+1);path.frames.splice(i+1);break;}}
 }
 function sampleColumnPath(path,distance){
   let remaining=distance;for(let i=1;i<path.points.length;i++){const a=path.points[i-1],b=path.points[i],length=a.distanceTo(b);if(length>1e-9&&remaining<=length)return {position:a.clone().lerp(b,remaining/length),frame:path.frames[i-1].clone().slerp(path.frames[i],remaining/length)};remaining-=length;}
@@ -160,7 +185,7 @@ function sampleColumnPath(path,distance){
 function columnPathSlots(f,commitFold=false,metadata=null){
   const path=f.columnPath;if(!path?.points.length)return null;const layout=columnLayout(f),gap=SPACING_LEVELS[f.spacingLevels.z]*layout.scale,leader=columnLeader(f),rows=new Map();
   let segment=1,traversed=0,length=path.points.length>1?path.points[0].distanceTo(path.points[1]):0;for(let rank=0;rank<=layout.maxRank;rank++){
-    const distance=rank*gap;while(segment<path.points.length){if(traversed+length>=distance&&length>1e-9)break;traversed+=length;segment++;if(segment<path.points.length)length=path.points[segment-1].distanceTo(path.points[segment]);}
+    const distance=layout.rankDistance[rank];while(segment<path.points.length){if(traversed+length>=distance&&length>1e-9)break;traversed+=length;segment++;if(segment<path.points.length)length=path.points[segment-1].distanceTo(path.points[segment]);}
     if(segment<path.points.length){const t=length>0?(distance-traversed)/length:0;rows.set(rank,{position:path.points[segment-1].clone().lerp(path.points[segment],t),frame:path.frames[segment-1].clone().slerp(path.frames[segment],t)});}
     else {const last=path.points.length-1,frame=path.frames[last].clone();rows.set(rank,{position:path.points[last].clone().addScaledVector(vec(0,0,-1).applyQuaternion(frame),Math.max(0,distance-traversed)),frame});}
   }
