@@ -52,7 +52,6 @@ function updateCamera(dt){
     if(progress>=1)transition=null;
   }
   orbit.update();moveCamera(dt);
-  delta.copy(orbit.target).clamp(min,max).sub(orbit.target);orbit.target.add(delta);camera.position.add(delta);
   const distance=camera.position.distanceTo(orbit.target);if(distance>orbit.maxDistance)camera.position.sub(orbit.target).multiplyScalar(orbit.maxDistance/distance).add(orbit.target);
   camera.updateMatrixWorld();
 }

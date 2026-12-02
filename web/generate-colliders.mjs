@@ -26,7 +26,7 @@ for(const id of ids){
   const file=(id.startsWith('LC')?'Light_cruiser_':'Destroyer_')+id.slice(-2)+'_rigged.fbx';
   const bytes=fs.readFileSync(path.join(assets,file)),model=new FBXLoader().parse(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
   const initial=new T.Box3().setFromObject(model),size=initial.getSize(new T.Vector3()),max=Math.max(...size.toArray());
-  model.position.sub(initial.getCenter(new T.Vector3()));const corrected=new T.Group();corrected.add(model);corrected.scale.setScalar(sharedScale*(id.startsWith('D')?1.5:1));corrected.rotation.y=Math.PI/2;corrected.updateWorldMatrix(true,true);
+  model.position.sub(initial.getCenter(new T.Vector3()));const corrected=new T.Group();corrected.add(model);corrected.scale.setScalar(sharedScale*(id.startsWith('D')?2:1));corrected.rotation.y=Math.PI/2;corrected.updateWorldMatrix(true,true);
   const hull=model.getObjectByName(hullNames[id]);if(!hull?.isMesh)throw Error(id+': missing hull mesh');
   for(let o=hull.parent;o;o=o.parent)if(/^PIVOT_(Turret|Barrel)_/.test(o.name))throw Error(id+': hull is moving');
   const position=hull.geometry.attributes.position,index=hull.geometry.index,triangles=[];let zmin=Infinity,zmax=-Infinity;
@@ -38,7 +38,7 @@ for(const id of ids){
   }
   allTriangles[id]=triangles;if(id==='LC01')lcTriangles.push(...triangles);
   const r=Math.sqrt(Math.max(...boxes.map(b=>Math.max(Math.abs(b[0]),Math.abs(b[3]))**2+Math.max(Math.abs(b[1]),Math.abs(b[4]))**2+Math.max(Math.abs(b[2]),Math.abs(b[5]))**2)));
-  profiles[id]={schemaVersion:1,shipTypeId:id,assetHash:createHash('sha256').update(bytes).digest('hex'),referenceAssetHash:referenceHash,coordinateVersion:'center-shared-lc01-destroyer15-rotateY90-v3',hullMesh:hullNames[id],boxes,hitBroadRadius:r+1e-6*Math.max(1,r)};
+  profiles[id]={schemaVersion:1,shipTypeId:id,assetHash:createHash('sha256').update(bytes).digest('hex'),referenceAssetHash:referenceHash,coordinateVersion:'center-shared-lc01-destroyer2-rotateY90-v4',hullMesh:hullNames[id],boxes,hitBroadRadius:r+1e-6*Math.max(1,r)};
   console.log(id,JSON.stringify(profiles[id]));
 }
 fs.mkdirSync(output,{recursive:true});fs.writeFileSync(path.join(output,'ship-colliders.json'),JSON.stringify({schemaVersion:1,profiles},null,2)+'\n');

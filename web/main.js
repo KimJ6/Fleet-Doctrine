@@ -14,12 +14,12 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { CONFIG, COMMAND_GRID, BATTLEFIELD, MOVEMENT_BOUNDS, ZONES, SCORE_CONFIG, zoneCounts, gridToWorld, worldToNearestGrid, insideBattlefield, declareHyperspace, cancelHyperspace, setDestination, setMovementPolicy, setPatrolRoute, setCombatPolicy, setDefenseAnchor, ECONOMY_CONFIG, configureBalance, createEmptyFleet, purchaseShip, assignReserve, deployReserves, prepareEnemyAI, finalizeEnemyAI, checkRecovery, initialState, ship as createShip, slots, grid, dimensions, validateSize, sizeForSpacing, step, start } from './simulation.js?v=enemy-ai-20261202o';
 import { approximateMoveBatch } from './ship-rig-adapter.js?v=runtime-20261201g';
-import { loadShipViews } from './ship-view.js?v=enemy-profile-20261202c';
+import { loadShipViews } from './ship-view.js?v=destroyer2-20261202';
 import { loadBalance } from './balance.js?v=jump-20261201f';
 import { createBattleCombat } from './weapon-combat.js?v=jump-optimization-20261201a';
 import { createEffects } from './effects.js?v=quality-20261202a';
 import { AudioDirector } from './audio-director.js';
-import { createCameraInput } from './camera-input.js?v=quality-20261202a';
+import { createCameraInput } from './camera-input.js?v=camera-20261202b';
 import { createStatusUI, fleetActivity, tacticNames, zoneColors, zoneFactionColor } from './status-ui.js?v=enemy-ai-20261202b';
 
 
