@@ -1493,6 +1493,7 @@ const { sampleEngineEffects, updateVisualEffects, updateRays, impactEffects } =
     rigs,
     CONFIG,
     getActiveCamera: () => activeCamera,
+    getViewportHeight: () => viewport.clientHeight,
     audio,
   });
 const gpuProfile = (() => {

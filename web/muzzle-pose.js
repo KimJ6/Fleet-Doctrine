@@ -44,6 +44,7 @@ export function muzzlePoseFromData(
   shipRotation,
   yaw = weapon.yaw,
   pitch = weapon.pitch,
+  out = null,
 ) {
   matrix.compose(shipPosition, shipRotation, chain.rootScale);
   for (const part of chain.parts) {
@@ -69,13 +70,14 @@ export function muzzlePoseFromData(
       );
     matrix.multiply(local.compose(part.position, rotation, part.scale));
   }
-  const position = new THREE.Vector3();
+  const position = out?.position ?? new THREE.Vector3();
   matrix.decompose(position, resultRotation, resultScale);
+  const direction = (out?.direction ?? new THREE.Vector3()).set(0, 0, 1)
+    .applyQuaternion(resultRotation).normalize();
+  if (out) return out;
   return {
     position,
-    direction: new THREE.Vector3(0, 0, 1)
-      .applyQuaternion(resultRotation)
-      .normalize(),
+    direction,
   };
 }
 // Cache coarse rig-local firing directions; exact firing and collision checks remain separate.

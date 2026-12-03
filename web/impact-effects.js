@@ -175,16 +175,20 @@ function batch(scene, geometry, material, capacity) {
 
 const shieldVertex = `
 attribute vec3 i_center; attribute vec4 i_rotation; attribute vec4 i_params; attribute vec2 i_shape;
-uniform float uTime; varying float vRadial; varying float vAlpha;
+uniform float uTime; varying float vRadial; varying float vAlpha; varying float vBreak; varying float vAge;
 vec3 rotateQ(vec4 q,vec3 v){return v+2.0*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
 void main(){float u=clamp((uTime-i_params.x)/(i_shape.y>0.0?.12:i_params.y),0.0,1.0);float angle=position.x*i_params.z*(0.25+0.75*(1.0-pow(1.0-u,3.0)));
+vAge=uTime-i_params.x;vBreak=i_shape.y<-.5?1.0:0.0;if(vBreak>0.5)angle=position.x*mix(0.349066,1.48353,clamp((vAge-.08)/.24,0.0,1.0));
 vec3 local=vec3(sin(angle)*position.y,sin(angle)*position.z,cos(angle));
 vec3 p=i_center+rotateQ(i_rotation,local)*i_shape.x; vRadial=position.x;vAlpha=i_params.w*(i_shape.y>0.0?1.0:pow(1.0-u,2.0));
+if(vBreak>0.5)vAlpha=i_params.w*(1.0-smoothstep(.32,.50,vAge));
 gl_Position=projectionMatrix*viewMatrix*vec4(p,1.0);}`;
 const shieldFragment = `
-uniform vec3 centerColor;uniform vec3 bodyColor;uniform vec3 edgeColor;varying float vRadial;varying float vAlpha;
+uniform vec3 centerColor;uniform vec3 bodyColor;uniform vec3 edgeColor;varying float vRadial;varying float vAlpha;varying float vBreak;varying float vAge;
 void main(){vec3 c=mix(centerColor,bodyColor,smoothstep(0.0,0.45,vRadial));c=mix(c,edgeColor,smoothstep(0.55,1.0,vRadial));
-float a=vAlpha*(1.0-smoothstep(0.55,1.0,vRadial));gl_FragColor=vec4(c,a);
+float a=vAlpha*(1.0-smoothstep(0.55,1.0,vRadial));
+if(vBreak>0.5){float wave=smoothstep(.72,.92,vRadial)*(1.0-smoothstep(.98,1.0,vRadial));float flash=(1.0-smoothstep(0.0,.08,vAge))*(1.0-smoothstep(.0,.55,vRadial));c=mix(bodyColor,centerColor,clamp(wave+flash,0.0,1.0));c=mix(c,vec3(.82,.97,1.0),flash);a=vAlpha*clamp(.35*(1.0-vRadial)+wave+flash,0.0,1.0);}
+gl_FragColor=vec4(c,a);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
@@ -329,11 +333,11 @@ export function createImpactEffects({
       return null;
     let list = shieldByShip.get(ship),
       slot = null;
-    if (list) {
+    if (list && !broken) {
       let best = Math.cos((20 * Math.PI) / 180);
       for (const s of list) {
         const dot = s.local.dot(v2);
-        if (!s.rayId && now - s.start <= 0.06 && dot >= best) {
+        if (!s.rayId && s.d !== -1 && now - s.start <= 0.06 && dot >= best) {
           best = dot;
           slot = s;
         }
@@ -342,7 +346,7 @@ export function createImpactEffects({
     if (slot) merged++;
     else if (list?.length >= 3) {
       slot = list
-        .filter((s) => !s.rayId)
+        .filter((s) => !s.rayId && s.d !== -1)
         .reduce((a, b) => (!a || b.start < a.start ? b : a), null);
       if (!slot) {
         dropped++;
@@ -351,6 +355,15 @@ export function createImpactEffects({
       merged++;
     } else {
       slot = shields.allocate();
+      if (!slot && broken) {
+        const index = shields.slots.findIndex((s, i) => i < shields.count && !s.rayId && s.d !== -1);
+        if (index >= 0) {
+          forget(shields.slots[index]);
+          shields.remove(index);
+          slot = shields.allocate();
+          list = shieldByShip.get(ship);
+        }
+      }
       if (!slot) {
         dropped++;
         return null;
@@ -365,13 +378,14 @@ export function createImpactEffects({
     slot.ship = ship;
     slot.local.copy(v2);
     slot.start = now;
-    slot.duration = profile.duration;
+    slot.duration = broken ? 0.5 : profile.duration;
     slot.a = THREE.MathUtils.degToRad(
       Math.min(50, profile.angle * (broken ? 1.2 : 1)),
     );
     slot.b = Math.min(0.5, profile.shieldAlpha * (broken ? 1.15 : 1));
     slot.c = radius;
-    slot.d = 0;
+    slot.d = broken ? -1 : 0;
+    if (broken) { slot.a = THREE.MathUtils.degToRad(85); slot.b = 0.65; }
     return slot;
   }
   function addImpact(attack, profile, now) {
@@ -527,7 +541,11 @@ export function createImpactEffects({
         key = attack.weaponType?.startsWith("RAY") ? "RAY" : attack.weaponType,
         profile = profiles[key] || profiles.BOLT01;
       if (attack.rayActivationId) {
-        updateRay(event.ship, item, now);
+        if (item.shieldBroken) {
+          removeRay(attack.rayActivationId);
+          addShield(event.ship, attack, profile, true, now);
+          if (item.hpDamage > 0) updateRay(event.ship, item, now);
+        } else updateRay(event.ship, item, now);
         continue;
       }
       if (item.shieldAbsorbed > 0)

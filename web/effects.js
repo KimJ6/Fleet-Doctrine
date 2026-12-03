@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { createImpactEffects } from "./impact-effects.js";
+import { muzzlePoseFromData } from "./simulation.js";
 
 export function createEffects({
   state,
@@ -7,6 +8,7 @@ export function createEffects({
   rigs,
   CONFIG,
   getActiveCamera,
+  getViewportHeight = () => 1,
   audio = null,
 }) {
   const impactEffects = createImpactEffects({ scene, rigs, getActiveCamera });
@@ -71,11 +73,6 @@ export function createEffects({
     }
   };
   state.onCombatVisual = onCombatVisual;
-  const shotMaterial = new THREE.LineBasicMaterial({
-    color: 0xffd87a,
-    transparent: true,
-    opacity: 0.9,
-  });
   function lineBatch(material, alpha = false) {
     const geometry = new THREE.BufferGeometry();
     const line = new THREE.LineSegments(geometry, material);
@@ -152,13 +149,12 @@ export function createEffects({
       },
     };
   }
-  const rays = lineBatch(shotMaterial);
   // Visual-only effects. Combat remains authoritative in simulation.js.
   const boltSpecs = {
-    BOLT01: { width: 0.03, length: 0.25, speed: 80 },
-    BOLT02: { width: 0.038, length: 0.35, speed: 80 },
-    BOLT03: { width: 0.053, length: 0.5, speed: 80 },
-    BOLT04: { width: 0.075, length: 0.7, speed: 80 },
+    BOLT01: { width: 0.045, length: 0.80, minPixels: 1.5, speed: 80 },
+    BOLT02: { width: 0.060, length: 1.10, minPixels: 1.8, speed: 80 },
+    BOLT03: { width: 0.080, length: 1.40, minPixels: 2.2, speed: 80 },
+    BOLT04: { width: 0.110, length: 1.80, minPixels: 2.8, speed: 80 },
   };
   const fxStats = {
     requested: 0,
@@ -182,8 +178,20 @@ export function createEffects({
       uniforms: { rim: { value: new THREE.Color(color) } },
       vertexShader:
         "varying vec2 vUv; void main(){vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0);}",
-      fragmentShader:
-        "varying vec2 vUv; uniform vec3 rim; void main(){float x=abs(vUv.x*2.0-1.0); float tip=1.0-smoothstep(0.72,1.0,abs(vUv.y*2.0-1.0)); float a=(1.0-smoothstep(0.75,1.0,x))*tip; vec3 c=mix(vec3(1.0),rim,smoothstep(0.12,0.8,x)); gl_FragColor=vec4(c,a);}",
+      fragmentShader: `varying vec2 vUv; uniform vec3 rim;
+        void main(){
+          float forward=clamp(vUv.y,0.0,1.0);
+          float taper=mix(0.16,1.0,smoothstep(0.0,0.75,forward));
+          float x=abs(vUv.x*2.0-1.0)/taper;
+          float edge=1.0-smoothstep(0.72,1.0,x);
+          float ends=smoothstep(0.0,0.12,forward)*(1.0-smoothstep(0.90,1.0,forward));
+          float alpha=edge*ends*mix(0.30,1.0,smoothstep(0.0,0.8,forward));
+          vec3 c=mix(vec3(1.0),rim,smoothstep(0.10,0.85,x));
+          c*=mix(0.65,1.0,smoothstep(0.0,0.75,forward));
+          gl_FragColor=vec4(c,alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
     });
   }
   const fxMatrix = new THREE.Matrix4(),
@@ -196,6 +204,7 @@ export function createEffects({
     fxRight = new THREE.Vector3(),
     fxNormal = new THREE.Vector3(),
     fxCamera = new THREE.Vector3(),
+    fxCameraForward = new THREE.Vector3(),
     fxY = new THREE.Vector3(0, 1, 0),
     fxZ = new THREE.Vector3(0, 0, 1),
     fxNodeQ = new THREE.Quaternion();
@@ -241,9 +250,41 @@ export function createEffects({
     return batch;
   }
   const boltBatches = {
-    ALLY: makeBatch(boltPlane, boltShader(0x218cff)),
-    ENEMY: makeBatch(boltPlane, boltShader(0xff3434)),
+    ALLY: makeBatch(boltPlane, boltShader(0x55b9ff)),
+    ENEMY: makeBatch(boltPlane, boltShader(0xff6262)),
   };
+  const rayMaterial = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { rim: { value: new THREE.Color(0xffd87a) } },
+    vertexShader: `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0);}`,
+    fragmentShader: `varying vec2 vUv;uniform vec3 rim;void main(){float x=abs(vUv.x*2.0-1.0);float a=1.0-smoothstep(.72,1.0,x);vec3 c=mix(vec3(1.0),rim,smoothstep(.3,.85,x));gl_FragColor=vec4(c,a);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+  });
+  const rays = makeBatch(boltPlane, rayMaterial);
+  const chargeTiming = new THREE.InstancedBufferAttribute(new Float32Array(128 * 3), 3);
+  chargeTiming.setUsage(THREE.DynamicDrawUsage);
+  boltPlane.setAttribute("iChargeTiming", chargeTiming);
+  const chargeMaterial = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { uTime: { value: 0 }, rim: { value: new THREE.Color(0xffd87a) } },
+    vertexShader: `attribute vec3 iChargeTiming;uniform float uTime;varying vec2 vUv;varying float vAlpha;
+      void main(){vUv=uv;float u=clamp((uTime-iChargeTiming.x)/iChargeTiming.y,0.0,1.0);float a=u*1.5707963;float c=cos(a),s=sin(a);vec2 p=mat2(c,-s,s,c)*position.xy*mix(.08,.45,u);vAlpha=.95*u*(iChargeTiming.z<0.0?1.0:clamp(1.0-(uTime-iChargeTiming.z)/.08,0.0,1.0));gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,0.0,1.0);}`,
+    fragmentShader: `varying vec2 vUv;varying float vAlpha;uniform vec3 rim;void main(){vec2 p=abs(vUv*2.0-1.0);float h=(1.0-smoothstep(.06,.20,p.y))*(1.0-smoothstep(.60,1.0,p.x));float v=(1.0-smoothstep(.06,.20,p.x))*(1.0-smoothstep(.60,1.0,p.y));float center=1.0-smoothstep(.03,.38,length(p));float a=clamp(max(max(h,v),center),0.0,1.0)*vAlpha;vec3 c=mix(rim,vec3(1.0),center);gl_FragColor=vec4(c,a);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+  });
+  const chargeMesh = new THREE.InstancedMesh(boltPlane, chargeMaterial, 128);
+  chargeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  chargeMesh.frustumCulled = false;
+  chargeMesh.count = 0;
+  scene.add(chargeMesh);
+  const chargeSlots = [], chargeIndices = new Map();
+  const chargePose = { position: new THREE.Vector3(), direction: new THREE.Vector3() };
+  let chargeFrame = 0;
+  let boltProjectionY = NaN, boltViewportHeight = NaN, boltWidthFactor = 0;
   const ringGeometry = new THREE.RingGeometry(0.037, 0.052, 16),
     ringMaterial = new THREE.MeshBasicMaterial({
       color: 0x68cfff,
@@ -524,7 +565,15 @@ export function createEffects({
     queue.length = 0;
     fxStats.peakActive = Math.max(fxStats.peakActive, activeBolts.length);
     for (const b of Object.values(boltBatches)) b.begin();
-    getActiveCamera().getWorldPosition(fxCamera);
+    const boltCamera = getActiveCamera(), viewportHeight = Math.max(1, getViewportHeight());
+    const projectionY = boltCamera.projectionMatrix.elements[5];
+    if (projectionY !== boltProjectionY || viewportHeight !== boltViewportHeight) {
+      boltProjectionY = projectionY;
+      boltViewportHeight = viewportHeight;
+      boltWidthFactor = 2 / (Math.abs(projectionY) * viewportHeight);
+    }
+    boltCamera.getWorldPosition(fxCamera);
+    boltCamera.getWorldDirection(fxCameraForward);
     for (let i = activeBolts.length - 1; i >= 0; i--) {
       const a = activeBolts[i],
         u = Math.max(0, (visualNow - a.visualTime) / a.flightDuration);
@@ -546,17 +595,47 @@ export function createEffects({
       fxNormal.subVectors(fxCamera, fxPos).normalize();
       fxRight.crossVectors(fxDir, fxNormal);
       if (fxRight.lengthSq() < 1e-8)
-        fxRight.set(1, 0, 0).applyQuaternion(getActiveCamera().quaternion);
+        fxRight.set(1, 0, 0).applyQuaternion(boltCamera.quaternion);
       fxRight.normalize();
       fxNormal.crossVectors(fxRight, fxDir).normalize();
       fxBasis.makeBasis(fxRight, fxDir, fxNormal);
       fxQuat.setFromRotationMatrix(fxBasis);
-      fxScale.set(a.spec.width, len, 1);
+      const depth = boltCamera.isOrthographicCamera ? 1 : Math.max(0, fxNormal.subVectors(fxPos, fxCamera).dot(fxCameraForward));
+      const width = THREE.MathUtils.clamp(boltWidthFactor * depth * a.spec.minPixels, a.spec.width, a.spec.width * 4);
+      fxScale.set(width, len, 1);
       fxMatrix.compose(fxPos, fxQuat, fxScale);
       if (boltBatches[a.team].add(fxMatrix)) fxStats.rendered++;
       else fxStats.droppedCapacity++;
     }
     for (const b of Object.values(boltBatches)) b.end();
+    chargeMaterial.uniforms.uTime.value = visualNow;
+    chargeFrame++;
+    if (state.phase === "RUNNING") for (const prep of state.rayPreparations ?? []) {
+      if (prep.cancelled || !prep.ship.alive || prep.ship.fieldActive === false || prep.ship.jumpState === "CHARGING") continue;
+      prep.chargeFrame = chargeFrame;
+      if (!chargeIndices.has(prep) && chargeSlots.length < 128) {
+        chargeIndices.set(prep, chargeSlots.length);
+        chargeSlots.push(prep);
+      }
+    }
+    for (let i = chargeSlots.length - 1; i >= 0; i--) {
+      const prep = chargeSlots[i];
+      if (prep.chargeFrame === chargeFrame) continue;
+      chargeIndices.delete(prep);
+      const last = chargeSlots.pop();
+      if (i < chargeSlots.length) { chargeSlots[i] = last; chargeIndices.set(last, i); }
+    }
+    for (let chargeCount = 0; chargeCount < chargeSlots.length; chargeCount++) {
+      const prep = chargeSlots[chargeCount];
+      const pose = muzzlePoseFromData(prep.weapon.muzzleChains[prep.muzzleIndex], prep.weapon, prep.ship.position, prep.ship.rotation, prep.weapon.combatState.yaw, prep.weapon.combatState.pitch, chargePose);
+      boltCamera.getWorldQuaternion(fxQuat);
+      fxScale.set(1, 1, 1);
+      fxMatrix.compose(pose.position, fxQuat, fxScale);
+      chargeMesh.setMatrixAt(chargeCount, fxMatrix);
+      chargeTiming.setXYZ(chargeCount, prep.startTime + visualOffset, prep.duration, prep.firedAt == null ? -1 : prep.firedAt + visualOffset);
+    }
+    chargeMesh.count = chargeSlots.length;
+    if (chargeSlots.length) { chargeMesh.instanceMatrix.needsUpdate = true; chargeTiming.needsUpdate = true; }
     ringBatch.begin();
     flameBatch.begin();
     trails.begin();
@@ -633,6 +712,7 @@ export function createEffects({
       const materials = new Set();
       for (const batch of [
         ...Object.values(boltBatches),
+        rays,
         ringBatch,
         flameBatch,
       ]) {
@@ -643,6 +723,11 @@ export function createEffects({
         materials.add(batch.material);
       }
       for (const material of materials) material.dispose();
+      scene.remove(chargeMesh);
+      chargeSlots.length = 0;
+      chargeIndices.clear();
+      chargeMesh.dispose();
+      chargeMaterial.dispose();
       boltPlane.dispose();
       ringGeometry.dispose();
       flameGeometry.dispose();
@@ -650,16 +735,37 @@ export function createEffects({
       trails.dispose();
       engineEffects.clear();
       engineTemplates.clear();
-      rays.dispose();
-      shotMaterial.dispose();
     },
     { once: false },
   );
 
   function updateRays() {
     rays.begin();
+    const camera = getActiveCamera();
+    camera.getWorldPosition(fxCamera);
+    camera.getWorldDirection(fxCameraForward);
     for (const ray of state.rayEffects) {
-      rays.addVectors(ray.origin, ray.position);
+      fxDir.subVectors(ray.position, ray.origin);
+      const length = fxDir.length();
+      if (length < 1e-7) continue;
+      fxDir.multiplyScalar(1 / length);
+      fxPos.copy(ray.origin).addScaledVector(fxDir, length * 0.5);
+      fxNormal.subVectors(fxCamera, fxPos).normalize();
+      fxRight.crossVectors(fxDir, fxNormal);
+      if (fxRight.lengthSq() < 1e-8) {
+        fxRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+        fxRight.addScaledVector(fxDir, -fxRight.dot(fxDir));
+        if (fxRight.lengthSq() < 1e-8) fxRight.set(0, 1, 0).cross(fxDir);
+      }
+      fxRight.normalize();
+      fxNormal.crossVectors(fxRight, fxDir).normalize();
+      fxBasis.makeBasis(fxRight, fxDir, fxNormal);
+      fxQuat.setFromRotationMatrix(fxBasis);
+      const depth = camera.isOrthographicCamera ? 1 : Math.max(0, fxNormal.subVectors(fxPos, fxCamera).dot(fxCameraForward));
+      const width = THREE.MathUtils.clamp(boltWidthFactor * depth * 2.5, 0.12, 0.48);
+      fxScale.set(width, length, 1);
+      fxMatrix.compose(fxPos, fxQuat, fxScale);
+      rays.add(fxMatrix);
     }
     rays.end();
   }

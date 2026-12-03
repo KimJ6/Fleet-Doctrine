@@ -419,7 +419,7 @@ export class AudioDirector {
           y: a.impact.y,
           z: a.impact.z,
         });
-        if (item.shieldBroken) this.enqueue("shield_break", a.impact, 75);
+        if (item.shieldBroken && !event.destroyedThisTick) this.enqueue("shield_break", a.impact, 75);
       }
     }
     if (event.destroyedThisTick)

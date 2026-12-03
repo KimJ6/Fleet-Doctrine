@@ -54,7 +54,25 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
     const shots = [],
       tick = Math.round(state.time / CONFIG.dt);
     state.rayEffects = [];
+    const preparations = (state.rayPreparations ??= []);
+    preparations.length = 0;
     for (const ship of ships) {
+      const preparationRig = rigs.get(ship.id);
+      if (preparationRig) for (const w of preparationRig.weapons) {
+        const pending = w.combatState.rayPreparations;
+        if (!pending) continue;
+        for (const [index, prep] of pending) {
+          if (prep.firedAt != null) {
+            if (state.time - prep.firedAt >= 0.08) pending.delete(index);
+            else preparations.push(prep);
+          } else if (!ship.alive || ship.fieldActive === false || ship.jumpState === "CHARGING" || !preparationRig.safe || w.combatState.cooldown > 0 || !w.target || !w.target.alive || w.target.id !== prep.targetId || tick - prep.lastTick > 1) {
+            pending.delete(index);
+          } else {
+            prep.lastTick = tick;
+            preparations.push(prep);
+          }
+        }
+      }
       if (ship.jumpState === "CHARGING") continue;
       const rig = rigs.get(ship.id);
       if (!rig?.safe) continue;
@@ -522,8 +540,9 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
               data.activeRays?.size ||
               groupActive ||
               tick < (data.returnRetryTick ?? 0)
-            )
+            ) {
               continue;
+            }
             const yaw = THREE.MathUtils.clamp(0, -4 + w.yaw, 4 + w.yaw),
               pitch = THREE.MathUtils.clamp(0, ...pitchRange({ ...w, yaw })),
               nextPitch = THREE.MathUtils.clamp(
@@ -621,8 +640,12 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
               range < 1e-6 ||
               range > (w.balance?.range ?? CONFIG.weaponRange) ||
               dir.dot(toward.normalize()) < 0.995
-            )
+            ) {
+              const cancelled = w.combatState.rayPreparations?.get(muzzleIndex);
+              if (cancelled) cancelled.cancelled = true;
+              w.combatState.rayPreparations?.delete(muzzleIndex);
               continue;
+            }
             // BOLT04 enters the game with the additional ships; its 0.075-wide
             // visual corresponds to a 0.0375 radius for both safety and hits.
             const radius = attackRadiusFor(w.balance?.id),
@@ -631,6 +654,19 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
                 ? (w.balance?.range ?? CONFIG.weaponRange) *
                   RAY_TRACE_MULTIPLIER
                 : range;
+            let preparation = null;
+            if (isRay && w.balance?.id === "RAY01") {
+              const pending = (w.combatState.rayPreparations ??= new Map());
+              preparation = pending.get(muzzleIndex);
+              if (!preparation) {
+                const readyTick = tick + Math.max(12, Math.ceil(0.30 / (12 * CONFIG.dt)) * 12);
+                preparation = { ship, weapon: w, muzzleIndex, targetId: w.target.id, startTime: state.time, readyTick, duration: (readyTick - tick) * CONFIG.dt, lastTick: tick, firedAt: null };
+                pending.set(muzzleIndex, preparation);
+                preparations.push(preparation);
+                continue;
+              }
+              if (tick < preparation.readyTick) continue;
+            }
             // Defer the expensive own-mesh safety check until the broad phase finds an enemy first hit.
             const validate = () => {
               if (!rig.safe) return false;
@@ -670,8 +706,15 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
                 ? w.balance.intervalTicks * CONFIG.dt
                 : undefined,
               validate,
+              onResolved: preparation ? (_hit, status) => {
+                if (status !== "hit") {
+                  preparation.cancelled = true;
+                  w.combatState.rayPreparations?.delete(muzzleIndex);
+                }
+              } : undefined,
               onHit: isRay
                 ? (hit) => {
+                    if (preparation) preparation.firedAt = state.time;
                     const d = w.combatState;
                     d.activeRays ??= new Map();
                     if (!d.activeRays.has(muzzleIndex))
