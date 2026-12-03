@@ -35,27 +35,26 @@ export function createEffects({
       state.rayEffects = state.rayEffects.filter(
         (ray) => !ray.id.startsWith(event.ship.id + ":"),
       );
-      for (const [id, r] of reservations)
-        if (r.prepared.ship === event.ship) reservations.delete(id);
+      for (const r of reservations.values())
+        if (r.prepared.ship === event.ship && !r.prepared.frozenEndpoint)
+          r.prepared.frozenEndpoint = impactEffects.boltEndpoint(r.prepared, new THREE.Vector3());
       for (const b of activeBolts)
-        if (b.prepared?.ship === event.ship) b.prepared = null;
-      for (const item of event.attacks) {
-        const request = requestFor(item.attack);
-        if (request) request.cancelVisual = true;
-      }
+        if (b.prepared?.ship === event.ship) {
+          b.prepared.frozenEndpoint ??= impactEffects.boltEndpoint(b.prepared, new THREE.Vector3());
+          b.impact.copy(b.prepared.frozenEndpoint);
+        }
       impactEffects.consume(event, now);
-      return;
     }
     for (const item of event.attacks) {
       const attack = item.attack;
       if (attack.rayActivationId) {
-        impactEffects.consume({ ship: event.ship, attacks: [item] }, now);
+        if (!event.destroyedThisTick) impactEffects.consume({ ship: event.ship, attacks: [item] }, now);
         continue;
       }
       const spec = boltSpecs[attack.weaponType],
         request = requestFor(attack);
       if (!spec || !request) {
-        impactEffects.consume({ ship: event.ship, attacks: [item] }, now);
+        if (!event.destroyedThisTick) impactEffects.consume({ ship: event.ship, attacks: [item] }, now);
         continue;
       }
       if (seenBoltIds.has(attack.id)) continue;
@@ -64,11 +63,13 @@ export function createEffects({
       seenBoltIds.add(attack.id);
       const prepared = impactEffects.prepareBolt(event.ship, item),
         endpoint = impactEffects.boltEndpoint(prepared, request.impact.clone());
+      if (event.destroyedThisTick) prepared.frozenEndpoint = endpoint.clone();
+      request.impact.copy(endpoint);
       request.visualTime = now;
       request.flightDuration = request.origin.distanceTo(endpoint) / spec.speed;
       request.arrivalTime = now + request.flightDuration;
       request.prepared = prepared;
-      if (reservations.size >= FX_MAX) continue;
+      if (reservations.size >= FX_MAX) { fxStats.reservationDropped++; continue; }
       reservations.set(attack.id, { prepared, arrival: request.arrivalTime });
     }
   };
@@ -161,6 +162,11 @@ export function createEffects({
     accepted: 0,
     rendered: 0,
     expiredBeforeRender: 0,
+    restoredBeforeRender: 0,
+    reservationDropped: 0,
+    poolExpansions: 0,
+    chargeDroppedCapacity: 0,
+    chargePeakActive: 0,
     droppedCapacity: 0,
     invalid: 0,
     peakActive: 0,
@@ -230,6 +236,7 @@ export function createEffects({
       }
       scene.add(next);
       batch.mesh = next;
+      if (batch.capacity) fxStats.poolExpansions++;
       batch.capacity = cap;
       return true;
     };
@@ -263,7 +270,8 @@ export function createEffects({
     }`,
   });
   const rays = makeBatch(boltPlane, rayMaterial);
-  const chargeTiming = new THREE.InstancedBufferAttribute(new Float32Array(128 * 3), 3);
+  let chargeCapacity = 128;
+  let chargeTiming = new THREE.InstancedBufferAttribute(new Float32Array(chargeCapacity * 3), 3);
   chargeTiming.setUsage(THREE.DynamicDrawUsage);
   boltPlane.setAttribute("iChargeTiming", chargeTiming);
   const chargeMaterial = new THREE.ShaderMaterial({
@@ -276,13 +284,15 @@ export function createEffects({
       #include <colorspace_fragment>
     }`,
   });
-  const chargeMesh = new THREE.InstancedMesh(boltPlane, chargeMaterial, 128);
+  let chargeMesh = new THREE.InstancedMesh(boltPlane, chargeMaterial, chargeCapacity);
   chargeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   chargeMesh.frustumCulled = false;
   chargeMesh.count = 0;
   scene.add(chargeMesh);
   const chargeSlots = [], chargeIndices = new Map();
   const chargePose = { position: new THREE.Vector3(), direction: new THREE.Vector3() };
+  const getVfxStats = () => ({ ...fxStats, chargeActive: chargeSlots.length, chargeCapacity, impact: impactEffects.stats() });
+  state.vfxStats = getVfxStats;
   let chargeFrame = 0;
   let boltProjectionY = NaN, boltViewportHeight = NaN, boltWidthFactor = 0;
   const ringGeometry = new THREE.RingGeometry(0.037, 0.052, 16),
@@ -503,20 +513,39 @@ export function createEffects({
       visualOffset += Math.max(0, elapsed);
     const visualNow = state.time + visualOffset;
     if (state.phase !== "RUNNING") state.rayEffects = [];
+    const restoreBolt = (bolt) => {
+      if (visualNow < bolt.arrivalTime || bolt.renderedOnce || bolt.restored) return;
+      fxStats.expiredBeforeRender++;
+      if (visualNow - bolt.arrivalTime >= 0.32) return;
+      bolt.visualTime = visualNow;
+      bolt.flightDuration = 0.03;
+      bolt.arrivalTime = visualNow + 0.03;
+      bolt.restored = true;
+      const reservation = reservations.get(bolt.id);
+      if (reservation) reservation.arrival = bolt.arrivalTime;
+      fxStats.restoredBeforeRender++;
+    };
+    for (const bolt of activeBolts) restoreBolt(bolt);
+    for (const req of state.fxRequests ?? []) {
+      if (!Number.isFinite(req.arrivalTime) && boltSpecs[req.type] && req.origin && req.impact) {
+        req.visualTime ??= req.tickTime + visualOffset;
+        req.flightDuration ??= req.origin.distanceTo(req.impact) / boltSpecs[req.type].speed;
+        req.arrivalTime = req.visualTime + req.flightDuration;
+      }
+      if (Number.isFinite(req.arrivalTime)) restoreBolt(req);
+    }
     for (const [id, r] of reservations)
       if (visualNow >= r.arrival) {
         reservations.delete(id);
         if (visualNow - r.arrival < 0.32) {
-          impactEffects.showBolt(r.prepared, r.arrival);
-          try {
-            audio?.impact(
-              r.prepared.item,
-              impactEffects.boltEndpoint(r.prepared, fxPos),
-            );
-          } catch (error) {
-            console.warn("피격 음향 오류", error);
-          }
-        }
+          if (impactEffects.showBolt(r.prepared, visualNow)) {
+            try {
+              audio?.impact(r.prepared.item, impactEffects.boltEndpoint(r.prepared, fxPos));
+            } catch (error) {
+              console.warn("피격 음향 오류", error);
+            }
+          } else fxStats.reservationDropped++;
+        } else fxStats.reservationDropped++;
       }
     impactEffects.syncRays(
       state.phase === "RUNNING" ? state.rayEffects : [],
@@ -545,11 +574,11 @@ export function createEffects({
           req.flightDuration ?? req.origin.distanceTo(req.impact) / spec.speed,
         arrivalTime = req.arrivalTime ?? visualTime + flightDuration;
       if (visualNow >= arrivalTime) {
-        fxStats.expiredBeforeRender++;
         continue;
       }
       if (activeBolts.length >= FX_MAX) {
         fxStats.droppedCapacity++;
+        if (reservations.delete(req.id)) fxStats.reservationDropped++;
         continue;
       }
       activeBolts.push({
@@ -580,14 +609,15 @@ export function createEffects({
       if (a.prepared?.ship.alive)
         impactEffects.boltEndpoint(a.prepared, a.impact);
       if (u >= 1) {
-        activeBolts.splice(i, 1);
+        activeBolts[i] = activeBolts[activeBolts.length - 1];
+        activeBolts.pop();
         continue;
       }
       fxDir.subVectors(a.impact, a.origin);
       const distance = fxDir.length();
       if (distance < 1e-9) continue;
       fxDir.multiplyScalar(1 / distance);
-      const front = u * distance,
+      const front = a.restored ? Math.max(Math.min(distance, a.spec.length) * 0.25, distance - a.spec.length * (1 - u)) : u * distance,
         back = Math.max(0, front - a.spec.length),
         len = front - back;
       if (len <= 1e-7) continue;
@@ -604,7 +634,7 @@ export function createEffects({
       const width = THREE.MathUtils.clamp(boltWidthFactor * depth * a.spec.minPixels, a.spec.width, a.spec.width * 4);
       fxScale.set(width, len, 1);
       fxMatrix.compose(fxPos, fxQuat, fxScale);
-      if (boltBatches[a.team].add(fxMatrix)) fxStats.rendered++;
+      if (boltBatches[a.team].add(fxMatrix)) { fxStats.rendered++; a.renderedOnce = true; }
       else fxStats.droppedCapacity++;
     }
     for (const b of Object.values(boltBatches)) b.end();
@@ -613,9 +643,33 @@ export function createEffects({
     if (state.phase === "RUNNING") for (const prep of state.rayPreparations ?? []) {
       if (prep.cancelled || !prep.ship.alive || prep.ship.fieldActive === false || prep.ship.jumpState === "CHARGING") continue;
       prep.chargeFrame = chargeFrame;
-      if (!chargeIndices.has(prep) && chargeSlots.length < 128) {
+      if (!chargeIndices.has(prep) && chargeSlots.length >= chargeCapacity && chargeCapacity < FX_MAX) {
+        const nextCapacity = Math.min(FX_MAX, chargeCapacity * 2);
+        const nextTiming = new THREE.InstancedBufferAttribute(new Float32Array(nextCapacity * 3), 3);
+        nextTiming.array.set(chargeTiming.array);
+        nextTiming.setUsage(THREE.DynamicDrawUsage);
+        boltPlane.dispose();
+        chargeTiming = nextTiming;
+        boltPlane.setAttribute("iChargeTiming", chargeTiming);
+        const nextMesh = new THREE.InstancedMesh(boltPlane, chargeMaterial, nextCapacity);
+        nextMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        nextMesh.frustumCulled = false;
+        nextMesh.count = chargeMesh.count;
+        for (let i = 0; i < chargeMesh.count; i++) { chargeMesh.getMatrixAt(i, fxMatrix); nextMesh.setMatrixAt(i, fxMatrix); }
+        scene.remove(chargeMesh);
+        chargeMesh.dispose();
+        chargeMesh = nextMesh;
+        scene.add(chargeMesh);
+        chargeCapacity = nextCapacity;
+        fxStats.poolExpansions++;
+      }
+      if (!chargeIndices.has(prep) && chargeSlots.length < chargeCapacity) {
         chargeIndices.set(prep, chargeSlots.length);
         chargeSlots.push(prep);
+        fxStats.chargePeakActive = Math.max(fxStats.chargePeakActive, chargeSlots.length);
+      } else if (!chargeIndices.has(prep) && !prep.chargeCapacityDropped) {
+        prep.chargeCapacityDropped = true;
+        fxStats.chargeDroppedCapacity++;
       }
     }
     for (let i = chargeSlots.length - 1; i >= 0; i--) {
@@ -706,6 +760,7 @@ export function createEffects({
       if (state.onCombatVisual === onCombatVisual) state.onCombatVisual = null;
       if (state.onRayVisualStop === onRayVisualStop)
         state.onRayVisualStop = null;
+      if (state.vfxStats === getVfxStats) state.vfxStats = null;
       reservations.clear();
       seenBoltIds.clear();
       impactEffects.dispose();
@@ -774,5 +829,6 @@ export function createEffects({
     updateVisualEffects,
     updateRays,
     impactEffects,
+    stats: getVfxStats,
   };
 }

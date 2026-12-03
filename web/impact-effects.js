@@ -81,6 +81,7 @@ function quadGeometry() {
   return g;
 }
 function batch(scene, geometry, material, capacity) {
+  const maxCapacity = 8192;
   const attributes = {
     center: new THREE.InstancedBufferAttribute(
       new Float32Array(capacity * 3),
@@ -119,7 +120,7 @@ function batch(scene, geometry, material, capacity) {
     c: 0,
     d: 0,
   }));
-  let count = 0,
+  let count = 0, expansions = 0, peakActive = 0,
     dirty = true;
   return {
     mesh,
@@ -129,13 +130,32 @@ function batch(scene, geometry, material, capacity) {
     get count() {
       return count;
     },
+    get capacity() { return capacity; },
+    get expansions() { return expansions; },
+    get peakActive() { return peakActive; },
     markDirty() {
       dirty = true;
     },
     allocate() {
-      if (count >= capacity) return null;
+      if (count >= capacity) {
+        if (capacity >= maxCapacity) return null;
+        const next = Math.min(maxCapacity, capacity * 2);
+        geometry.dispose();
+        for (const [name, attribute] of Object.entries(attributes)) {
+          const replacement = new THREE.InstancedBufferAttribute(new Float32Array(next * attribute.itemSize), attribute.itemSize);
+          replacement.array.set(attribute.array);
+          replacement.setUsage(THREE.DynamicDrawUsage);
+          attributes[name] = replacement;
+          geometry.setAttribute("i_" + name, replacement);
+        }
+        while (slots.length < next) slots.push({ center: new THREE.Vector3(), rotation: new THREE.Quaternion(), local: new THREE.Vector3(), ship: null, start: 0, duration: 0, a: 0, b: 0, c: 0, d: 0 });
+        capacity = next;
+        expansions++;
+      }
       dirty = true;
-      return slots[count++];
+      const slot = slots[count++];
+      peakActive = Math.max(peakActive, count);
+      return slot;
     },
     remove(i) {
       dirty = true;
@@ -295,7 +315,7 @@ export function createImpactEffects({
     visualBox = new THREE.Box3(),
     raySlots = new Map();
   let dropped = 0,
-    merged = 0;
+    merged = 0, replaced = 0;
   function forget(slot) {
     const list = shieldByShip.get(slot.ship);
     if (!list) return;
@@ -334,17 +354,19 @@ export function createImpactEffects({
     let list = shieldByShip.get(ship),
       slot = null;
     if (list && !broken) {
-      let best = Math.cos((20 * Math.PI) / 180);
+      let best = Math.cos((12 * Math.PI) / 180);
       for (const s of list) {
         const dot = s.local.dot(v2);
-        if (!s.rayId && s.d !== -1 && now - s.start <= 0.06 && dot >= best) {
+        if (!s.rayId && s.d !== -1 && now - s.start <= 0.04 && dot >= best) {
           best = dot;
           slot = s;
         }
       }
     }
+    const wasMerged = !!slot;
+    const previousAlpha = slot?.b ?? 0, previousAngle = slot?.a ?? 0;
     if (slot) merged++;
-    else if (list?.length >= 3) {
+    else if (list?.length >= 6) {
       slot = list
         .filter((s) => !s.rayId && s.d !== -1)
         .reduce((a, b) => (!a || b.start < a.start ? b : a), null);
@@ -352,7 +374,7 @@ export function createImpactEffects({
         dropped++;
         return null;
       }
-      merged++;
+      replaced++;
     } else {
       slot = shields.allocate();
       if (!slot && broken) {
@@ -385,6 +407,7 @@ export function createImpactEffects({
     slot.b = Math.min(0.5, profile.shieldAlpha * (broken ? 1.15 : 1));
     slot.c = radius;
     slot.d = broken ? -1 : 0;
+    if (wasMerged) { slot.a = Math.min(THREE.MathUtils.degToRad(50), Math.max(slot.a, previousAngle) * 1.08); slot.b = Math.min(0.5, Math.max(slot.b, previousAlpha) * 1.12); }
     if (broken) { slot.a = THREE.MathUtils.degToRad(85); slot.b = 0.65; }
     return slot;
   }
@@ -570,6 +593,7 @@ export function createImpactEffects({
     return { ship, item, localImpact, shieldLocal };
   }
   function boltEndpoint(prepared, out) {
+    if (prepared.frozenEndpoint) return out.copy(prepared.frozenEndpoint);
     const local = prepared.shieldLocal
       ? v0
           .copy(prepared.shieldLocal)
@@ -581,7 +605,7 @@ export function createImpactEffects({
       .add(prepared.ship.position);
   }
   function showBolt(prepared, now) {
-    if (!prepared.ship.alive) return;
+    if (!prepared.ship.alive) return false;
     const item = prepared.item,
       attack = {
         ...item.attack,
@@ -592,6 +616,7 @@ export function createImpactEffects({
         shieldLocal: prepared.shieldLocal,
       };
     consume({ ship: prepared.ship, attacks: [{ ...item, attack }] }, now);
+    return true;
   }
   function syncRays(rays, now, forceStop = false) {
     const active = new Map(
@@ -706,6 +731,9 @@ export function createImpactEffects({
       rays: raySlots.size,
       dropped,
       merged,
+      replaced,
+      expansions: { shields: shields.expansions, impacts: impacts.expansions, deaths: deaths.expansions },
+      peakActive: { shields: shields.peakActive, impacts: impacts.peakActive, deaths: deaths.peakActive },
     }),
     dispose() {
       raySlots.clear();

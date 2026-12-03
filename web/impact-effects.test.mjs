@@ -70,6 +70,24 @@ game.combatTick(state, [owner, target], 1 / 60);
 assert.equal(target.alive, false);
 assert.equal(target.hp, 0);
 assert.equal(fx.impactEffects.stats().deaths, 1);
+assert.equal(state.fxRequests.length, 1, "lethal Bolt request is retained");
+state.time = 0.1;
+fx.updateVisualEffects();
+assert.equal(fx.stats().restoredBeforeRender, 1, "late Bolt is restored");
+assert(fx.stats().rendered >= 1, "late lethal Bolt renders");
+const rayAttack = { weaponType: "RAY01", rayActivationId: "pool-ray", origin: new T.Vector3(0, 0, 4), impact: new T.Vector3(0, 0, 1), direction: new T.Vector3(0, 0, -1) };
+fx.impactEffects.consume({ ship: owner, attacks: [{ attack: rayAttack, shieldAbsorbed: 1, hpDamage: 0 }] }, state.time);
+const impactAttack = { ...rayAttack, weaponType: "BOLT01", rayActivationId: undefined };
+for (let i = 0; i < 513; i++) fx.impactEffects.consume({ ship: owner, attacks: [{ attack: impactAttack, shieldAbsorbed: 0, hpDamage: 1 }] }, state.time);
+assert.equal(fx.impactEffects.stats().impacts, 513);
+assert.equal(fx.impactEffects.stats().expansions.impacts, 1);
+assert.equal(fx.impactEffects.stats().rays, 1, "Ray session survives pool growth");
+for (let i = 0; i < 256; i++) {
+  const shieldShip = makeShip(`shield-${i}`, 0, "A");
+  fx.impactEffects.consume({ ship: shieldShip, attacks: [{ attack: impactAttack, shieldAbsorbed: 1, hpDamage: 0 }] }, state.time);
+}
+assert.equal(fx.impactEffects.stats().expansions.shields, 1);
+assert.equal(fx.impactEffects.stats().rays, 1, "Ray slot survives shield pool growth");
 fx.impactEffects.update(0);
 fx.impactEffects.syncShipView(target, view);
 assert.equal(view.visible, true);
@@ -94,6 +112,10 @@ assert.equal(view.visible, false);
 assert.equal(fx.impactEffects.stats().deaths, 1);
 fx.updateVisualEffects(0.73, false);
 assert.equal(fx.impactEffects.stats().deaths, 0);
+for (let i = 0; i < 129; i++)
+  fx.impactEffects.consume({ ship: makeShip(`death-${i}`, 0, "B"), attacks: [], destroyedThisTick: true }, 1);
+assert.equal(fx.impactEffects.stats().deaths, 129);
+assert.equal(fx.impactEffects.stats().expansions.deaths, 1);
 console.log(
   "PASS actual lethal damage, death hold, automatic tail and slot release",
 );

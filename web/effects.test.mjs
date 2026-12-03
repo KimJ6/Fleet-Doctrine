@@ -6,6 +6,7 @@ let handler;
 window.addEventListener = (type, fn) => {
   if (type === "pagehide") handler = fn;
 };
+const audioEvents = [];
 const scene = new T.Scene(),
   view = new T.Group(),
   node = new T.Object3D();
@@ -34,6 +35,7 @@ const ship = {
     rigs,
     CONFIG: { dt: 1 / 60 },
     getActiveCamera: () => camera,
+    audio: { combat() {}, engine() {}, impact(item) { audioEvents.push(item); } },
   });
 ship.colliderProfile = { hitBroadRadius: 1.2 };
 const attack = {
@@ -59,7 +61,7 @@ assert(Math.abs(meshes[0].geometry.attributes.i_shape.getX(0) - 1.2) < 1e-6);
 assert(
   Math.abs(
     meshes[0].geometry.attributes.i_params.getZ(0) -
-      T.MathUtils.degToRad(31.5 * 1.2),
+      T.MathUtils.degToRad(85),
   ) < 1e-6,
 );
 state.time = 1;
@@ -89,9 +91,13 @@ ship.position.x = 3;
 state.time = 0.02;
 fx.updateVisualEffects();
 assert.equal(fx.impactEffects.stats().impacts, 0);
+assert.equal(audioEvents.length, 0);
+fx.updateVisualEffects(0.1);
+assert.equal(audioEvents.length, 0, "paused simulation time does not advance impact audio");
 state.phase = "PREPARATION";
 fx.updateVisualEffects(0.02);
 assert.equal(fx.impactEffects.stats().impacts, 1);
+assert.equal(audioEvents.length, 1, "impact audio accompanies visual playback");
 assert(Math.abs(meshes[1].geometry.attributes.i_center.getX(0) - 3) < 1e-6);
 fx.updateVisualEffects();
 assert.equal(fx.impactEffects.stats().impacts, 1);
@@ -189,6 +195,14 @@ trail.geometry.addEventListener("dispose", () => disposed++);
 handler({ persisted: true });
 assert.equal(disposed, 0);
 assert.ok(scene.children.includes(trail));
+const chargeWeapon = { muzzleChains: [{ rootScale: new T.Vector3(1, 1, 1), parts: [] }], combatState: { yaw: 0, pitch: 0 } };
+state.rayPreparations = Array.from({ length: 129 }, () => ({ ship, weapon: chargeWeapon, muzzleIndex: 0, startTime: state.time, duration: 0.3, firedAt: null }));
+fx.updateVisualEffects();
+assert.equal(fx.stats().chargeActive, 129);
+assert.equal(fx.stats().chargeCapacity, 256);
+state.rayPreparations = [];
+fx.updateVisualEffects();
+assert.equal(fx.stats().chargeActive, 0);
 ship.alive = false;
 state.time = 2;
 fx.sampleEngineEffects();
@@ -200,7 +214,7 @@ state.rayEffects = [
 ];
 fx.updateRays();
 const ray = scene.children.find(
-  (x) => x.type === "LineSegments" && x.material.color?.getHex() === 0xffd87a,
+  (x) => x.isInstancedMesh && x.material.uniforms?.rim?.value?.getHex() === 0xffd87a && !x.material.uniforms?.uTime,
 );
 assert.ok(ray);
 let rayDisposed = 0;
