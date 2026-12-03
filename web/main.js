@@ -565,6 +565,7 @@ const tacticalGuides = createTacticalGuides({
   tacticLabels,
   isEditing: () => !!draft,
   getPreview: () => picker.getPreview(),
+  hasXZHover: () => picker.hasXZHover(),
   getSelected: () => selected,
   getCamera: () => activeCamera,
   getChosenShip: () => chosenShip,

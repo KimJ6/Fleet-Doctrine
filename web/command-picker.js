@@ -298,7 +298,7 @@ export function createCommandPicker({
     if (d) {
       const p = hover?.point ?? { ix: d.ix, iy: d.iy, iz: d.iz };
       preview = hoverWorld.copy(gridToWorld(p));
-    } else if (hover) preview = hoverWorld.copy(hover.world);
+    }
     if (hover) {
       pickMarker.position.copy(hover.world);
       if (d) {
@@ -319,6 +319,7 @@ export function createCommandPicker({
     sampleY,
     update,
     getPreview: () => preview,
+    hasXZHover: () => !getDraft() && !!hover,
     isSelectedMarker: (node) => {const marker=markers.get(getSelected()?.id);return !!marker && !marker.hidden && marker.contains(node);},
     hide: () => {
       strip.visible = guide.visible = pickMarker.visible = false;

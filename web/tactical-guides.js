@@ -9,6 +9,7 @@ export function createTacticalGuides({
   tacticLabels,
   isEditing,
   getPreview,
+  hasXZHover,
   getSelected,
   getCamera,
   getChosenShip,
@@ -144,7 +145,7 @@ export function createTacticalGuides({
               : movement.movePoint;
         const preview = fleet === selected ? getPreview() : null;
         if (preview) addArrow(add, fleet.anchor, preview, 3);
-        else if (point && $("show-movement").checked) addArrow(add, fleet.anchor, gridToWorld(point), 3);
+        else if (point && $("show-movement").checked && !(fleet === selected && hasXZHover())) addArrow(add, fleet.anchor, gridToWorld(point), 3);
       }
     }
     for (const ship of selected?.ships ?? []) {
