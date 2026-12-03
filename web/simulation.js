@@ -73,8 +73,8 @@ export const COMMAND_GRID = Object.freeze({
   displaySpacing: 8,
 });
 export const BATTLEFIELD = Object.freeze({
-  min: Object.freeze({ x: -120, y: -50, z: -120 }),
-  max: Object.freeze({ x: 120, y: 50, z: 120 }),
+  min: Object.freeze({ x: -120, y: -52, z: -120 }),
+  max: Object.freeze({ x: 120, y: 52, z: 120 }),
 });
 // The command grid stays fixed; physical maneuvering has room around all six sides.
 export const MOVEMENT_BOUNDS = Object.freeze({

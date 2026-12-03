@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { commandReason, playerTarget } from "./command-draft.js";
 
-// The displayed height cells and their hit regions share the same world geometry.
+// Height selection uses the same world-space segments for display and picking.
 export function createCommandPicker({
   state,
   camera,
@@ -25,7 +25,7 @@ export function createCommandPicker({
     half = step / 2;
   const normal = new THREE.Vector3(),
     horizontal = new THREE.Vector3(),
-    projected = Array.from({ length: 4 }, () => new THREE.Vector3());
+    projected = [];
   const hoverWorld = new THREE.Vector3(),
     temp = new THREE.Vector3();
   const cells = [];
@@ -38,30 +38,12 @@ export function createCommandPicker({
       iy: worldToNearestGrid(new THREE.Vector3(0, center, 0)).iy,
     });
   }
+  // One vertical axis with small neutral tick marks at cell boundaries.
   const stripGeo = new THREE.BufferGeometry();
-  const vertices = [];
-  for (const cell of cells)
-    vertices.push(-half, cell.low, 0, half, cell.low, 0);
-  vertices.push(
-    -half,
-    BATTLEFIELD.max.y,
-    0,
-    half,
-    BATTLEFIELD.max.y,
-    0,
-    -half,
-    BATTLEFIELD.min.y,
-    0,
-    -half,
-    BATTLEFIELD.max.y,
-    0,
-    half,
-    BATTLEFIELD.min.y,
-    0,
-    half,
-    BATTLEFIELD.max.y,
-    0,
-  );
+  const vertices = [0, BATTLEFIELD.min.y, 0, 0, BATTLEFIELD.max.y, 0];
+  for (const cell of cells) vertices.push(-1.2, cell.low, 0, 1.2, cell.low, 0);
+  vertices.push(-1.2, BATTLEFIELD.max.y, 0, 1.2, BATTLEFIELD.max.y, 0);
+  for (let i = 0; i <= cells.length; i++) projected.push(new THREE.Vector3());
   stripGeo.setAttribute(
     "position",
     new THREE.Float32BufferAttribute(vertices, 3),
@@ -75,6 +57,17 @@ export function createCommandPicker({
       depthWrite: false,
     }),
   );
+  const highlight = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.4, 0.4, step, 8),
+    new THREE.MeshBasicMaterial({
+      color: 0x71d8cc,
+      depthTest: false,
+      depthWrite: false,
+    }),
+  );
+  highlight.renderOrder = 4;
+  highlight.visible = false;
+  strip.add(highlight);
   strip.visible = false;
   scene.add(strip);
   const guideGeo = new THREE.BufferGeometry();
@@ -97,14 +90,21 @@ export function createCommandPicker({
   scene.add(guide);
   const markers = new Map();
   function markerFor(fleet) {
-    let marker=markers.get(fleet.id);
-    if(marker)return marker;
-    marker=document.createElement("button"); marker.type="button";
-    marker.style.cssText="position:absolute;width:32px;height:32px;min-height:0;padding:0;border:0;background:transparent;transform:translate(-50%,-50%);z-index:2";
-    const ring=document.createElement("span");
-    ring.style.cssText="display:flex;align-items:center;justify-content:center;width:22px;height:22px;margin:auto;border:1px solid #71d8cc;border-radius:50%;background:#163d3bcc;color:#e8f4ff;font-size:11px;line-height:1";
-    marker.append(ring); marker.ring=ring; marker.hidden=true;
-    renderer.domElement.parentElement.append(marker);markers.set(fleet.id,marker);return marker;
+    let marker = markers.get(fleet.id);
+    if (marker) return marker;
+    marker = document.createElement("button");
+    marker.type = "button";
+    marker.style.cssText =
+      "position:absolute;width:32px;height:32px;min-height:0;padding:0;border:0;background:transparent;transform:translate(-50%,-50%);z-index:2";
+    const ring = document.createElement("span");
+    ring.style.cssText =
+      "display:flex;align-items:center;justify-content:center;width:22px;height:22px;margin:auto;border:1px solid #71d8cc;border-radius:50%;background:#163d3bcc;color:#e8f4ff;font-size:11px;line-height:1";
+    marker.append(ring);
+    marker.ring = ring;
+    marker.hidden = true;
+    renderer.domElement.parentElement.append(marker);
+    markers.set(fleet.id, marker);
+    return marker;
   }
   let pointer = null,
     hover = null,
@@ -202,57 +202,45 @@ export function createCommandPicker({
     }
     guide.visible = Math.hypot(f.anchor.x - x, f.anchor.z - z) > 1e-6;
   }
+  // Each visible interval is selected solely by its projected screen Y range.
+  const MIN_SEGMENT_PIXELS = 2;
   function sampleY(e) {
     const d = getDraft(),
       r = rect();
-    if (!d || !r.width || !r.height) return null;
+    if (
+      !d ||
+      !r.width ||
+      !r.height ||
+      e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom
+    )
+      return null;
     orient(d);
     camera.updateMatrixWorld();
-    const mx = ((e.clientX - r.left) / r.width) * 2 - 1,
-      my = 1 - ((e.clientY - r.top) / r.height) * 2;
+    const x = strip.position.x,
+      z = strip.position.z;
+    for (let i = 0; i < projected.length; i++) {
+      const y = i < cells.length ? cells[i].low : BATTLEFIELD.max.y;
+      const p = projected[i].set(x, y, z).project(camera);
+      p.valid = Number.isFinite(p.y) && p.z > -1 && p.z < 1;
+      p.screenY = r.top + ((1 - p.y) * r.height) / 2;
+    }
     let match = null;
-    for (const cell of cells) {
-      const x = strip.position.x,
-        z = strip.position.z;
-      const pts = [
-        [-half, cell.low],
-        [half, cell.low],
-        [half, cell.high],
-        [-half, cell.high],
-      ];
-      let valid = true;
-      for (let i = 0; i < 4; i++) {
-        projected[i]
-          .set(
-            x + horizontal.x * pts[i][0],
-            pts[i][1],
-            z + horizontal.z * pts[i][0],
-          )
-          .project(camera);
-        if (
-          !Number.isFinite(projected[i].x) ||
-          projected[i].z <= -1 ||
-          projected[i].z >= 1
-        )
-          valid = false;
-      }
-      if (!valid) continue;
-      let sign = 0,
-        area = 0,
-        inside = true;
-      for (let i = 0; i < 4; i++) {
-        const a = projected[i],
-          b = projected[(i + 1) % 4],
-          cross = (b.x - a.x) * (my - a.y) - (b.y - a.y) * (mx - a.x);
-        area += a.x * b.y - b.x * a.y;
-        if (Math.abs(cross) > 1e-10) {
-          const v = Math.sign(cross);
-          if (sign && sign !== v) inside = false;
-          sign = v;
-        }
-      }
-      if ((Math.abs(area) * r.width * r.height) / 8 < 4 || !inside) continue;
-      if (!match) match = cell;
+    for (let i = 0; i < cells.length; i++) {
+      const a = projected[i],
+        b = projected[i + 1];
+      if (
+        !a.valid ||
+        !b.valid ||
+        Math.abs(b.screenY - a.screenY) < MIN_SEGMENT_PIXELS
+      )
+        continue;
+      const t = (e.clientY - a.screenY) / (b.screenY - a.screenY);
+      if (t < 0 || (t >= 1 && !(i === cells.length - 1 && t === 1))) continue;
+      if (match) return null;
+      match = cells[i];
     }
     if (!match) return null;
     const point = { ix: d.ix, iy: match.iy, iz: d.iz },
@@ -261,29 +249,74 @@ export function createCommandPicker({
   }
   let lastKey = "";
   function update() {
-    const f = getSelected(), d = getDraft(), invalid = reason();
+    const f = getSelected(),
+      d = getDraft(),
+      invalid = reason();
     if (d && (d.fleetId !== f?.id || invalid)) return "invalid";
     const target = f && playerTarget(f);
-    const key = [f?.id, invalid, f?.jump?.phase, f?.anchor?.x, f?.anchor?.y, f?.anchor?.z,
-      target?.ix, target?.iy, target?.iz, ...state.fleets.filter(x=>x.team==="ALLY").map(x=>{const p=playerTarget(x);return [x.id,x.displayName,p?.ix,p?.iy,p?.iz,x.jump?.phase].join(",")}), d?.ix, d?.iy, d?.iz,
-      pointer?.clientX, pointer?.clientY, isMenuOpen(), renderer.domElement.clientWidth,
-      renderer.domElement.clientHeight, ...camera.matrixWorld.elements, ...camera.projectionMatrix.elements].join(":");
+    const key = [
+      f?.id,
+      invalid,
+      f?.jump?.phase,
+      f?.anchor?.x,
+      f?.anchor?.y,
+      f?.anchor?.z,
+      target?.ix,
+      target?.iy,
+      target?.iz,
+      ...state.fleets
+        .filter((x) => x.team === "ALLY")
+        .map((x) => {
+          const p = playerTarget(x);
+          return [x.id, x.displayName, p?.ix, p?.iy, p?.iz, x.jump?.phase].join(
+            ",",
+          );
+        }),
+      d?.ix,
+      d?.iy,
+      d?.iz,
+      pointer?.clientX,
+      pointer?.clientY,
+      isMenuOpen(),
+      renderer.domElement.clientWidth,
+      renderer.domElement.clientHeight,
+      ...camera.matrixWorld.elements,
+      ...camera.projectionMatrix.elements,
+    ].join(":");
     if (key === lastKey) return;
     lastKey = key;
     for (const fleet of state.fleets) {
-      if(fleet.team!=="ALLY")continue;
-      const point=playerTarget(fleet), current=markers.get(fleet.id);
-      if(!point || (fleet.jump && !["FAILED","COMPLETE"].includes(fleet.jump.phase))) { if(current)current.hidden=true; continue; }
-      const marker=markerFor(fleet), pos=gridToWorld(point).project(camera);
-      const visible=pos.z>-1 && pos.z<1 && Math.abs(pos.x)<=1 && Math.abs(pos.y)<=1;
-      marker.hidden=!visible;
-      marker.style.pointerEvents=!d && fleet===f ? "auto" : "none";
-      marker.ring.textContent=String(fleet.displayName);
-      marker.title=fleet.displayName+" 함대 목적지";
+      if (fleet.team !== "ALLY") continue;
+      const point = playerTarget(fleet),
+        current = markers.get(fleet.id);
+      if (
+        !point ||
+        (fleet.jump && !["FAILED", "COMPLETE"].includes(fleet.jump.phase))
+      ) {
+        if (current) current.hidden = true;
+        continue;
+      }
+      const marker = markerFor(fleet),
+        pos = gridToWorld(point).project(camera);
+      const visible =
+        pos.z > -1 && pos.z < 1 && Math.abs(pos.x) <= 1 && Math.abs(pos.y) <= 1;
+      marker.hidden = !visible;
+      marker.style.pointerEvents = !d && fleet === f ? "auto" : "none";
+      marker.ring.textContent = String(fleet.displayName);
+      marker.title = fleet.displayName + " 함대 목적지";
       marker.setAttribute("aria-label", marker.title);
-      if(visible){marker.style.left=((pos.x+1)*.5*renderer.domElement.clientWidth)+"px"; marker.style.top=((1-pos.y)*.5*renderer.domElement.clientHeight)+"px";}
+      if (visible) {
+        marker.style.left =
+          (pos.x + 1) * 0.5 * renderer.domElement.clientWidth + "px";
+        marker.style.top =
+          (1 - pos.y) * 0.5 * renderer.domElement.clientHeight + "px";
+      }
     }
-    for(const [id, marker] of markers) if(!state.fleets.some(fleet=>fleet.id===id)){marker.remove();markers.delete(id);}
+    for (const [id, marker] of markers)
+      if (!state.fleets.some((fleet) => fleet.id === id)) {
+        marker.remove();
+        markers.delete(id);
+      }
     strip.visible = !!d;
     guide.visible = false;
     if (d) orient(d);
@@ -293,7 +326,8 @@ export function createCommandPicker({
           ? sampleY(pointer)
           : sampleXZ(pointer)
         : null;
-    pickMarker.visible = !!hover;
+    pickMarker.visible = !!hover && !d;
+    highlight.visible = !!hover && !!d;
     preview = null;
     if (d) {
       const p = hover?.point ?? { ix: d.ix, iy: d.iy, iz: d.iz };
@@ -302,9 +336,7 @@ export function createCommandPicker({
     if (hover) {
       pickMarker.position.copy(hover.world);
       if (d) {
-        pickMarker.rotation.set(0, strip.rotation.y, 0);
-        pickMarker.scale.set(1, (hover.cell.high - hover.cell.low) / step, 1);
-        pickMarker.position.y = (hover.cell.low + hover.cell.high) / 2;
+        highlight.position.y = (hover.cell.low + hover.cell.high) / 2;
       } else {
         pickMarker.rotation.set(-Math.PI / 2, 0, 0);
         pickMarker.scale.set(1, 1, 1);
@@ -320,9 +352,16 @@ export function createCommandPicker({
     update,
     getPreview: () => preview,
     hasXZHover: () => !getDraft() && !!hover,
-    isSelectedMarker: (node) => {const marker=markers.get(getSelected()?.id);return !!marker && !marker.hidden && marker.contains(node);},
+    isSelectedMarker: (node) => {
+      const marker = markers.get(getSelected()?.id);
+      return !!marker && !marker.hidden && marker.contains(node);
+    },
     hide: () => {
-      strip.visible = guide.visible = pickMarker.visible = false;
+      strip.visible =
+        guide.visible =
+        pickMarker.visible =
+        highlight.visible =
+          false;
       hover = preview = null;
       lastKey = "";
     },

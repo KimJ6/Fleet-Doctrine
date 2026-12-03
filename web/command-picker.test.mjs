@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import * as T from "three";
 import { createCommandPicker } from "./command-picker.js";
 const bounds = {
-  min: { x: -120, y: -50, z: -120 },
-  max: { x: 120, y: 50, z: 120 },
+  min: { x: -120, y: -52, z: -120 },
+  max: { x: 120, y: 52, z: 120 },
 };
 const gridToWorld = (p) => new T.Vector3(p.ix * 2, p.iy * 2, p.iz * 2);
 const worldToNearestGrid = (p) => ({
@@ -87,10 +87,29 @@ for (const position of [
   camera.position.copy(position);
   camera.lookAt(14, 0, -18);
   camera.updateMatrixWorld();
-  const y = picker.sampleY(screen(new T.Vector3(14, 2, -18)));
-  assert.deepEqual(y.point, { ix: 7, iy: 1, iz: -9 });
+  const y = picker.sampleY(screen(new T.Vector3(14, 0, -18)));
+  assert.deepEqual(y.point, { ix: 7, iy: 0, iz: -9 });
 }
-assert.equal(picker.sampleY({ clientX: -100, clientY: -100 }), null);
+// Horizontal position is irrelevant inside the viewport; all 13 centers are selectable.
+camera.position.set(14, 0, 300);
+camera.lookAt(14, 0, -18);
+camera.updateMatrixWorld();
+for (let height = -48; height <= 48; height += 8) {
+  const y = screen(new T.Vector3(14, height, -18)).clientY;
+  for (const x of [1, 400, 799])
+    assert.deepEqual(picker.sampleY({ clientX: x, clientY: y }).point, {
+      ix: 7,
+      iy: height / 2,
+      iz: -9,
+    });
+}
+assert.equal(picker.sampleY({ clientX: -1, clientY: 400 }), null);
+assert.equal(picker.sampleY({ clientX: 400, clientY: -1 }), null);
+camera.position.set(14, 150, -18);
+camera.up.set(0, 0, -1);
+camera.lookAt(14, 0, -18);
+camera.updateMatrixWorld();
+assert.equal(picker.sampleY(screen(new T.Vector3(14, 2, -18))), null);
 console.log(
-  "PASS perspective XZ snap and consistent height from two camera angles",
+  "PASS centered height cells, screen Y selection and ambiguous camera rejection",
 );
