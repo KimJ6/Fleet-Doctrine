@@ -20,8 +20,6 @@ export function commandReason(
     return "선택한 아군 함대를 확인하세요.";
   if (state.phase !== "PREPARATION" || state.result)
     return "준비 단계에서만 명령할 수 있습니다.";
-  if (jump && state.aiPlanningSession?.phase === "REVEALED")
-    return "도약 선언이 확정되어 추가할 수 없습니다.";
   if (!ignoreLock && f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase))
     return "도약이 확정된 함대입니다.";
   if (f.emptyDraft) {
@@ -60,15 +58,13 @@ export function executePlayerCommand(state, f, selectedId, command, api) {
     if (!policies.includes(command.policy))
       throw Error("전술이 올바르지 않습니다.");
     if (f.tactics.policy !== command.policy) setCombatPolicy(f, command.policy);
-    return;
-  }
-  if (command.type === "DEFENSE") {
-    if (command.point) valid(command.point);
-    if (!same(f.tactics.defenseAnchor, command.point))
-      setDefenseAnchor(f, command.point ?? null);
+    const defense = command.policy === "POINT_DEFENSE" ? playerTarget(f) : null;
+    if (!same(f.tactics.defenseAnchor, defense)) setDefenseAnchor(f, defense);
     return;
   }
   if (command.type === "JUMP") {
+    if (!same(command.point, playerTarget(f)) || command.policy !== f.tactics.policy)
+      throw Error("현재 목적지와 전술을 확인하세요.");
     valid(command.point);
     if (!policies.includes(command.policy))
       throw Error("도착 후 전술을 확인하세요.");
@@ -85,6 +81,7 @@ export function executePlayerCommand(state, f, selectedId, command, api) {
   if (same(target, playerTarget(f)) && mode === f.movement.policy) return;
   if (!target) {
     setDestination(f, null);
+    if (f.tactics.policy === "POINT_DEFENSE") setDefenseAnchor(f, null);
     return;
   }
   if (mode === "PATROL") {
@@ -98,4 +95,5 @@ export function executePlayerCommand(state, f, selectedId, command, api) {
     setDestination(f, target);
     setMovementPolicy(f, "MOVE");
   }
+  if (f.tactics.policy === "POINT_DEFENSE") setDefenseAnchor(f, target);
 }

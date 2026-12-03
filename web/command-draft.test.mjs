@@ -70,8 +70,11 @@ assert.throws(() => run({ type: "MOVE", point: pt(0), mode: "PATROL" }));
 assert.deepEqual(f.movement, before);
 run({ type: "MOVE", point: pt(2), mode: "MOVE" });
 assert.deepEqual(f.movement.movePoint, pt(2));
-run({ type: "DEFENSE", point: pt(3) });
-assert.deepEqual(f.movement.movePoint, pt(2));
+run({ type: "TACTIC", policy: "POINT_DEFENSE" });
+assert.deepEqual(f.tactics.defenseAnchor, pt(2));
+run({ type: "MOVE", point: pt(3), mode: "MOVE" });
+assert.deepEqual(f.tactics.defenseAnchor, pt(3));
+run({ type: "MOVE", point: pt(2), mode: "MOVE" });
 for (const phase of ["RUNNING", "RESULT"]) {
   state.phase = phase;
   assert.throws(() => run({ type: "TACTIC", policy: "COLUMN" }));

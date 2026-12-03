@@ -44,8 +44,7 @@ export function createCommandEditor(ctx, api) {
     anchor = { x: 0, y: 0 },
     worldAnchor = null,
     lastPointer = null,
-    menuFleet = null,
-    review = null;
+    menuFleet = null;
   const panel = $("pick-panel"),
     toolbar = $("pick-toolbar");
   const labels = tacticNames;
@@ -60,9 +59,12 @@ export function createCommandEditor(ctx, api) {
   };
   function attachTip(b, text) {
     b.setAttribute("aria-description", text);
+    b._tipText = text;
+    if (b._tipAttached) return;
+    b._tipAttached = true;
     const show = () => {
       const r = b.getBoundingClientRect();
-      tip.textContent = text;
+      tip.textContent = b._tipText;
       tip.hidden = false;
       const box = tip.getBoundingClientRect();
       tip.style.left =
@@ -81,7 +83,6 @@ export function createCommandEditor(ctx, api) {
     hideTip();
     menuOpen = false;
     panel.hidden = true;
-    review = null;
   }
   function position() {
     const rect = renderer.domElement.getBoundingClientRect(),
@@ -106,22 +107,26 @@ export function createCommandEditor(ctx, api) {
     panel.style.top =
       Math.max(top, Math.min(anchor.y - cy, bottom - box.height)) + "px";
   }
+  const buttonCache = new Map();
   function button(text, action, { disabled = false, pressed = null } = {}) {
-    const b = document.createElement("button");
+    const key = text.replace(/^✓\s*/, "");
+    let b = buttonCache.get(key);
+    if (!b) { b = document.createElement("button"); buttonCache.set(key, b); }
     b.type = "button";
     b.textContent = text;
     b.dataset.actionName = text.replace(/^✓\s*/, "");
     b.disabled = disabled;
+    b.title = "";
+    b.removeAttribute("aria-pressed");
     if (disabled)
       b.title =
         commandReason(state, ctx.selected, menuFleet, {
           jump: text === "초공간 도약",
         }) ||
-        (text === "자동"
-          ? "설정된 방어 거점이 없습니다."
-          : "목적지를 먼저 지정하세요.");
+        "목적지를 먼저 지정하세요.";
     if (pressed !== null) b.setAttribute("aria-pressed", String(pressed));
-    b.addEventListener("click", () => {
+    b.onclick = () => {
+      if (b.getAttribute("aria-pressed") === "true") return;
       const focused = document.activeElement === b;
       try {
         action();
@@ -140,7 +145,7 @@ export function createCommandEditor(ctx, api) {
       } catch (e) {
         $("menu-error").textContent = e.message;
       }
-    });
+    };
     return b;
   }
   function render() {
@@ -161,41 +166,6 @@ export function createCommandEditor(ctx, api) {
     status.className = "hint";
     status.textContent = reason;
     status.hidden = !reason;
-    const section = (label) => {
-      const h = document.createElement("h3");
-      h.textContent = label;
-      panel.append(h);
-    };
-    if (review) {
-      section("도약 선언 검토");
-      const p = document.createElement("p");
-      p.textContent =
-        "도약 목적지 " +
-        format(review.point) +
-        " · 이번 전투 종료 10초 전 출발 · 다음 전투 5초부터 도착 · 출발 턴 시작 거점 수입 중단";
-      panel.append(p);
-      const select = document.createElement("select");
-      select.setAttribute("aria-label", "도착 후 교전 전술");
-      for (const [value, text] of Object.entries(labels)) {
-        const o = document.createElement("option");
-        o.value = value;
-        o.textContent = text;
-        select.append(o);
-      }
-      select.value = review.policy;
-      select.onchange = () => (review.policy = select.value);
-      panel.append(
-        select,
-        button("좌표 변경", () => startPicking("JUMP")),
-        button("도약 선언", () => {
-          execute({ type: "JUMP", ...review });
-          review = null;
-        }),
-        button("검토 취소", () => {
-          review = null;
-        }),
-      );
-    } else {
       const target = playerTarget(f),
         pick = button("목적지 선택", () => startPicking("MOVE"), {
           disabled: locked,
@@ -222,23 +192,6 @@ export function createCommandEditor(ctx, api) {
         tactics.append(b);
       }
       panel.append(tactics);
-      if (f.tactics.policy === "POINT_DEFENSE") {
-        const p = document.createElement("p");
-        p.textContent =
-          "방어 거점: " +
-          (f.tactics.defenseAnchor
-            ? format(f.tactics.defenseAnchor)
-            : "자동 지정");
-        panel.append(
-          p,
-          button("방어 거점 선택", () => startPicking("DEFENSE"), {
-            disabled: locked,
-          }),
-          button("자동", () => execute({ type: "DEFENSE", point: null }), {
-            disabled: locked || !f.tactics.defenseAnchor,
-          }),
-        );
-      }
       const modes = document.createElement("div");
       modes.className = "mode-group";
       modes.setAttribute("role", "group");
@@ -293,13 +246,19 @@ export function createCommandEditor(ctx, api) {
                 throw Error("도약을 취소할 수 없습니다.");
             }),
           );
-      } else
-        panel.append(
-          button("초공간 도약", () => startPicking("JUMP"), {
-            disabled: !!commandReason(state, f, menuFleet, { jump: true }),
-          }),
-        );
-    }
+      } else {
+        const jumpReason = commandReason(state, f, menuFleet, { jump: true }) ||
+          (!target ? "목적지를 먼저 지정하세요." :
+           !api.insideBattlefield(gridToWorld(target)) ? "전장 안의 목적지가 필요합니다." :
+           gridToWorld(target).distanceToSquared(f.anchor) < 1 ? "현재 위치와 다른 목적지를 선택하세요." : "");
+        const jumpButton = button("초공간 도약", () => execute({ type: "JUMP", point: target, policy: f.tactics.policy }), { disabled: !!jumpReason });
+        if (jumpReason) {
+          jumpButton.title = jumpReason;
+          if (!reason) { status.textContent = jumpReason; status.hidden = false; }
+        }
+        attachTip(jumpButton, "이번 전투 종료 10초 전 출발 · 다음 전투 5초 출현, 7.6초 전투 활성화 · 출발 턴 시작 거점 수입 중단");
+        panel.append(jumpButton);
+      }
     const error = document.createElement("p");
     error.id = "menu-error";
     error.setAttribute("role", "status");
@@ -327,23 +286,15 @@ export function createCommandEditor(ctx, api) {
         }
       : { x: orbit.target.x, z: orbit.target.z };
     menuOpen = true;
-    review = null;
     panel.hidden = false;
     render();
   }
   function startPicking(kind) {
-    const reason = commandReason(state, ctx.selected, menuFleet, {
-      jump: kind === "JUMP",
-    });
+    const reason = commandReason(state, ctx.selected, menuFleet);
     if (reason) throw Error(reason);
     const center = worldAnchor;
     const f = ctx.selected,
-      reference =
-        kind === "MOVE"
-          ? playerTarget(f)
-          : kind === "DEFENSE"
-            ? f.tactics.defenseAnchor
-            : (review?.point ?? null);
+      reference = playerTarget(f);
     const visible =
       2 *
       Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()) / 2) *
@@ -362,8 +313,6 @@ export function createCommandEditor(ctx, api) {
       iz: null,
       xzCenter: center,
       target: reference,
-      defenseMode: kind === "DEFENSE",
-      defense: kind === "DEFENSE" ? reference : null,
       snapshot: {
         position: camera.position.clone(),
         quaternion: camera.quaternion.clone(),
@@ -441,19 +390,11 @@ export function createCommandEditor(ctx, api) {
       return;
     }
     try {
-      if (d.kind === "JUMP") {
-        review = {
-          point: sample.point,
-          policy: review?.policy ?? ctx.selected.tactics.policy,
-        };
-      } else if (d.kind === "DEFENSE")
-        execute({ type: "DEFENSE", point: sample.point });
-      else
-        execute({
-          type: "MOVE",
-          point: sample.point,
-          mode: ctx.selected.movement.policy,
-        });
+      execute({
+        type: "MOVE",
+        point: sample.point,
+        mode: ctx.selected.movement.policy,
+      });
       endPicking();
     } catch (e) {
       $("pick-info").textContent = e.message;
@@ -483,11 +424,6 @@ export function createCommandEditor(ctx, api) {
     if (ctx.draft) {
       e.preventDefault();
       endPicking();
-    } else if (review) {
-      e.preventDefault();
-      review = null;
-      render();
-      syncUI();
     } else if (menuOpen) {
       e.preventDefault();
       closeMenu();
@@ -499,13 +435,13 @@ export function createCommandEditor(ctx, api) {
   });
   renderer.domElement.parentElement.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    if (!ctx.draft && !review) openMenu(e);
+    if (!ctx.draft) openMenu(e);
   });
   renderer.domElement.addEventListener(
     "pointerdown",
     (e) => {
       if (menuOpen && e.button === 0) {
-        if (!review) closeMenu();
+        closeMenu();
         e.stopImmediatePropagation();
         e.preventDefault();
       }
@@ -549,23 +485,8 @@ export function createCommandEditor(ctx, api) {
         !panel.contains(e.target) &&
         e.target !== renderer.domElement
       ) {
-        if (review) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          return;
-        }
         closeMenu();
         syncUI();
-      }
-    },
-    true,
-  );
-  document.addEventListener(
-    "click",
-    (e) => {
-      if (menuOpen && review && !panel.contains(e.target)) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
       }
     },
     true,
@@ -580,6 +501,5 @@ export function createCommandEditor(ctx, api) {
     refreshDraft: render,
     isMenuOpen: () => menuOpen,
     closeMenu,
-    isReview: () => !!review,
   };
 }

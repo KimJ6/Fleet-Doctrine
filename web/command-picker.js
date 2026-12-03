@@ -39,7 +39,7 @@ export function createCommandPicker({
     $("pick-title").textContent =
       f.displayName +
       " 함대 · " +
-      { MOVE: "목적지", DEFENSE: "방어 거점", JUMP: "도약 목적지" }[d.kind] +
+      "목적지" +
       (d.phase === "PICK_XZ" ? " · ① 수평 위치" : " · ② 높이");
     $("pick-back").hidden = d.phase === "PICK_XZ";
     document.querySelectorAll("[data-pick-plane]").forEach((b) => {

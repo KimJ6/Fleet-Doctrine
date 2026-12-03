@@ -114,11 +114,13 @@ export function createHyperspace({
   axes,
   vec,
   gridToWorld,
+  worldToNearestGrid,
   insideBattlefield,
   rawSlots,
   slots,
   facing,
   setCombatPolicy,
+  setDefenseAnchor,
   setDestination,
   resetLineOperation,
   invalidateRoster,
@@ -126,7 +128,6 @@ export function createHyperspace({
   function declareHyperspace(state, f, target, policy) {
     if (
       state.phase !== "PREPARATION" ||
-      state.aiPlanningSession?.phase === "REVEALED" ||
       f.emptyDraft ||
       !target ||
       !["COLUMN", "LINE", "BREAKTHROUGH", "POINT_DEFENSE"].includes(policy)
@@ -573,7 +574,11 @@ export function createHyperspace({
       f.movement = structuredClone(j.previousMovement);
       f.destination.copy(j.previousDestination);
       f.destinationIndex = j.previousIndex;
-    } else setCombatPolicy(f, j.policy);
+    } else {
+      setCombatPolicy(f, j.policy);
+      if (f.team === "ALLY" && j.policy === "POINT_DEFENSE")
+        setDefenseAnchor(f, worldToNearestGrid(j.destination));
+    }
     resetLineOperation(f);
   }
   function advanceFleetJumps(state) {

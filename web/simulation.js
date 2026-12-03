@@ -749,11 +749,13 @@ const {
   axes,
   vec,
   gridToWorld,
+  worldToNearestGrid,
   insideBattlefield,
   rawSlots,
   slots,
   facing,
   setCombatPolicy,
+  setDefenseAnchor,
   setDestination,
   resetLineOperation,
   invalidateRoster,
@@ -911,7 +913,7 @@ function applyEnemyCommand(f, cmd) {
     setDestination(f, target);
   }
 }
-export function prepareEnemyAI(state) {
+export function prepareEnemyAI(state, { revealOnly = false } = {}) {
   if (!isNewCombatTurn(state)) return null;
   const turn = state.turnId + 1,
     memory = (state.enemyAiMemory ??= {
@@ -920,6 +922,13 @@ export function prepareEnemyAI(state) {
       opponentPeak: 0,
     });
   if (memory.lastCommittedTurnId === turn) return memory.lastDecision;
+  if (revealOnly && state.aiPlanningSession?.turn === turn) return state.aiPlanningSession;
+  if (!revealOnly && state.aiPlanningSession?.turn !== turn) prepareEnemyAI(state, { revealOnly: true });
+  if (!revealOnly) {
+    const ally = state.fleets.filter(f => f.team === "ALLY" && f.jump?.phase === "DECLARED" && f.jump.turnId === turn);
+    for (const f of ally) f.jump.publicLocked = true;
+    state.publicJumpNotices = [...(state.publicJumpNotices ?? []).filter(n => n.team !== "ALLY"), ...ally.map(f => ({fleetId:f.id, team:f.team, destination:pointForAI(f.jump.destination), policy:f.jump.policy, turn}))];
+  }
   const lastDecision = memory.lastDecision,
     actual = lastDecision?.startScores
       ? {
@@ -1016,37 +1025,22 @@ export function prepareEnemyAI(state) {
       }
     }
     const declarations = state.fleets.filter(
-      (f) => f.jump?.phase === "DECLARED" && f.jump.turnId === turn,
+      f => f.team === "ENEMY" && f.jump?.phase === "DECLARED" && f.jump.turnId === turn,
     );
-    if (declarations.length) {
-      for (const f of declarations) f.jump.publicLocked = true;
-      state.publicJumpNotices = declarations.map((f) => ({
-        fleetId: f.id,
-        team: f.team,
-        destination: pointForAI(f.jump.destination),
-        policy: f.jump.policy,
-        turn,
-      }));
-      for (const notice of state.publicJumpNotices.filter(
-        (n) => n.team === "ALLY",
-      )) {
-        const fleet = obs.fleets.find(
-          (f) => f.id === notice.fleetId && f.team === "ALLY",
-        );
-        if (fleet) {
-          memory.publicJumps ??= [];
-          memory.publicJumps = memory.publicJumps.filter(
-            (j) => j.fleet.id !== fleet.id,
-          );
-          memory.publicJumps.push({
-            turn,
-            destination: { ...notice.destination },
-            fleet: structuredClone(fleet),
-          });
-        }
-      }
-      state.aiPlanningSession = { turn, phase: "REVEALED", jump: plan.jump };
-      return { turn, awaitResponse: true, plan };
+    for (const f of declarations) f.jump.publicLocked = true;
+    state.publicJumpNotices = declarations.map(f => ({
+      fleetId: f.id, team: f.team, destination: pointForAI(f.jump.destination),
+      policy: f.jump.policy, turn,
+    }));
+    state.aiPlanningSession = { turn, phase: "REVEALED", jump: plan.jump };
+    if (revealOnly) return state.aiPlanningSession;
+  }
+  for (const notice of (state.publicJumpNotices ?? []).filter(n => n.team === "ALLY")) {
+    const fleet = obs.fleets.find(f => f.id === notice.fleetId && f.team === "ALLY");
+    if (fleet) {
+      memory.publicJumps ??= [];
+      memory.publicJumps = memory.publicJumps.filter(j => j.fleet.id !== fleet.id);
+      memory.publicJumps.push({turn, destination: {...notice.destination}, fleet: structuredClone(fleet)});
     }
   }
   let investment = null;

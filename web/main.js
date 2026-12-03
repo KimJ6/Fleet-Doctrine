@@ -594,7 +594,6 @@ const {
   refreshDraft,
   isMenuOpen,
   closeMenu,
-  isReview,
 } = createCommandEditor(
   {
     get draft() {
@@ -679,12 +678,12 @@ const tacticalGuides = createTacticalGuides({
   getSelected: () => selected,
   getCamera: () => activeCamera,
   getChosenShip: () => chosenShip,
-  getHoveredFleet: () => !draft && !isMenuOpen() && !isReview() && !pointerStart && !draggedShip && !draggedReserve ? hoveredFleetId : null,
+  getHoveredFleet: () => !draft && !isMenuOpen() && !pointerStart && !draggedShip && !draggedReserve ? hoveredFleetId : null,
   onFleetLabelHover: (id) => {
-    hoveredFleetId = !draft && !isMenuOpen() && !isReview() && !draggedShip && !draggedReserve && friendly.some((f) => f.id === id) ? id : null;
+    hoveredFleetId = !draft && !isMenuOpen() && !draggedShip && !draggedReserve && friendly.some((f) => f.id === id) ? id : null;
   },
   onFleetLabel: (id, track) => {
-    if (draft || isReview() || draggedShip || draggedReserve) return;
+    if (draft || draggedShip || draggedReserve) return;
     const fleet = friendly.find((item) => item.id === id);
     if (!fleet) return;
     selectFleetFromField(fleet);
@@ -842,7 +841,6 @@ window.addEventListener("keydown", (event) => {
     event.metaKey ||
     event.shiftKey ||
     draft ||
-    isReview() ||
     draggedShip ||
     draggedReserve
   )
@@ -856,6 +854,14 @@ window.addEventListener("keydown", (event) => {
       target.isContentEditable)
   )
     return;
+  if (event.code === "Space") {
+    if (isMenuOpen() || (target instanceof Element && target.closest("button,a,[role=button]") && !target.closest("#fleet-tabs, .ship, #viewport button[data-fleet-id]"))) return;
+    const ship = selected?.ships.find((item) => item.id === chosenShip && item.alive && item.fieldActive !== false);
+    if (ship) focusShip(ship);
+    else if (selected) focusFleet(selected);
+    event.preventDefault();
+    return;
+  }
   let fleet = null;
   if (/^Digit[0-9]$/.test(event.code) || /^Numpad[0-9]$/.test(event.code)) {
     const number = Number(event.code.slice(-1)) || 10;
@@ -1027,10 +1033,10 @@ function resolveBattleSelection(event,measure=false){
   selectionCandidates.sort((a,b)=>a.nearest-b.nearest||a.depth-b.depth);if(!selectionCandidates.length)return {kind:'empty'};const best=selectionCandidates[0],second=selectionCandidates[1];if(second&&Math.abs(best.nearest-second.nearest)<=FLEET_PICK.ambiguityPixels&&Math.abs(best.depth-second.depth)<=FLEET_PICK.ambiguityDepth)return {kind:'blocked'};return best.fleet.team==='ALLY'?{kind:'fleet',fleet:best.fleet}:{kind:'blocked'};
 }
 function applyBattleSelection(result){if(result.kind==='ship'){fleetPanelOpen=true;document.body.classList.add('fleet-open');selectFleet(result.fleet);chosenShip=result.ship.id;refreshShips();updateShipSelection();state.lastRosterRefresh=-Infinity;updatePanel(performance.now());shipCards.get(result.ship.id)?.scrollIntoView({block:'nearest'});}else if(result.kind==='fleet')selectFleetFromField(result.fleet);else if(result.kind==='empty')stopFollowing();}
-renderer.domElement.addEventListener('pointermove',event=>{if(draft||isMenuOpen()||isReview()||pointerStart||draggedShip||draggedReserve){hoveredFleetId=null;return;}const now=performance.now();if(now-lastHoverTime<FLEET_PICK.hoverInterval)return;lastHoverTime=now;const result=resolveBattleSelection(event);hoveredFleetId=result.kind==='ship'||result.kind==='fleet'?result.fleet.id:null;});
+renderer.domElement.addEventListener('pointermove',event=>{if(draft||isMenuOpen()||pointerStart||draggedShip||draggedReserve){hoveredFleetId=null;return;}const now=performance.now();if(now-lastHoverTime<FLEET_PICK.hoverInterval)return;lastHoverTime=now;const result=resolveBattleSelection(event);hoveredFleetId=result.kind==='ship'||result.kind==='fleet'?result.fleet.id:null;});
 renderer.domElement.addEventListener('pointerenter',()=>{selectionRect=null;});renderer.domElement.addEventListener('pointerleave',()=>{hoveredFleetId=null;});
-renderer.domElement.addEventListener('pointerup',event=>{if(event.button!==0||!pointerStart||pointerStart.id!==event.pointerId||pointerStart.dragged||Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4){pointerStart=null;lastSelectionClick=null;return;}pointerStart=null;if(draft){commitPick(event);return;}if(isMenuOpen()||isReview())return;const result=resolveBattleSelection(event,true);lastSelectionClick={result,x:event.clientX,y:event.clientY};applyBattleSelection(result);});
-renderer.domElement.addEventListener('dblclick',event=>{if(draft||isMenuOpen()||isReview()||event.button!==0||!lastSelectionClick||Math.hypot(event.clientX-lastSelectionClick.x,event.clientY-lastSelectionClick.y)>4)return;const result=lastSelectionClick.result;if(result.kind==='ship')focusShip(result.ship);else if(result.kind==='fleet')focusFleet(result.fleet);});
+renderer.domElement.addEventListener('pointerup',event=>{if(event.button!==0||!pointerStart||pointerStart.id!==event.pointerId||pointerStart.dragged||Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4){pointerStart=null;lastSelectionClick=null;return;}pointerStart=null;if(draft){commitPick(event);return;}if(isMenuOpen())return;const result=resolveBattleSelection(event,true);lastSelectionClick={result,x:event.clientX,y:event.clientY};applyBattleSelection(result);});
+renderer.domElement.addEventListener('dblclick',event=>{if(draft||isMenuOpen()||event.button!==0||!lastSelectionClick||Math.hypot(event.clientX-lastSelectionClick.x,event.clientY-lastSelectionClick.y)>4)return;const result=lastSelectionClick.result;if(result.kind==='ship')focusShip(result.ship);else if(result.kind==='fleet')focusFleet(result.fleet);});
 renderer.domElement.addEventListener("pointercancel", () => {
   pointerStart = null;
 });
@@ -1043,7 +1049,7 @@ renderer.domElement.addEventListener(
 );
 let previewKey = "";
 function updatePreview() {
-  const point = draft?.kind === "DEFENSE" ? draft.defense : draft?.target;
+  const point = draft?.target;
   defenseMarker.visible = !!point;
   if (point) defenseMarker.position.copy(gridToWorld(point));
   route.visible = false;
@@ -1276,7 +1282,6 @@ function syncUI() {
   $("start").disabled =
     !prep ||
     editing ||
-    isReview() ||
     !prepareUnitView ||
     !state.assetsAvailable ||
     !!state.result ||
@@ -1288,24 +1293,7 @@ function syncUI() {
       : !state.assetsAvailable
         ? "사용 가능한 함선 모델을 확인하세요."
         : "";
-  const reason =
-    state.aiPlanningSession?.phase === "REVEALED"
-      ? "도약 확정: 공개된 목적지 확인 후 대응 명령을 설정하세요."
-      : state.result
-        ? "전투가 종료되었습니다."
-        : editing
-          ? "좌표 입력을 완료하거나 취소하세요."
-          : isReview()
-            ? "도약 검토를 완료하거나 취소하세요."
-            : balanceError
-              ? "밸런스 데이터: " + balanceError
-              : initialization.phase === "ERROR"
-                ? "초기화 오류: " + initialization.error
-                : !prepareUnitView
-                  ? "함선 모델을 불러오는 중입니다."
-                  : !state.assetsAvailable
-                    ? "사용 가능한 함선 모델을 확인하세요."
-                    : "";
+  const reason = state.result ? "전투가 종료되었습니다." : editing ? "좌표 입력을 완료하거나 취소하세요." : balanceError ? "밸런스 데이터: " + balanceError : initialization.phase === "ERROR" ? "초기화 오류: " + initialization.error : !prepareUnitView ? "함선 모델을 불러오는 중입니다." : !state.assetsAvailable ? "사용 가능한 함선 모델을 확인하세요." : "";
   $("start-reason").textContent = reason;
   $("start-reason").hidden = !reason;
   $("start").hidden = state.phase === "RUNNING";
@@ -1353,7 +1341,6 @@ $("start").addEventListener("click", () => {
   if (
     state.phase !== "PREPARATION" ||
     draft ||
-    isReview() ||
     !prepareUnitView ||
     balanceError
   )
@@ -1371,11 +1358,7 @@ $("start").addEventListener("click", () => {
       removeEmptyFleet(fleet);
       if (selected === fleet) selected = friendly[0];
     }
-  const aiDecision = prepareEnemyAI(state);
-  if (aiDecision?.awaitResponse) {
-    syncUI();
-    return;
-  }
+  prepareEnemyAI(state);
   const result = deployReserves(state, prepareUnitView);
   finalizeEnemyAI(state, result);
   friendly.splice(
@@ -1449,6 +1432,7 @@ try {
   if (!neutralConfirmed)
     setError("검증된 리깅 모델과 일치하지 않아 사격을 보류합니다.");
   initialization.phase = state.assetsAvailable ? "READY" : "ERROR";
+  if (initialization.phase === "READY") prepareEnemyAI(state, { revealOnly: true });
   if (!state.assetsAvailable && !initialization.error)
     initialization.error = neutralConfirmed
       ? "함선 또는 밸런스 데이터 오류"
@@ -1602,6 +1586,8 @@ renderer.setAnimationLoop((ms) => {
   } else acc = 0;
   if (lastPhase !== state.phase) {
     lastPhase = state.phase;
+    if (state.phase === "PREPARATION" && initialization.phase === "READY")
+      prepareEnemyAI(state, { revealOnly: true });
     syncUI();
   }
   updatePanel(ms);
