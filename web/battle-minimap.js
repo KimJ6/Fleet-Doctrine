@@ -10,12 +10,11 @@ export function createBattleMinimap({
   gridToWorld,
   $,
   panel,
-  isEditing,
   getSelected,
   getPlane,
 }) {
   function drawMinimap() {
-    if (!panel.open || isEditing()) return;
+    if (!panel.open) return;
     const selected = getSelected(),
       mapPlane = getPlane();
     const info = $("map-info"),

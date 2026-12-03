@@ -1,199 +1,332 @@
-import { formatWorld } from "./status-ui.js";
 import * as THREE from "three";
+import { commandReason, playerTarget } from "./command-draft.js";
+
+// The displayed height cells and their hit regions share the same world geometry.
 export function createCommandPicker({
-  viewportSize,
-  pickingCamera,
+  state,
+  camera,
+  scene,
+  renderer,
   getDraft,
   getSelected,
-  pickGrid,
+  isMenuOpen,
   pickMarker,
-  pickGuide,
-  pickColumn,
-  pickRow,
-  $,
   COMMAND_GRID,
   BATTLEFIELD,
   gridToWorld,
   worldToNearestGrid,
   insideBattlefield,
-  renderer,
-  pickNdc,
   pickRay,
+  pickNdc,
   pickPlane,
   pickWorld,
 }) {
-  function resizePickingCamera() {
-    const aspect = viewportSize().width / viewportSize().height;
-    pickingCamera.left = -75 * aspect;
-    pickingCamera.right = 75 * aspect;
-    pickingCamera.top = 75;
-    pickingCamera.bottom = -75;
-    pickingCamera.updateProjectionMatrix();
-  }
-  function setPickingView() {
-    const d = getDraft(),
-      f = getSelected();
-    if (!d) return;
-    resizePickingCamera();
-    const xy = d.heightPlane === "XY";
-    $("pick-title").textContent =
-      f.displayName +
-      " 함대 · " +
-      "목적지" +
-      (d.phase === "PICK_XZ" ? " · ① 수평 위치" : " · ② 높이");
-    $("pick-back").hidden = d.phase === "PICK_XZ";
-    document.querySelectorAll("[data-pick-plane]").forEach((b) => {
-      b.hidden = d.phase !== "PICK_Y";
-      b.setAttribute(
-        "aria-pressed",
-        String(b.dataset.pickPlane === d.heightPlane),
-      );
+  const step = COMMAND_GRID.displaySpacing,
+    half = step / 2;
+  const normal = new THREE.Vector3(),
+    horizontal = new THREE.Vector3(),
+    projected = Array.from({ length: 4 }, () => new THREE.Vector3());
+  const hoverWorld = new THREE.Vector3(),
+    temp = new THREE.Vector3();
+  const cells = [];
+  for (let low = BATTLEFIELD.min.y; low < BATTLEFIELD.max.y; low += step) {
+    const high = Math.min(BATTLEFIELD.max.y, low + step);
+    const center = Math.min(BATTLEFIELD.max.y, low + half);
+    cells.push({
+      low,
+      high,
+      iy: worldToNearestGrid(new THREE.Vector3(0, center, 0)).iy,
     });
-    $("pick-info").textContent =
-      d.phase === "PICK_XZ"
-        ? "수평 위치를 클릭하세요. WASD·드래그로 이동합니다."
-        : "고정된 열에서 높이를 클릭하세요.";
-    if (d.phase === "PICK_XZ") {
-      const c = d.xzCenter || f.anchor;
-      pickingCamera.position.set(c.x, 300, c.z);
-      pickingCamera.up.set(0, 0, -1);
-      pickingCamera.lookAt(c.x, 0, c.z);
-      pickGrid.children[0].visible = true;
-      pickGrid.children[1].visible = false;
-      pickGrid.position.set(0, 0, 0);
-      pickGrid.rotation.set(0, 0, 0);
-      pickMarker.rotation.set(-Math.PI / 2, 0, 0);
-      pickGuide.visible = pickColumn.visible = pickRow.visible = false;
-    } else {
-      const x = COMMAND_GRID.origin.x + d.ix * COMMAND_GRID.spacing,
-        z = COMMAND_GRID.origin.z + d.iz * COMMAND_GRID.spacing,
-        y = d.heightY ?? (d.target ? gridToWorld(d.target).y : f.anchor.y);
-      pickingCamera.position.set(x + (xy ? 0 : -300), y, z + (xy ? 300 : 0));
-      pickingCamera.up.set(0, 1, 0);
-      pickingCamera.lookAt(x, y, z);
-      pickGrid.children[0].visible = false;
-      pickGrid.children[1].visible = true;
-      pickGrid.rotation.set(0, xy ? Math.PI / 2 : 0, 0);
-      pickGrid.position.set(xy ? 0 : x, 0, xy ? z : 0);
-      pickMarker.rotation.set(0, xy ? 0 : Math.PI / 2, 0);
-      pickColumn.rotation.y = pickRow.rotation.y = xy ? 0 : Math.PI / 2;
-      pickGuide.geometry.setFromPoints([
-        new THREE.Vector3(x, BATTLEFIELD.min.y, z),
-        new THREE.Vector3(x, BATTLEFIELD.max.y, z),
-      ]);
-      pickGuide.visible = true;
-      pickColumn.position.set(
-        x,
-        (BATTLEFIELD.min.y + BATTLEFIELD.max.y) / 2,
-        z,
-      );
-      pickColumn.visible = true;
-      pickRow.visible = false;
-    }
-    pickMarker.visible = false;
-    pickingCamera.updateMatrixWorld(true);
   }
-  function samplePick(e) {
-    const d = getDraft(),
-      f = getSelected();
-    if (!d) return null;
-    const rect = renderer.domElement.getBoundingClientRect();
+  const stripGeo = new THREE.BufferGeometry();
+  const vertices = [];
+  for (const cell of cells)
+    vertices.push(-half, cell.low, 0, half, cell.low, 0);
+  vertices.push(
+    -half,
+    BATTLEFIELD.max.y,
+    0,
+    half,
+    BATTLEFIELD.max.y,
+    0,
+    -half,
+    BATTLEFIELD.min.y,
+    0,
+    -half,
+    BATTLEFIELD.max.y,
+    0,
+    half,
+    BATTLEFIELD.min.y,
+    0,
+    half,
+    BATTLEFIELD.max.y,
+    0,
+  );
+  stripGeo.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(vertices, 3),
+  );
+  const strip = new THREE.LineSegments(
+    stripGeo,
+    new THREE.LineBasicMaterial({
+      color: 0x999999,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    }),
+  );
+  strip.visible = false;
+  scene.add(strip);
+  const guideGeo = new THREE.BufferGeometry();
+  guideGeo.setAttribute(
+    "position",
+    new THREE.BufferAttribute(new Float32Array(6), 3),
+  );
+  const guide = new THREE.Line(
+    guideGeo,
+    new THREE.LineDashedMaterial({
+      color: 0xb4b4b4,
+      transparent: true,
+      opacity: 0.5,
+      dashSize: 2,
+      gapSize: 1,
+      depthWrite: false,
+    }),
+  );
+  guide.visible = false;
+  scene.add(guide);
+  const marker = document.createElement("button");
+  marker.type = "button";
+  marker.title = "작전 메뉴";
+  marker.setAttribute("aria-label", "목적지 작전 메뉴");
+  marker.style.cssText =
+    "position:absolute;width:32px;height:32px;min-height:0;padding:0;border:0;background:transparent;transform:translate(-50%,-50%);z-index:2";
+  const ring = document.createElement("span");
+  ring.style.cssText =
+    "display:block;width:22px;height:22px;margin:auto;border:1px solid #71d8cc;border-radius:50%;background:#163d3b99";
+  marker.append(ring);
+  renderer.domElement.parentElement.append(marker);
+  marker.hidden = true;
+  let pointer = null,
+    hover = null,
+    preview = null,
+    cachedRect = null,
+    guideKey = "";
+  if (typeof ResizeObserver !== "undefined")
+    new ResizeObserver(() => {
+      cachedRect = null;
+    }).observe(renderer.domElement);
+  if (typeof window !== "undefined")
+    window.addEventListener("resize", () => {
+      cachedRect = null;
+    });
+  const rect = () =>
+    (cachedRect ??= renderer.domElement.getBoundingClientRect());
+  const cursor = { clientX: 0, clientY: 0 };
+  function setPointer(e) {
+    cursor.clientX = e.clientX;
+    cursor.clientY = e.clientY;
+    pointer = cursor;
+  }
+  function clearPointer() {
+    pointer = null;
+    hover = null;
+  }
+  function reason() {
+    const f = getSelected();
+    return commandReason(state, f, f?.id);
+  }
+  function center(v, axis) {
+    const lo = BATTLEFIELD.min[axis],
+      hi = BATTLEFIELD.max[axis];
+    const i = Math.min(
+      Math.ceil((hi - lo) / step) - 1,
+      Math.max(0, Math.floor((v - lo) / step)),
+    );
+    return Math.min(hi, lo + (i + 0.5) * step);
+  }
+  function sampleXZ(e) {
+    const f = getSelected(),
+      r = rect();
     if (
-      rect.width <= 0 ||
-      rect.height <= 0 ||
-      e.clientX < rect.left ||
-      e.clientX > rect.right ||
-      e.clientY < rect.top ||
-      e.clientY > rect.bottom
+      !f ||
+      reason() ||
+      !r.width ||
+      !r.height ||
+      e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom
     )
       return null;
     pickNdc.set(
-      ((e.clientX - rect.left) / rect.width) * 2 - 1,
-      (-(e.clientY - rect.top) / rect.height) * 2 + 1,
+      ((e.clientX - r.left) / r.width) * 2 - 1,
+      1 - ((e.clientY - r.top) / r.height) * 2,
     );
-    pickRay.setFromCamera(pickNdc, pickingCamera);
-    const xy = d.heightPlane === "XY";
-    if (d.phase === "PICK_XZ")
-      pickPlane.setFromNormalAndCoplanarPoint(
-        new THREE.Vector3(0, 1, 0),
-        new THREE.Vector3(),
-      );
-    else if (xy)
-      pickPlane.setFromNormalAndCoplanarPoint(
-        new THREE.Vector3(0, 0, 1),
-        new THREE.Vector3(
-          0,
-          0,
-          COMMAND_GRID.origin.z + d.iz * COMMAND_GRID.spacing,
-        ),
-      );
-    else
-      pickPlane.setFromNormalAndCoplanarPoint(
-        new THREE.Vector3(1, 0, 0),
-        new THREE.Vector3(
-          COMMAND_GRID.origin.x + d.ix * COMMAND_GRID.spacing,
-          0,
-          0,
-        ),
-      );
+    camera.updateMatrixWorld();
+    pickRay.setFromCamera(pickNdc, camera);
+    pickPlane.setComponents(0, 1, 0, 0);
     if (
+      Math.abs(pickRay.ray.direction.y) < 1e-6 ||
       !pickRay.ray.intersectPlane(pickPlane, pickWorld) ||
       !insideBattlefield(pickWorld)
     )
       return null;
-    const center = (v, a) => {
-      const min = BATTLEFIELD.min[a],
-        max = BATTLEFIELD.max[a],
-        i = Math.min(
-          Math.ceil((max - min) / COMMAND_GRID.displaySpacing) - 1,
-          Math.max(0, Math.floor((v - min) / COMMAND_GRID.displaySpacing)),
-        );
-      return Math.min(max, min + (i + 0.5) * COMMAND_GRID.displaySpacing);
-    };
     const snapped = worldToNearestGrid(
-        new THREE.Vector3(
-          center(pickWorld.x, "x"),
-          center(pickWorld.y, "y"),
-          center(pickWorld.z, "z"),
-        ),
+        temp.set(center(pickWorld.x, "x"), 0, center(pickWorld.z, "z")),
       ),
-      point =
-        d.phase === "PICK_XZ"
-          ? {
-              ix: snapped.ix,
-              iy: d.target?.iy ?? worldToNearestGrid(f.anchor).iy,
-              iz: snapped.iz,
-            }
-          : { ix: d.ix, iy: snapped.iy, iz: d.iz },
+      target = playerTarget(f),
+      iy = target?.iy ?? worldToNearestGrid(f.anchor).iy;
+    const point = { ix: snapped.ix, iy, iz: snapped.iz };
+    return insideBattlefield(gridToWorld(point))
+      ? { point, world: gridToWorld(point) }
+      : null;
+  }
+  function orient(d) {
+    const x = COMMAND_GRID.origin.x + d.ix * COMMAND_GRID.spacing,
+      z = COMMAND_GRID.origin.z + d.iz * COMMAND_GRID.spacing;
+    normal.set(camera.position.x - x, 0, camera.position.z - z);
+    if (normal.lengthSq() < 1e-8) normal.set(0, 0, 1);
+    normal.normalize();
+    horizontal.set(normal.z, 0, -normal.x);
+    strip.position.set(x, 0, z);
+    strip.rotation.y = Math.atan2(-horizontal.z, horizontal.x);
+    const f = getSelected(),
+      pos = guideGeo.attributes.position,
+      key = [f.anchor.x, f.anchor.y, f.anchor.z, x, z].join(":");
+    if (key !== guideKey) {
+      guideKey = key;
+      pos.setXYZ(0, f.anchor.x, f.anchor.y, f.anchor.z);
+      pos.setXYZ(1, x, f.anchor.y, z);
+      pos.needsUpdate = true;
+      guide.computeLineDistances();
+    }
+    guide.visible = Math.hypot(f.anchor.x - x, f.anchor.z - z) > 1e-6;
+  }
+  function sampleY(e) {
+    const d = getDraft(),
+      r = rect();
+    if (!d || !r.width || !r.height) return null;
+    orient(d);
+    camera.updateMatrixWorld();
+    const mx = ((e.clientX - r.left) / r.width) * 2 - 1,
+      my = 1 - ((e.clientY - r.top) / r.height) * 2;
+    let match = null;
+    for (const cell of cells) {
+      const x = strip.position.x,
+        z = strip.position.z;
+      const pts = [
+        [-half, cell.low],
+        [half, cell.low],
+        [half, cell.high],
+        [-half, cell.high],
+      ];
+      let valid = true;
+      for (let i = 0; i < 4; i++) {
+        projected[i]
+          .set(
+            x + horizontal.x * pts[i][0],
+            pts[i][1],
+            z + horizontal.z * pts[i][0],
+          )
+          .project(camera);
+        if (
+          !Number.isFinite(projected[i].x) ||
+          projected[i].z <= -1 ||
+          projected[i].z >= 1
+        )
+          valid = false;
+      }
+      if (!valid) continue;
+      let sign = 0,
+        area = 0,
+        inside = true;
+      for (let i = 0; i < 4; i++) {
+        const a = projected[i],
+          b = projected[(i + 1) % 4],
+          cross = (b.x - a.x) * (my - a.y) - (b.y - a.y) * (mx - a.x);
+        area += a.x * b.y - b.x * a.y;
+        if (Math.abs(cross) > 1e-10) {
+          const v = Math.sign(cross);
+          if (sign && sign !== v) inside = false;
+          sign = v;
+        }
+      }
+      if ((Math.abs(area) * r.width * r.height) / 8 < 4 || !inside) continue;
+      if (!match) match = cell;
+    }
+    if (!match) return null;
+    const point = { ix: d.ix, iy: match.iy, iz: d.iz },
       world = gridToWorld(point);
-    return insideBattlefield(world) ? { point, world } : null;
+    return insideBattlefield(world) ? { point, world, cell: match } : null;
   }
-  function showPick(e) {
-    const d = getDraft();
-    if (!d) return;
-    let sample;
-    try {
-      sample = samplePick(e);
-    } catch {
-      sample = null;
+  let lastKey = "";
+  function update() {
+    const f = getSelected(), d = getDraft(), invalid = reason();
+    if (d && (d.fleetId !== f?.id || invalid)) return "invalid";
+    const target = f && playerTarget(f);
+    const key = [f?.id, invalid, f?.jump?.phase, f?.anchor?.x, f?.anchor?.y, f?.anchor?.z,
+      target?.ix, target?.iy, target?.iz, d?.ix, d?.iy, d?.iz,
+      pointer?.clientX, pointer?.clientY, isMenuOpen(), renderer.domElement.clientWidth,
+      renderer.domElement.clientHeight, ...camera.matrixWorld.elements, ...camera.projectionMatrix.elements].join(":");
+    if (key === lastKey) return;
+    lastKey = key;
+    let markerVisible = false;
+    if (
+      target &&
+      !d &&
+      !(f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase))
+    ) {
+      const p = gridToWorld(target).project(camera);
+      if (p.z > -1 && p.z < 1 && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1) {
+        markerVisible = true;
+        const left = (p.x + 1) * 0.5 * renderer.domElement.clientWidth + "px",
+          top = (1 - p.y) * 0.5 * renderer.domElement.clientHeight + "px";
+        if (marker.style.left !== left) marker.style.left = left;
+        if (marker.style.top !== top) marker.style.top = top;
+      }
     }
-    d.hover = sample;
-    pickMarker.visible = !!sample;
-    if (!sample) {
-      pickRow.visible = false;
-      return;
+    if (marker.hidden === markerVisible) marker.hidden = !markerVisible;
+    strip.visible = !!d;
+    guide.visible = false;
+    if (d) orient(d);
+    hover =
+      !isMenuOpen() && pointer
+        ? d
+          ? sampleY(pointer)
+          : sampleXZ(pointer)
+        : null;
+    pickMarker.visible = !!hover;
+    preview = null;
+    if (d) {
+      const p = hover?.point ?? { ix: d.ix, iy: d.iy, iz: d.iz };
+      preview = hoverWorld.copy(gridToWorld(p));
+    } else if (hover) preview = hoverWorld.copy(hover.world);
+    if (hover) {
+      pickMarker.position.copy(hover.world);
+      if (d) {
+        pickMarker.rotation.set(0, strip.rotation.y, 0);
+        pickMarker.scale.set(1, (hover.cell.high - hover.cell.low) / step, 1);
+        pickMarker.position.y = (hover.cell.low + hover.cell.high) / 2;
+      } else {
+        pickMarker.rotation.set(-Math.PI / 2, 0, 0);
+        pickMarker.scale.set(1, 1, 1);
+        pickMarker.position.y = 0.03;
+      }
     }
-    pickMarker.position.copy(sample.world);
-    if (d.phase === "PICK_XZ") pickMarker.position.y = 0;
-    else {
-      pickRow.visible = true;
-      pickRow.position.set(
-        d.heightPlane === "XY" ? 0 : sample.world.x,
-        sample.world.y,
-        d.heightPlane === "XY" ? sample.world.z : 0,
-      );
-    }
-    $("pick-info").textContent = formatWorld(sample.world);
   }
-  return { resizePickingCamera, setPickingView, samplePick, showPick };
+  return {
+    setPointer,
+    clearPointer,
+    sampleXZ,
+    sampleY,
+    update,
+    getPreview: () => preview,
+    marker,
+    hide: () => {
+      strip.visible = guide.visible = pickMarker.visible = false;
+      hover = preview = null;
+      lastKey = "";
+    },
+  };
 }

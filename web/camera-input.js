@@ -1,5 +1,5 @@
 import * as THREE from "three";
-export function createCameraInput({ camera, orbit, isPicking, bounds }) {
+export function createCameraInput({ camera, orbit, bounds }) {
   const cameraKeys = new Set();
   const cameraKeyCodes = new Set([
     "KeyW",
@@ -17,7 +17,6 @@ export function createCameraInput({ camera, orbit, isPicking, bounds }) {
       element.isContentEditable);
   window.addEventListener("keydown", (event) => {
     if (
-      (isPicking() && (event.code === "KeyR" || event.code === "KeyF")) ||
       !cameraKeyCodes.has(event.code) ||
       editable(event.target) ||
       event.altKey ||

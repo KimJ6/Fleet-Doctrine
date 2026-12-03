@@ -208,7 +208,6 @@ const viewportSize = () => ({
   height: Math.max(1, viewport.clientHeight),
 });
 let activeCamera;
-let pickingCamera;
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(viewportSize().width, viewportSize().height);
@@ -265,7 +264,6 @@ const camera = new THREE.PerspectiveCamera(
 );
 camera.position.set(48, 40, 65);
 activeCamera = camera;
-pickingCamera = new THREE.OrthographicCamera(-75, 75, 75, -75, 0.1, 1000);
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.enableDamping = true;
 orbit.target.set(0, 0, 4);
@@ -284,31 +282,12 @@ const {
 } = createCameraInput({
   camera,
   orbit,
-  isPicking: () => !!draft,
   bounds: MOVEMENT_BOUNDS,
 });
 scene.add(new THREE.HemisphereLight(0xddeaff, 0x44536c, 2));
 const light = new THREE.DirectionalLight(0xffffff, 2.2);
 light.position.set(-20, 40, 30);
 scene.add(light);
-const defenseMarker = new THREE.Mesh(
-  new THREE.OctahedronGeometry(1),
-  new THREE.MeshBasicMaterial({
-    color: 0xb8ff91,
-    wireframe: true,
-    depthTest: false,
-  }),
-);
-defenseMarker.renderOrder = 3;
-scene.add(defenseMarker);
-
-const lineMaterial = new THREE.LineBasicMaterial({ color: 0x51b7a2 });
-const lineGeometry = new THREE.BufferGeometry().setFromPoints([
-  new THREE.Vector3(),
-  new THREE.Vector3(),
-]);
-const route = new THREE.LineSegments(lineGeometry, lineMaterial);
-scene.add(route);
 const views = new Map(),
   rigs = new Map();
 const shipInstances = createShipInstances(scene, views);
@@ -508,11 +487,6 @@ function battlefieldGrid(plane, color, opacity = 1) {
     }),
   );
 }
-const pickGrid = new THREE.Group();
-pickGrid.add(battlefieldGrid("XZ", 0x777777), battlefieldGrid("YZ", 0x777777));
-pickGrid.children[1].visible = false;
-pickGrid.visible = false;
-scene.add(pickGrid);
 const pickMarker = new THREE.Mesh(
   new THREE.PlaneGeometry(8, 8),
   new THREE.MeshBasicMaterial({
@@ -532,68 +506,18 @@ const pickOutline = new THREE.LineSegments(
 pickOutline.renderOrder = 4;
 pickMarker.add(pickOutline);
 scene.add(pickMarker);
-const pickBandMaterial = new THREE.MeshBasicMaterial({
-  color: 0x51b7a2,
-  transparent: true,
-  opacity: 0.1,
-  side: THREE.DoubleSide,
-  depthWrite: false,
-});
-const pickColumn = new THREE.Mesh(
-    new THREE.PlaneGeometry(8, battleSize.y),
-    pickBandMaterial,
-  ),
-  pickRow = new THREE.Mesh(
-    new THREE.PlaneGeometry(battleSize.z, 8),
-    pickBandMaterial,
-  );
-pickColumn.rotation.y = pickRow.rotation.y = Math.PI / 2;
-pickColumn.visible = pickRow.visible = false;
-scene.add(pickColumn, pickRow);
-const pickGuide = new THREE.Line(
-  new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(),
-    new THREE.Vector3(),
-  ]),
-  new THREE.LineBasicMaterial({ color: 0xffd46a, depthTest: false }),
-);
-pickGuide.visible = false;
-pickGuide.renderOrder = 3;
-scene.add(pickGuide);
 const pickRay = new THREE.Raycaster(),
   pickNdc = new THREE.Vector2(),
   pickPlane = new THREE.Plane(),
   pickWorld = new THREE.Vector3();
-const { resizePickingCamera, setPickingView, samplePick, showPick } =
-  createCommandPicker({
-    viewportSize,
-    pickingCamera,
-    getDraft: () => draft,
-    getSelected: () => selected,
-    pickGrid,
-    pickMarker,
-    pickGuide,
-    pickColumn,
-    pickRow,
-    $,
-    COMMAND_GRID,
-    BATTLEFIELD,
-    gridToWorld,
-    worldToNearestGrid,
-    insideBattlefield,
-    renderer,
-    pickNdc,
-    pickRay,
-    pickPlane,
-    pickWorld,
-  });
+const picker = createCommandPicker({ state, camera, scene, renderer, getDraft:()=>draft, getSelected:()=>selected, isMenuOpen:()=>isMenuOpen(), pickMarker, COMMAND_GRID, BATTLEFIELD, gridToWorld, worldToNearestGrid, insideBattlefield, pickRay, pickNdc, pickPlane, pickWorld });
 const {
   startPicking,
   endPicking,
   commitPick,
-  refreshDraft,
   isMenuOpen,
   closeMenu,
+  openMenu,
 } = createCommandEditor(
   {
     get draft() {
@@ -605,48 +529,13 @@ const {
     get selected() {
       return selected;
     },
-    get activeCamera() {
-      return activeCamera;
-    },
-    set activeCamera(value) {
-      activeCamera = value;
-      spaceBackground?.setPicking(value === pickingCamera);
-    },
-    get previewKey() {
-      return previewKey;
-    },
-    set previewKey(value) {
-      previewKey = value;
-    },
   },
   {
     state,
     renderer,
     camera,
     orbit,
-    pickingCamera,
-    cameraKeys,
-    clearPointer: () => {
-      if (pointerStart) {
-        if (renderer.domElement.hasPointerCapture(pointerStart.id))
-          renderer.domElement.releasePointerCapture(pointerStart.id);
-        pointerStart = null;
-      }
-    },
-    resizeViewport,
-    resizePickingCamera,
-    setPickingView,
-    samplePick,
-    showPick,
-    pickGrid,
-    pickMarker,
-    pickGuide,
-    pickColumn,
-    pickRow,
-    pickNdc,
-    pickRay,
-    pickPlane,
-    pickWorld,
+    picker,
     BATTLEFIELD,
     gridToWorld,
     worldToNearestGrid,
@@ -675,6 +564,7 @@ const tacticalGuides = createTacticalGuides({
   $,
   tacticLabels,
   isEditing: () => !!draft,
+  getPreview: () => picker.getPreview(),
   getSelected: () => selected,
   getCamera: () => activeCamera,
   getChosenShip: () => chosenShip,
@@ -840,7 +730,7 @@ window.addEventListener("keydown", (event) => {
     event.ctrlKey ||
     event.metaKey ||
     event.shiftKey ||
-    draft ||
+    (draft && event.code !== "Space") ||
     draggedShip ||
     draggedReserve
   )
@@ -877,7 +767,14 @@ window.addEventListener("keydown", (event) => {
             friendly.length
         ];
   }
-  if (!fleet || fleet === selected) return;
+  if (!fleet) return;
+  if (fleet === selected) {
+    if (/^(Digit|Numpad)[0-9]$/.test(event.code)) {
+      event.preventDefault();
+      focusFleet(fleet);
+    }
+    return;
+  }
   event.preventDefault();
   selectFleet(fleet);
 });
@@ -921,55 +818,10 @@ const drawMinimap = createBattleMinimap({
   gridToWorld,
   $,
   panel: $("minimap-panel"),
-  isEditing: () => !!draft,
   getSelected: () => selected,
   getPlane: () => mapPlane,
 });
 let pointerStart = null;
-function panPicking(dx, dy) {
-  if (!draft) return;
-  const scale =
-    150 / (Math.max(1, renderer.domElement.clientHeight) * pickingCamera.zoom);
-  if (draft.phase === "PICK_XZ") {
-    pickingCamera.position.x = THREE.MathUtils.clamp(
-      pickingCamera.position.x - dx * scale,
-      BATTLEFIELD.min.x,
-      BATTLEFIELD.max.x,
-    );
-    pickingCamera.position.z = THREE.MathUtils.clamp(
-      pickingCamera.position.z - dy * scale,
-      BATTLEFIELD.min.z,
-      BATTLEFIELD.max.z,
-    );
-  } else {
-    const axis = draft.heightPlane === "XY" ? "x" : "z";
-    pickingCamera.position[axis] = THREE.MathUtils.clamp(
-      pickingCamera.position[axis] - dx * scale,
-      BATTLEFIELD.min[axis],
-      BATTLEFIELD.max[axis],
-    );
-    pickingCamera.position.y = THREE.MathUtils.clamp(
-      pickingCamera.position.y + dy * scale,
-      BATTLEFIELD.min.y,
-      BATTLEFIELD.max.y,
-    );
-  }
-  pickingCamera.updateMatrixWorld(true);
-  pickMarker.visible = false;
-}
-function movePicking(dt) {
-  if (!draft) return;
-  const dx =
-      (cameraKeys.has("KeyD") ? 1 : 0) - (cameraKeys.has("KeyA") ? 1 : 0),
-    dy = (cameraKeys.has("KeyW") ? 1 : 0) - (cameraKeys.has("KeyS") ? 1 : 0);
-  if (dx || dy) {
-    const speed = 18 * dt,
-      scale =
-        150 /
-        (Math.max(1, renderer.domElement.clientHeight) * pickingCamera.zoom);
-    panPicking((-dx * speed) / scale, (dy * speed) / scale);
-  }
-}
 renderer.domElement.addEventListener("pointerdown", (event) => {
   if (event.button !== 0 || isMenuOpen()) return;
   hoveredFleetId = null;
@@ -981,30 +833,38 @@ renderer.domElement.addEventListener("pointerdown", (event) => {
     lastY: event.clientY,
     dragged: false,
   };
-  if (draft) renderer.domElement.setPointerCapture(event.pointerId);
 });
 renderer.domElement.addEventListener("pointermove", (event) => {
-  if (
-    !draft ||
-    isMenuOpen() ||
-    !pointerStart ||
-    pointerStart.id !== event.pointerId
-  )
-    return;
-  const distance = Math.hypot(
-    event.clientX - pointerStart.x,
-    event.clientY - pointerStart.y,
-  );
-  if (distance > 4) pointerStart.dragged = true;
-  if (pointerStart.dragged) {
-    panPicking(
-      event.clientX - pointerStart.lastX,
-      event.clientY - pointerStart.lastY,
-    );
-    pointerStart.lastX = event.clientX;
-    pointerStart.lastY = event.clientY;
-  }
+  if(pointerStart && Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4) pointerStart.dragged=true;
+  picker.setPointer(event);
 });
+renderer.domElement.addEventListener("pointerleave", () => picker.clearPointer());
+// A right-button gesture is resolved once, on release, independently of ship picking.
+let rightGesture = null, suppressSelectionUntil = 0, suppressContextUntil = 0, suppressBackUntil = 0;
+viewport.addEventListener('contextmenu', e => e.preventDefault());
+viewport.addEventListener('pointerdown', e => {
+  if(e.button !== 2) { if(rightGesture) rightGesture=null; return; }
+  if(isMenuOpen()){closeMenu();syncUI();rightGesture=null;e.preventDefault();return;}
+  rightGesture={id:e.pointerId,x:e.clientX,y:e.clientY,target:e.target,dragged:false};
+});
+viewport.addEventListener('pointermove', e => { if(rightGesture && Math.hypot(e.clientX-rightGesture.x,e.clientY-rightGesture.y)>4)rightGesture.dragged=true; });
+viewport.addEventListener('pointerup', e => {
+  if(e.button!==2||!rightGesture)return; const g=rightGesture;rightGesture=null;
+  if(g.id!==e.pointerId||g.dragged||Math.hypot(e.clientX-g.x,e.clientY-g.y)>4)return;
+  if(draft){commitPick(e);return;}
+  const label=g.target.closest?.('button[data-fleet-id]');
+  if(picker.marker.contains(g.target) || (label && label.dataset.fleetId===selected?.id)){openMenu(e);return;}
+  if(label || g.target!==renderer.domElement)return;
+  const sample=picker.sampleXZ(e);if(sample)startPicking(sample.point);
+});
+viewport.addEventListener('pointercancel',()=>{rightGesture=null;});
+window.addEventListener('blur',()=>{rightGesture=null;pointerStart=null;picker.clearPointer();});
+window.addEventListener('pointerdown',e=>{if(e.button===4&&(draft||isMenuOpen())){e.preventDefault();suppressBackUntil=performance.now()+500;if(draft)endPicking();else {closeMenu();syncUI();}}},true);
+window.addEventListener('auxclick',e=>{if(e.button===4&&performance.now()<suppressBackUntil)e.preventDefault();},true);
+renderer.domElement.addEventListener('lostpointercapture',()=>{rightGesture=null;pointerStart=null;});
+$('fleet-tabs').addEventListener('contextmenu',e=>{e.preventDefault();if(performance.now()<suppressContextUntil)return;const tab=e.target.closest('[data-fleet-id]');if(!draft&&tab?.dataset.fleetId===selected?.id){if(isMenuOpen())closeMenu();else openMenu(e);}});
+// Dismiss an open menu without forwarding the same gesture to other controls.
+document.addEventListener('pointerdown',e=>{if(!isMenuOpen()||$('pick-panel').contains(e.target))return;closeMenu();syncUI();suppressContextUntil=performance.now()+500;e.preventDefault();e.stopImmediatePropagation();},true);
 // Screen-space limits are CSS pixels and deliberately independent of devicePixelRatio.
 const FLEET_PICK = Object.freeze({shipMargin:18,hullMargin:10,maxBoundaryDistance:48,ambiguityPixels:4,ambiguityDepth:.02,hoverInterval:1000/30});
 const selectionBox=new THREE.Box3(),selectionPoint=new THREE.Vector3(),selectionCenter=new THREE.Vector3();
@@ -1035,8 +895,8 @@ function resolveBattleSelection(event,measure=false){
 function applyBattleSelection(result){if(result.kind==='ship'){fleetPanelOpen=true;document.body.classList.add('fleet-open');selectFleet(result.fleet);chosenShip=result.ship.id;refreshShips();updateShipSelection();state.lastRosterRefresh=-Infinity;updatePanel(performance.now());shipCards.get(result.ship.id)?.scrollIntoView({block:'nearest'});}else if(result.kind==='fleet')selectFleetFromField(result.fleet);else if(result.kind==='empty')stopFollowing();}
 renderer.domElement.addEventListener('pointermove',event=>{if(draft||isMenuOpen()||pointerStart||draggedShip||draggedReserve){hoveredFleetId=null;return;}const now=performance.now();if(now-lastHoverTime<FLEET_PICK.hoverInterval)return;lastHoverTime=now;const result=resolveBattleSelection(event);hoveredFleetId=result.kind==='ship'||result.kind==='fleet'?result.fleet.id:null;});
 renderer.domElement.addEventListener('pointerenter',()=>{selectionRect=null;});renderer.domElement.addEventListener('pointerleave',()=>{hoveredFleetId=null;});
-renderer.domElement.addEventListener('pointerup',event=>{if(event.button!==0||!pointerStart||pointerStart.id!==event.pointerId||pointerStart.dragged||Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4){pointerStart=null;lastSelectionClick=null;return;}pointerStart=null;if(draft){commitPick(event);return;}if(isMenuOpen())return;const result=resolveBattleSelection(event,true);lastSelectionClick={result,x:event.clientX,y:event.clientY};applyBattleSelection(result);});
-renderer.domElement.addEventListener('dblclick',event=>{if(draft||isMenuOpen()||event.button!==0||!lastSelectionClick||Math.hypot(event.clientX-lastSelectionClick.x,event.clientY-lastSelectionClick.y)>4)return;const result=lastSelectionClick.result;if(result.kind==='ship')focusShip(result.ship);else if(result.kind==='fleet')focusFleet(result.fleet);});
+renderer.domElement.addEventListener('pointerup',event=>{if(event.button!==0||!pointerStart||pointerStart.id!==event.pointerId||pointerStart.dragged||Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4){pointerStart=null;lastSelectionClick=null;return;}pointerStart=null;if(draft){lastSelectionClick=null;suppressSelectionUntil=performance.now()+500;endPicking();return;}if(isMenuOpen())return;const result=resolveBattleSelection(event,true);lastSelectionClick={result,x:event.clientX,y:event.clientY};applyBattleSelection(result);});
+renderer.domElement.addEventListener('dblclick',event=>{if(draft||isMenuOpen()||performance.now()<suppressSelectionUntil||event.button!==0||!lastSelectionClick||Math.hypot(event.clientX-lastSelectionClick.x,event.clientY-lastSelectionClick.y)>4)return;const result=lastSelectionClick.result;if(result.kind==='ship')focusShip(result.ship);else if(result.kind==='fleet')focusFleet(result.fleet);});
 renderer.domElement.addEventListener("pointercancel", () => {
   pointerStart = null;
 });
@@ -1044,17 +904,11 @@ renderer.domElement.addEventListener(
   "wheel",
   () => {
     pointerStart = null;
+    rightGesture = null;
   },
   { passive: true },
 );
-let previewKey = "";
-function updatePreview() {
-  const point = draft?.target;
-  defenseMarker.visible = !!point;
-  if (point) defenseMarker.position.copy(gridToWorld(point));
-  route.visible = false;
-  referenceGrid.visible = !draft;
-}
+function updatePreview() {}
 let draggedShip = null,
   draggedReserve = null,
   chosenShip = null;
@@ -1277,8 +1131,7 @@ function syncUI() {
   updatePublicJumpMarkers();
   document.body.classList.toggle("running", state.phase === "RUNNING");
   refreshFleetTabs();
-  for (const button of document.querySelectorAll("[data-camera-plane]"))
-    button.disabled = editing;
+
   $("start").disabled =
     !prep ||
     editing ||
@@ -1293,7 +1146,7 @@ function syncUI() {
       : !state.assetsAvailable
         ? "사용 가능한 함선 모델을 확인하세요."
         : "";
-  const reason = state.result ? "전투가 종료되었습니다." : editing ? "좌표 입력을 완료하거나 취소하세요." : balanceError ? "밸런스 데이터: " + balanceError : initialization.phase === "ERROR" ? "초기화 오류: " + initialization.error : !prepareUnitView ? "함선 모델을 불러오는 중입니다." : !state.assetsAvailable ? "사용 가능한 함선 모델을 확인하세요." : "";
+  const reason = state.result ? "전투가 종료되었습니다." : editing ? "높이 격자를 우클릭해 확정하거나 좌클릭·Esc로 취소하세요. 높이가 구분되지 않으면 카메라를 회전하거나 확대하세요." : balanceError ? "밸런스 데이터: " + balanceError : initialization.phase === "ERROR" ? "초기화 오류: " + initialization.error : !prepareUnitView ? "함선 모델을 불러오는 중입니다." : !state.assetsAvailable ? "사용 가능한 함선 모델을 확인하세요." : "";
   $("start-reason").textContent = reason;
   $("start-reason").hidden = !reason;
   $("start").hidden = state.phase === "RUNNING";
@@ -1412,7 +1265,6 @@ function resizeViewport() {
   camera.updateProjectionMatrix();
   updateLimit();
   renderer.setSize(width, height);
-  resizePickingCamera();
 }
 new ResizeObserver(resizeViewport).observe(viewport);
 window.addEventListener("resize", resizeViewport);
@@ -1641,15 +1493,10 @@ renderer.setAnimationLoop((ms) => {
       (state.profile.ms.visualEffects || 0) + performance.now() - visualStart;
     state.profile.frames++;
   }
+  updateJumpFollow();
+  updateCamera(elapsed);
+  if (picker.update() === 'invalid') endPicking();
   tacticalGuides.updateShipGuides();
-
-  // Status text is updated without replacing interactive controls.
-  if (draft) {
-    if (!isMenuOpen()) movePicking(elapsed);
-  } else {
-    updateJumpFollow();
-    updateCamera(elapsed);
-  }
   activeCamera.updateMatrixWorld();
   try {
     audio.update(
@@ -1664,10 +1511,7 @@ renderer.setAnimationLoop((ms) => {
   }
   tacticalGuides.updateFleetLabels();
   updateZoneVisuals();
-  if (state.profile)
-    $("zoom-debug").textContent = draft
-      ? "입력 줌 " + pickingCamera.zoom.toFixed(2) + "×"
-      : "카메라 거리 " + camera.position.distanceTo(orbit.target).toFixed(1);
+  if (state.profile) $("zoom-debug").textContent = "카메라 거리 " + camera.position.distanceTo(orbit.target).toFixed(1);
   const renderStart = state.profile && measuredFrame ? performance.now() : null;
   const gpuStarted =
     state.profile && measuredFrame && gpuProfile?.begin(state.profile.frames);

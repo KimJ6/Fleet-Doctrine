@@ -8,6 +8,7 @@ export function createTacticalGuides({
   $,
   tacticLabels,
   isEditing,
+  getPreview,
   getSelected,
   getCamera,
   getChosenShip,
@@ -92,11 +93,6 @@ export function createTacticalGuides({
       chosenShip = getChosenShip();
     for (const b of [brackets, selectedBrackets, moveLines, targetLines])
       b.count = 0;
-    if (draft) {
-      for (const b of [brackets, selectedBrackets, moveLines, targetLines])
-        b.lines.visible = false;
-      return;
-    }
     const now = performance.now(),
       showTargets = $("show-targets").checked;
     if (showTargets && now - guideAt >= 200) {
@@ -130,14 +126,14 @@ export function createTacticalGuides({
       b.array[k + 4] = c.y;
       b.array[k + 5] = c.z;
     };
-    if (state.phase === "PREPARATION" && $("show-movement").checked) {
+    if (state.phase === "PREPARATION") {
       for (const fleet of state.fleets) {
         if (
           fleet.team !== "ALLY" ||
-          fleet.emptyDraft ||
-          !fleet.ships.some(
+          (fleet.emptyDraft && !(fleet === selected && getPreview())) ||
+          (!fleet.emptyDraft && !fleet.ships.some(
             (ship) => ship.alive && ship.fieldActive !== false,
-          ) ||
+          )) ||
           (fleet.jump && !["FAILED", "COMPLETE"].includes(fleet.jump.phase))
         )
           continue;
@@ -146,8 +142,9 @@ export function createTacticalGuides({
             movement.policy === "PATROL"
               ? movement.patrolPoints?.[movement.activeIndex ?? 0]
               : movement.movePoint;
-        if (!point) continue;
-        addArrow(add, fleet.anchor, gridToWorld(point), 3);
+        const preview = fleet === selected ? getPreview() : null;
+        if (preview) addArrow(add, fleet.anchor, preview, 3);
+        else if (point && $("show-movement").checked) addArrow(add, fleet.anchor, gridToWorld(point), 3);
       }
     }
     for (const ship of selected.ships) {
@@ -205,7 +202,7 @@ export function createTacticalGuides({
       now = performance.now(),
       updateText = now - labelTextAt >= 200;
     if (updateText) labelTextAt = now;
-    if (draft || !$("show-formations").checked) {
+    if (!$("show-formations").checked) {
       for (const el of fleetLabels.values()) el.hidden = true;
       return;
     }
@@ -248,13 +245,13 @@ export function createTacticalGuides({
         el.style.color = f.team === "ALLY" ? "#a8d8dc" : "#f09f9b";
       }
       el.hidden =
-        !!draft ||
         !$("show-formations").checked ||
         !f.ships.some((s) => s.alive && s.fieldActive !== false) ||
         p.z < -1 ||
         p.z > 1 ||
         Math.abs(p.x) > 1 ||
         Math.abs(p.y) > 1;
+      el.style.pointerEvents = draft ? "none" : "auto";
       el.style.left = (p.x * 0.5 + 0.5) * viewport.clientWidth + "px";
       el.style.top = (-p.y * 0.5 + 0.5) * viewport.clientHeight - 18 + "px";
       el.style.borderColor = getHoveredFleet() === f.id ? "#71d8cc" : "transparent";
