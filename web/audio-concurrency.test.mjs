@@ -1,0 +1,287 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AudioDirector } from "./audio-director.js";
+import { clusterCandidates } from "./audio-concurrency.js";
+
+function setup(budget = 64) {
+  const param = () => ({
+    value: 0,
+    setTargetAtTime(v) {
+      this.value = v;
+    },
+    setValueAtTime(v) {
+      this.value = v;
+    },
+    linearRampToValueAtTime(v) {
+      this.value = v;
+    },
+    cancelScheduledValues() {},
+  });
+  const a = new AudioDirector(budget);
+  a.context = {
+    state: "running",
+    currentTime: 0,
+    createGain: () => ({ gain: param(), connect() {}, disconnect() {} }),
+    createStereoPanner: () => ({ pan: param(), connect() {}, disconnect() {} }),
+    createBufferSource: () => ({
+      playbackRate: param(),
+      connect() {},
+      disconnect() {},
+      start() {},
+      stop() {},
+    }),
+  };
+  a.ready = true;
+  a.master = {};
+  a.buses = {};
+  for (const role of [
+    "bolt_01",
+    "bolt_04",
+    "hull_hit_01",
+    "explosion_destroyer",
+    "fleet_alert",
+    "engine_core_single",
+    "engine_thrust_single",
+    "engine_boost_single",
+    "ray_loop",
+  ]) {
+    a.roles[role] = { gain: 1 };
+    a.buffers[role] = { duration: 4 };
+  }
+  return a;
+}
+
+test("distinct same-time attacks are direct; exact id is deduplicated", () => {
+  const a = setup();
+  a.enqueue("bolt_01", { x: 0, y: 0, z: 0 }, 37, 101, 0, 1);
+  a.enqueue("bolt_01", { x: 0, y: 0, z: 0 }, 37, 102, 0, 1);
+  a.enqueue("bolt_01", { x: 0, y: 0, z: 0 }, 37, 101, 0, 1);
+  a.flushQueue();
+  assert.equal(a.voices.size, 2);
+  assert.equal(a.stats.duplicates, 1);
+  assert.equal(a.stats.direct, 2);
+  assert.equal(a.stats.representativeVoices, 0);
+});
+
+test("loop replacement requires 200ms of sustained advantage", () => {
+  const a = setup();
+  a.budget = { limit: 8, fade: 1, critical: 1 };
+  for (let i = 0; i < 5; i++)
+    a.rays.set("ray:" + i, { x: 58 + i * 5, y: 0, z: 0 });
+  a.reconcileLoops({ time: 1 });
+  assert.equal(a.loopGroups.size, 5);
+  a.rays.set("ray:new", { x: 0, y: 0, z: 0 });
+  a.context.currentTime = 0.31;
+  a.reconcileLoops({ time: 1 });
+  a.context.currentTime = 0.42;
+  a.reconcileLoops({ time: 1 });
+  assert.equal(a.stats.replacements, 0);
+  a.context.currentTime = 0.52;
+  a.reconcileLoops({ time: 1 });
+  assert.equal(a.stats.replacements, 1);
+  assert.ok([...a.voices].some((v) => v.fadingOut));
+  assert.ok(a.voices.size <= 8);
+});
+
+test("interrupted advantage resets the loop competition timer", () => {
+  const a = setup();
+  a.budget = { limit: 8, fade: 1, critical: 1 };
+  for (let i = 0; i < 5; i++)
+    a.rays.set("ray:" + i, { x: 58 + i * 5, y: 0, z: 0 });
+  a.reconcileLoops({ time: 1 });
+  a.rays.set("ray:new", { x: 0, y: 0, z: 0 });
+  a.context.currentTime = 0.31;
+  a.reconcileLoops({ time: 1 });
+  a.rays.get("ray:new").x = 1000;
+  a.context.currentTime = 0.42;
+  a.reconcileLoops({ time: 1 });
+  a.rays.get("ray:new").x = 0;
+  a.context.currentTime = 0.52;
+  a.reconcileLoops({ time: 1 });
+  a.context.currentTime = 0.71;
+  a.reconcileLoops({ time: 1 });
+  assert.equal(a.stats.replacements, 0);
+  a.context.currentTime = 0.73;
+  a.reconcileLoops({ time: 1 });
+  assert.equal(a.stats.replacements, 1);
+});
+
+test("split members wait for old energy before being assigned again", () => {
+  const a = setup();
+  for (let i = 0; i < 40; i++)
+    a.engine(
+      { id: String(i), shipType: "D", position: { x: 0, y: 0, z: 0 } },
+      1,
+      3,
+      1,
+      1,
+    );
+  a.reconcileLoops({ time: 1 });
+  a.engines.get("engine:1").x = 12;
+  a.context.currentTime = 0.4;
+  a.reconcileLoops({ time: 1 });
+  assert.ok(a.loopBlocked.has("engine:1"));
+  for (const role of [
+    "engine_core_single",
+    "engine_thrust_single",
+    "engine_boost_single",
+  ]) {
+    let owners = 0;
+    for (const v of a.voices)
+      if (v.role === role && !v.fadingOut && v.logicalIds.includes("engine:1"))
+        owners++;
+    assert.ok(owners <= 1);
+  }
+});
+
+test("merging loops waits for the fading source before sharing its member", () => {
+  const a = setup();
+  a.rays.set("ray:a", { x: 0, y: 0, z: 0 });
+  a.rays.set("ray:b", { x: 10, y: 0, z: 0 });
+  a.reconcileLoops({ time: 1 });
+  assert.equal(a.loopGroups.size, 2);
+  a.budget = { limit: 4, fade: 1, critical: 1 };
+  a.rays.get("ray:b").x = 1;
+  a.context.currentTime = 0.4;
+  a.reconcileLoops({ time: 1 });
+  const fading = [...a.voices].find((v) => v.fadingOut);
+  assert.ok(fading);
+  assert.equal([...a.loopGroups.values()][0].members.length, 1);
+  fading.source.onended();
+  a.context.currentTime = 0.6;
+  a.reconcileLoops({ time: 1 });
+  assert.equal(a.loopGroups.size, 1);
+  assert.equal([...a.loopGroups.values()][0].members.length, 2);
+  assert.equal(a.voices.size, 1);
+});
+
+test("queue saturation admits a separate battlefront and records loss", () => {
+  const a = setup();
+  for (let i = 0; i < 512; i++)
+    a.enqueue("bolt_01", { x: 0, y: 0, z: 0 }, 37, i);
+  a.enqueue("bolt_01", { x: 20, y: 0, z: 0 }, 37, 600);
+  assert.equal(a.count, 512);
+  assert.ok(a.queue.some((q) => q.group === 600));
+  assert.equal(a.stats.queueFull, 1);
+  assert.ok(a.stats.queueEnergyDropped > 0);
+});
+
+test("cluster retains sources when its first member leaves", () => {
+  const a = setup();
+  for (let i = 0; i < 40; i++)
+    a.engine(
+      { id: String(i), shipType: "D", position: { x: 0, y: 0, z: 0 } },
+      1,
+      3,
+      1,
+      1,
+    );
+  a.reconcileLoops({ time: 1 });
+  const old = [...a.loopGroups.values()].find((g) =>
+    g.members.some((m) => m.id === "engine:1"),
+  );
+  const keys = [...old.keys],
+    sources = keys.map((key) => a.loops.get(key).source);
+  a.engines.delete("engine:0");
+  a.engine(
+    { id: "new", shipType: "D", position: { x: 0, y: 0, z: 0 } },
+    1,
+    3,
+    1,
+    1,
+  );
+  a.context.currentTime = 0.4;
+  a.reconcileLoops({ time: 1 });
+  assert.deepEqual(
+    keys.map((key) => a.loops.get(key).source),
+    sources,
+  );
+  const ids = new Set();
+  for (const group of a.loopGroups.values())
+    for (const member of group.members) {
+      assert.equal(ids.has(member.id), false);
+      ids.add(member.id);
+    }
+});
+
+test("nearby same-role events combine only under pressure with RMS energy", () => {
+  const a = setup();
+  for (let i = 0; i < 80; i++)
+    a.enqueue("bolt_01", { x: 0, y: 0, z: 0 }, 37, i, 0, 1);
+  a.flushQueue();
+  assert.equal(a.stats.representedInput, 80);
+  assert.equal(a.voices.size, 20);
+  const v = [...a.voices][0];
+  assert.equal(v.members.length, 4);
+  assert.ok(Math.abs(v.gain.gain.value - 1.8) < 1e-9);
+});
+
+test("cluster preserves role, direction, location and event time", () => {
+  const q = (role, x, time, pan = 0) => ({
+    role,
+    x,
+    y: 0,
+    z: 0,
+    eventTime: time,
+    pan,
+    offset: 0,
+  });
+  const groups = clusterCandidates(
+    [
+      q("bolt_01", 0, 0),
+      q("bolt_01", 1, 0.01),
+      q("bolt_04", 0, 0),
+      q("bolt_01", 10, 0),
+      q("bolt_01", 0, 0.1),
+      q("bolt_01", 0, 0, 0.5),
+    ],
+    3,
+  );
+  assert.deepEqual(
+    groups.map((g) => g.length),
+    [2, 1, 1, 1, 1],
+  );
+});
+
+test("profiles enforce physical cap including fading voices and reserve alarm", () => {
+  for (const budget of [64, 96, 128]) {
+    const a = setup(budget);
+    for (let i = 0; i < budget * 2; i++) a.play("bolt_01", 0, 0, 0);
+    assert.ok(a.voices.size <= budget);
+    assert.ok(a.play("fleet_alert", 0, 0, 0, false));
+    assert.ok(a.voices.size <= budget);
+    a.context.currentTime = 1;
+    for (let i = 0; i < 20; i++) a.play("explosion_destroyer", 0, 0, 0);
+    assert.ok(a.voices.size <= budget);
+  }
+});
+
+test("engine pressure represents compatible ships with all stage layers", () => {
+  const a = setup();
+  for (let i = 0; i < 40; i++)
+    a.engine(
+      { id: String(i), shipType: "D", position: { x: 0, y: 0, z: 0 } },
+      1,
+      3,
+      1,
+      1,
+    );
+  a.reconcileLoops({ time: 1 });
+  assert.equal(a.engines.size, 40);
+  assert.equal(a.voices.size, 30);
+  assert.ok([...a.voices].every((v) => v.members.length === 4));
+  assert.equal(
+    [...a.voices].filter((v) => v.role.startsWith("engine_core_")).length,
+    10,
+  );
+  assert.equal(
+    [...a.voices].filter((v) => v.role.startsWith("engine_thrust_")).length,
+    10,
+  );
+  assert.equal(
+    [...a.voices].filter((v) => v.role.startsWith("engine_boost_")).length,
+    10,
+  );
+  a.reconcileLoops({ time: 1.1 });
+  assert.equal(a.voices.size, 30);
+});

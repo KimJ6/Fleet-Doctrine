@@ -1464,7 +1464,10 @@ try {
   refreshInputs();
   syncUI();
 }
-const audio = new AudioDirector();
+// 96 and 128 are opt-in performance experiments; 64 remains the default.
+const audio = new AudioDirector(
+  Number(new URLSearchParams(location.search).get("audioBudget")) || 64,
+);
 function connectAudioControls(audio) {
   const unlockAudio = () => {
     audio.resume().catch((error) => console.warn("음향 재개 오류", error));
