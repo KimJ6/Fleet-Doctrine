@@ -18,9 +18,9 @@ export function createBattleMinimap({
     const selected = getSelected(),
       mapPlane = getPlane();
     const info = $("map-info"),
-      alive = selected.ships.some((s) => s.alive),
-      visible = selected.ships.some((s) => s.alive && s.fieldActive !== false);
-    const exception = selected.emptyDraft
+      alive = selected?.ships.some((s) => s.alive),
+      visible = selected?.ships.some((s) => s.alive && s.fieldActive !== false);
+    const exception = !selected ? "" : selected.emptyDraft
       ? "최초 배치 대기"
       : !alive
         ? "생존 함선 없음"
@@ -47,8 +47,8 @@ export function createBattleMinimap({
     const def = planeDefinitions[mapPlane];
     const coords = (pos) => [pos[def.horizontal], pos[def.vertical] * def.sign];
     const samples = state.fleets.map((f) => coords(f.anchor));
+    if (selected) samples.push(coords(selected.destination));
     samples.push(
-      coords(selected.destination),
       coords(BATTLEFIELD.min),
       coords(BATTLEFIELD.max),
     );
@@ -150,6 +150,7 @@ export function createBattleMinimap({
         ctx.fillText(fleet.displayName + " · 도약", x + 7, y - 6);
       }
     }
+    if (selected) {
     const defense =
       selected.encounter.active && selected.encounter.policy === "POINT_DEFENSE"
         ? selected.encounter.defensePoint
@@ -225,6 +226,7 @@ export function createBattleMinimap({
       } else tip(tx, ty, ax, ay);
     }
 
+    }
     for (const f of state.fleets) {
       if (!f.ships.some((s) => s.alive && s.fieldActive !== false)) continue;
       const [x, y] = project(f.anchor);

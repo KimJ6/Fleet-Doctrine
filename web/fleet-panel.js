@@ -76,6 +76,7 @@ export function createFleetPanel({
   function refreshShips() {
     const selected = getSelected(),
       draft = getDraft();
+    if (!selected) return;
     let chosenShip = getChosenShip();
     if (
       chosenShip &&
@@ -220,6 +221,7 @@ export function createFleetPanel({
   function refreshInputs() {
     const selected = getSelected(),
       draft = getDraft();
+    if (!selected) return;
     const ids = new Set(
       [...selected.ships, ...(selected.stagedShips ?? [])]
         .filter((s) => s.alive)
@@ -275,7 +277,7 @@ export function createFleetPanel({
       key = friendly.map((f) => f.id).join("|");
     if (tabs.dataset.key === key) {
       for (const button of tabs.querySelectorAll("[data-fleet-id]")) {
-        const active = button.dataset.fleetId === getSelected().id;
+        const active = button.dataset.fleetId === getSelected()?.id;
         button.setAttribute("aria-selected", String(active));
         button.setAttribute("aria-expanded", String(active && getPanelOpen()));
         button.disabled = !!getDraft();
@@ -376,7 +378,7 @@ export function createFleetPanel({
     add.setAttribute("aria-label", "새 함대 추가");
     add.disabled = state.phase !== "PREPARATION" || !!getDraft();
     add.addEventListener("click", () => {
-      const result = createEmptyFleet(state, getSelected().id);
+      const result = createEmptyFleet(state, (getSelected() ?? friendly[0])?.id);
       if (!result.ok) {
         setError(result.reason);
         return;
@@ -396,7 +398,7 @@ export function createFleetPanel({
   }
 
   function refreshEconomy() {
-    if (!getPanelOpen()) return;
+    if (!getPanelOpen() || !getSelected()) return;
     const selected = getSelected(),
       draft = getDraft(),
       prepareUnitView = getPrepareUnitView();
@@ -557,6 +559,7 @@ export function createFleetPanel({
   function updatePanel(ms) {
     if (
       getPanelOpen() &&
+      getSelected() &&
       !getDraft() &&
       ms - (state.lastStructureCheck ?? 0) >= 200 &&
       !getDraggedShip() &&

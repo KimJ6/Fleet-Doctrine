@@ -99,7 +99,7 @@ export function createTacticalGuides({
       guideAt = now;
       guideShips = getRoster(state).liveShipById;
       guideTargets = new Map();
-      for (const ship of selected.ships) {
+      for (const ship of selected?.ships ?? []) {
         const counts = new Map();
         for (const w of ship.weapons ?? [])
           if (w.targetId && guideShips.get(w.targetId)?.alive)
@@ -147,7 +147,7 @@ export function createTacticalGuides({
         else if (point && $("show-movement").checked) addArrow(add, fleet.anchor, gridToWorld(point), 3);
       }
     }
-    for (const ship of selected.ships) {
+    for (const ship of selected?.ships ?? []) {
       if (!ship.alive || ship.fieldActive === false) continue;
       const center = ship.position,
         r = Math.max(1.5, (ship.collisionRadius ?? 1.1) * 1.4),

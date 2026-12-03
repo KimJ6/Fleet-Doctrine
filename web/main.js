@@ -191,7 +191,7 @@ if (
 const friendly = state.fleets.filter((f) => f.team === "ALLY");
 let prepareUnitView = null;
 state.rayEffects = [];
-let selected = friendly[0];
+let selected = null;
 let draft = null;
 let fleetPanelOpen = false;
 const tacticLabels = tacticNames;
@@ -717,6 +717,13 @@ function selectFleet(fleet) {
   updatePreview();
   drawMinimap();
 }
+function clearFleetSelection() {
+  if (!selected) { stopFollowing(); return; }
+  cancelFleetToggle(); closeMenu(); stopFollowing();
+  selected = null; chosenShip = null; fleetPanelOpen = false;
+  document.body.classList.remove("fleet-open");
+  tacticalGuides.invalidate(); setError(""); syncUI(); drawMinimap();
+}
 function selectFleetFromField(fleet) {
   chosenShip = null;
   selectFleet(fleet);
@@ -761,7 +768,7 @@ window.addEventListener("keydown", (event) => {
     if (friendly.length)
       fleet =
         friendly[
-          (Math.max(index, 0) +
+          ((index < 0 ? (event.code === "KeyQ" ? 0 : -1) : index) +
             (event.code === "KeyQ" ? -1 : 1) +
             friendly.length) %
             friendly.length
@@ -853,7 +860,7 @@ viewport.addEventListener('pointerup', e => {
   if(g.id!==e.pointerId||g.dragged||Math.hypot(e.clientX-g.x,e.clientY-g.y)>4)return;
   if(draft){commitPick(e);return;}
   const label=g.target.closest?.('button[data-fleet-id]');
-  if(picker.marker.contains(g.target) || (label && label.dataset.fleetId===selected?.id)){openMenu(e);return;}
+  if(picker.isSelectedMarker(g.target) || (label && label.dataset.fleetId===selected?.id)){openMenu(e);return;}
   if(label || g.target!==renderer.domElement)return;
   const sample=picker.sampleXZ(e);if(sample)startPicking(sample.point);
 });
@@ -892,7 +899,7 @@ function resolveBattleSelection(event,measure=false){
   selectionMouse.x=x;selectionMouse.y=y;for(const [fleet,ships] of selectionGroups){if(!ships.length)continue;let nearest=Infinity,depth=Infinity;for(const ship of ships){const d=pointRectDistance(x,y,ship);if(d<nearest){nearest=d;depth=ship.depth;}}if(nearest>FLEET_PICK.maxBoundaryDistance)continue;const hull=hullFor(ships),distance=hullDistance(selectionMouse,hull);if(distance>FLEET_PICK.hullMargin&&nearest>FLEET_PICK.shipMargin)continue;const entry=selectionCandidatePool[selectionCandidates.length]??(selectionCandidatePool[selectionCandidates.length]={});Object.assign(entry,{fleet,nearest,depth});selectionCandidates.push(entry);}
   selectionCandidates.sort((a,b)=>a.nearest-b.nearest||a.depth-b.depth);if(!selectionCandidates.length)return {kind:'empty'};const best=selectionCandidates[0],second=selectionCandidates[1];if(second&&Math.abs(best.nearest-second.nearest)<=FLEET_PICK.ambiguityPixels&&Math.abs(best.depth-second.depth)<=FLEET_PICK.ambiguityDepth)return {kind:'blocked'};return best.fleet.team==='ALLY'?{kind:'fleet',fleet:best.fleet}:{kind:'blocked'};
 }
-function applyBattleSelection(result){if(result.kind==='ship'){fleetPanelOpen=true;document.body.classList.add('fleet-open');selectFleet(result.fleet);chosenShip=result.ship.id;refreshShips();updateShipSelection();state.lastRosterRefresh=-Infinity;updatePanel(performance.now());shipCards.get(result.ship.id)?.scrollIntoView({block:'nearest'});}else if(result.kind==='fleet')selectFleetFromField(result.fleet);else if(result.kind==='empty')stopFollowing();}
+function applyBattleSelection(result){if(result.kind==='ship'){fleetPanelOpen=true;document.body.classList.add('fleet-open');selectFleet(result.fleet);chosenShip=result.ship.id;refreshShips();updateShipSelection();state.lastRosterRefresh=-Infinity;updatePanel(performance.now());shipCards.get(result.ship.id)?.scrollIntoView({block:'nearest'});}else if(result.kind==='fleet')selectFleetFromField(result.fleet);else if(result.kind==='empty')clearFleetSelection();}
 renderer.domElement.addEventListener('pointermove',event=>{if(draft||isMenuOpen()||pointerStart||draggedShip||draggedReserve){hoveredFleetId=null;return;}const now=performance.now();if(now-lastHoverTime<FLEET_PICK.hoverInterval)return;lastHoverTime=now;const result=resolveBattleSelection(event);hoveredFleetId=result.kind==='ship'||result.kind==='fleet'?result.fleet.id:null;});
 renderer.domElement.addEventListener('pointerenter',()=>{selectionRect=null;});renderer.domElement.addEventListener('pointerleave',()=>{hoveredFleetId=null;});
 renderer.domElement.addEventListener('pointerup',event=>{if(event.button!==0||!pointerStart||pointerStart.id!==event.pointerId||pointerStart.dragged||Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4){pointerStart=null;lastSelectionClick=null;return;}pointerStart=null;if(draft){lastSelectionClick=null;suppressSelectionUntil=performance.now()+500;endPicking();return;}if(isMenuOpen())return;const result=resolveBattleSelection(event,true);lastSelectionClick={result,x:event.clientX,y:event.clientY};applyBattleSelection(result);});
@@ -1146,7 +1153,7 @@ function syncUI() {
       : !state.assetsAvailable
         ? "사용 가능한 함선 모델을 확인하세요."
         : "";
-  const reason = state.result ? "전투가 종료되었습니다." : editing ? "높이 격자를 우클릭해 확정하거나 좌클릭·Esc로 취소하세요. 높이가 구분되지 않으면 카메라를 회전하거나 확대하세요." : balanceError ? "밸런스 데이터: " + balanceError : initialization.phase === "ERROR" ? "초기화 오류: " + initialization.error : !prepareUnitView ? "함선 모델을 불러오는 중입니다." : !state.assetsAvailable ? "사용 가능한 함선 모델을 확인하세요." : "";
+  const reason = state.result ? "전투가 종료되었습니다." : editing ? "" : balanceError ? "밸런스 데이터: " + balanceError : initialization.phase === "ERROR" ? "초기화 오류: " + initialization.error : !prepareUnitView ? "함선 모델을 불러오는 중입니다." : !state.assetsAvailable ? "사용 가능한 함선 모델을 확인하세요." : "";
   $("start-reason").textContent = reason;
   $("start-reason").hidden = !reason;
   $("start").hidden = state.phase === "RUNNING";
@@ -1209,7 +1216,10 @@ $("start").addEventListener("click", () => {
       )
     ) {
       removeEmptyFleet(fleet);
-      if (selected === fleet) selected = friendly[0];
+      if (selected === fleet) {
+        selected = null; chosenShip = null; fleetPanelOpen = false;
+        document.body.classList.remove("fleet-open");
+      }
     }
   prepareEnemyAI(state);
   const result = deployReserves(state, prepareUnitView);

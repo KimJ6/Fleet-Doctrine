@@ -373,8 +373,10 @@ export function createStatusUI({
       )
       .join("\n");
     if (notice.textContent !== text) notice.textContent = text;
-    const e = selected.encounter;
-    if (state.profile && $("debug-menu").open) {
+    if (!selected && state.profile && $("debug-menu").open)
+      $("debug-target").textContent = "선택한 함대 없음";
+    const e = selected?.encounter;
+    if (selected && state.profile && $("debug-menu").open) {
       const p = state.profile,
         frame = p?.frameSummary;
       const metrics = p

@@ -95,18 +95,17 @@ export function createCommandPicker({
   );
   guide.visible = false;
   scene.add(guide);
-  const marker = document.createElement("button");
-  marker.type = "button";
-  marker.title = "작전 메뉴";
-  marker.setAttribute("aria-label", "목적지 작전 메뉴");
-  marker.style.cssText =
-    "position:absolute;width:32px;height:32px;min-height:0;padding:0;border:0;background:transparent;transform:translate(-50%,-50%);z-index:2";
-  const ring = document.createElement("span");
-  ring.style.cssText =
-    "display:block;width:22px;height:22px;margin:auto;border:1px solid #71d8cc;border-radius:50%;background:#163d3b99";
-  marker.append(ring);
-  renderer.domElement.parentElement.append(marker);
-  marker.hidden = true;
+  const markers = new Map();
+  function markerFor(fleet) {
+    let marker=markers.get(fleet.id);
+    if(marker)return marker;
+    marker=document.createElement("button"); marker.type="button";
+    marker.style.cssText="position:absolute;width:32px;height:32px;min-height:0;padding:0;border:0;background:transparent;transform:translate(-50%,-50%);z-index:2";
+    const ring=document.createElement("span");
+    ring.style.cssText="display:flex;align-items:center;justify-content:center;width:22px;height:22px;margin:auto;border:1px solid #71d8cc;border-radius:50%;background:#163d3bcc;color:#e8f4ff;font-size:11px;line-height:1";
+    marker.append(ring); marker.ring=ring; marker.hidden=true;
+    renderer.domElement.parentElement.append(marker);markers.set(fleet.id,marker);return marker;
+  }
   let pointer = null,
     hover = null,
     preview = null,
@@ -266,27 +265,25 @@ export function createCommandPicker({
     if (d && (d.fleetId !== f?.id || invalid)) return "invalid";
     const target = f && playerTarget(f);
     const key = [f?.id, invalid, f?.jump?.phase, f?.anchor?.x, f?.anchor?.y, f?.anchor?.z,
-      target?.ix, target?.iy, target?.iz, d?.ix, d?.iy, d?.iz,
+      target?.ix, target?.iy, target?.iz, ...state.fleets.filter(x=>x.team==="ALLY").map(x=>{const p=playerTarget(x);return [x.id,x.displayName,p?.ix,p?.iy,p?.iz,x.jump?.phase].join(",")}), d?.ix, d?.iy, d?.iz,
       pointer?.clientX, pointer?.clientY, isMenuOpen(), renderer.domElement.clientWidth,
       renderer.domElement.clientHeight, ...camera.matrixWorld.elements, ...camera.projectionMatrix.elements].join(":");
     if (key === lastKey) return;
     lastKey = key;
-    let markerVisible = false;
-    if (
-      target &&
-      !d &&
-      !(f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase))
-    ) {
-      const p = gridToWorld(target).project(camera);
-      if (p.z > -1 && p.z < 1 && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1) {
-        markerVisible = true;
-        const left = (p.x + 1) * 0.5 * renderer.domElement.clientWidth + "px",
-          top = (1 - p.y) * 0.5 * renderer.domElement.clientHeight + "px";
-        if (marker.style.left !== left) marker.style.left = left;
-        if (marker.style.top !== top) marker.style.top = top;
-      }
+    for (const fleet of state.fleets) {
+      if(fleet.team!=="ALLY")continue;
+      const point=playerTarget(fleet), current=markers.get(fleet.id);
+      if(!point || (fleet.jump && !["FAILED","COMPLETE"].includes(fleet.jump.phase))) { if(current)current.hidden=true; continue; }
+      const marker=markerFor(fleet), pos=gridToWorld(point).project(camera);
+      const visible=pos.z>-1 && pos.z<1 && Math.abs(pos.x)<=1 && Math.abs(pos.y)<=1;
+      marker.hidden=!visible;
+      marker.style.pointerEvents=!d && fleet===f ? "auto" : "none";
+      marker.ring.textContent=String(fleet.displayName);
+      marker.title=fleet.displayName+" 함대 목적지";
+      marker.setAttribute("aria-label", marker.title);
+      if(visible){marker.style.left=((pos.x+1)*.5*renderer.domElement.clientWidth)+"px"; marker.style.top=((1-pos.y)*.5*renderer.domElement.clientHeight)+"px";}
     }
-    if (marker.hidden === markerVisible) marker.hidden = !markerVisible;
+    for(const [id, marker] of markers) if(!state.fleets.some(fleet=>fleet.id===id)){marker.remove();markers.delete(id);}
     strip.visible = !!d;
     guide.visible = false;
     if (d) orient(d);
@@ -322,7 +319,7 @@ export function createCommandPicker({
     sampleY,
     update,
     getPreview: () => preview,
-    marker,
+    isSelectedMarker: (node) => {const marker=markers.get(getSelected()?.id);return !!marker && !marker.hidden && marker.contains(node);},
     hide: () => {
       strip.visible = guide.visible = pickMarker.visible = false;
       hover = preview = null;
