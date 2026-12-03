@@ -642,6 +642,7 @@ export function createFleetPanel({
     }
   }
   return {
+    cancelPendingSelection: cancelToggle,
     refreshShips,
     updateSelection,
     refreshInputs,

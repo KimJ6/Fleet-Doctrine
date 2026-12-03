@@ -497,7 +497,7 @@ export function createCommandEditor(ctx, api) {
   window.addEventListener("pointermove", (e) => {
     lastPointer = { x: e.clientX, y: e.clientY };
   });
-  renderer.domElement.addEventListener("contextmenu", (e) => {
+  renderer.domElement.parentElement.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     if (!ctx.draft && !review) openMenu(e);
   });

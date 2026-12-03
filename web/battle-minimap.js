@@ -1,4 +1,4 @@
-import { zoneColors, zoneFactionColor } from "./status-ui.js";
+import { zoneColors, zoneFactionColor, hasPublicJumpDestination } from "./status-ui.js";
 import * as THREE from "three";
 export function createBattleMinimap({
   state,
@@ -134,10 +134,10 @@ export function createBattleMinimap({
         ctx.fillText("×", x + w - 7, y + 9);
       }
     }
-    if (state.aiPlanningSession?.phase === "REVEALED")
-      for (const notice of state.publicJumpNotices ?? []) {
-        const [x, y] = project(notice.destination);
-        ctx.strokeStyle = notice.team === "ALLY" ? "#59c8ff" : "#ff7777";
+    for (const fleet of state.fleets) {
+      if (hasPublicJumpDestination(fleet)) {
+        const [x, y] = project(fleet.jump.destination);
+        ctx.strokeStyle = fleet.team === "ALLY" ? "#59c8ff" : "#ff7777";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(x, y - 5);
@@ -146,7 +146,11 @@ export function createBattleMinimap({
         ctx.lineTo(x - 5, y);
         ctx.closePath();
         ctx.stroke();
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.font = "10px system-ui";
+        ctx.fillText(fleet.displayName + " · 도약", x + 7, y - 6);
       }
+    }
     const defense =
       selected.encounter.active && selected.encounter.policy === "POINT_DEFENSE"
         ? selected.encounter.defensePoint

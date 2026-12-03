@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { createHyperspace } from "./hyperspace.js";
+import { hasPublicJumpDestination } from "./status-ui.js";
 import * as game from "./simulation.js";
 
 const vec = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -79,14 +80,42 @@ assert.equal(f.jump, null);
 const world = game.initialState(42),
   fleet = world.fleets[0];
 game.declareHyperspace(world, fleet, { ix: 40, iy: 0, iz: 40 }, "COLUMN");
+assert.equal(hasPublicJumpDestination(fleet), false);
+fleet.jump.publicLocked = true;
+assert.equal(hasPublicJumpDestination(fleet), true);
 game.start(world);
 assert.equal(fleet.jump.phase, "CHARGING");
+assert.equal(hasPublicJumpDestination(fleet), true);
 assert.equal(world.turnId, 1);
 world.phase = "PREPARATION";
 world.remaining = 20;
 game.start(world);
 assert.equal(world.turnId, 1);
 assert.equal(fleet.jump.phase, "CHARGING");
+assert.equal(hasPublicJumpDestination(fleet), true);
 console.log(
   "PASS blocked return remains pending, public lock and pause resume preserve turn",
 );
+
+// A later planning session must not hide an earlier, still active public jump.
+const publicFleet = { team: "ENEMY", jump: { phase: "DECLARED", destination: vec(10, 0, 10), turnId: 1 } };
+assert.equal(hasPublicJumpDestination(publicFleet), false);
+publicFleet.jump.publicLocked = true;
+for (const phase of ["DECLARED", "CHARGING", "DEPARTURE_PENDING", "IN_TRANSIT", "ARRIVAL_PENDING", "ARRIVING", "ACTIVATION_PENDING"]) {
+  publicFleet.jump.phase = phase;
+  assert.equal(hasPublicJumpDestination(publicFleet), true, phase);
+}
+const nextFleet = { team: "ALLY", jump: { phase: "DECLARED", destination: vec(20, 0, 20), turnId: 2, publicLocked: true } };
+assert.equal([publicFleet, nextFleet].filter(hasPublicJumpDestination).length, 2);
+publicFleet.jump.returnOnly = true;
+assert.equal(hasPublicJumpDestination(publicFleet), false);
+publicFleet.jump.returnOnly = false;
+publicFleet.jump.result = "RETURNED";
+assert.equal(hasPublicJumpDestination(publicFleet), false);
+delete publicFleet.jump.result;
+for (const phase of ["FAILED", "COMPLETE", "RETURN_PENDING", "RETURN_WAIT"]) {
+  publicFleet.jump.phase = phase;
+  assert.equal(hasPublicJumpDestination(publicFleet), false, phase);
+}
+assert.equal(hasPublicJumpDestination(nextFleet), true);
+console.log("PASS public jump visibility through arrival and terminal states");

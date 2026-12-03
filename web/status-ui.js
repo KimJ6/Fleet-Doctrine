@@ -7,6 +7,17 @@ export const zoneColors = Object.freeze({
 });
 export const zoneFactionColor = (faction) =>
   zoneColors[faction] ?? zoneColors.NEUTRAL;
+// Public visibility belongs to the jump itself, not the short-lived AI planning session.
+export function hasPublicJumpDestination(fleet) {
+  const jump = fleet?.jump;
+  return !!(
+    jump?.publicLocked &&
+    jump.destination &&
+    !jump.returnOnly &&
+    jump.result !== "RETURNED" &&
+    ["DECLARED", "CHARGING", "DEPARTURE_PENDING", "IN_TRANSIT", "ARRIVAL_PENDING", "ARRIVING", "ACTIVATION_PENDING"].includes(jump.phase)
+  );
+}
 export const tacticNames = Object.freeze({
   COLUMN: "단종진",
   LINE: "일자진",
@@ -130,6 +141,7 @@ export function createStatusUI({
   getShipPrice,
   incomeFor,
   CONFIG,
+  COMMAND_GRID,
 }) {
   $("hud").setAttribute("aria-live", "off");
   const legend = document.querySelector(".legend-short");
@@ -339,9 +351,9 @@ export function createStatusUI({
     const jumps = state.fleets.filter(
         (f) =>
           f.jump &&
-          (f.jump.phase === "FAILED" ||
-            (f.jump.phase === "DECLARED" && f.jump.publicLocked) ||
-            f.ships.some((s) => s.alive && s.fieldActive === false)),
+          (hasPublicJumpDestination(f) ||
+            ((f.team === "ALLY" || f.jump.publicLocked) &&
+              (f.jump.phase === "FAILED" || f.jump.returnOnly))),
       ),
       notice = $("jump-notice");
     notice.hidden = !jumps.length;
@@ -351,8 +363,13 @@ export function createStatusUI({
           f.displayName +
           " 함대 · " +
           fleetActivity(f, state) +
-          " · 도약 목적지 " +
-          formatWorld(f.jump.destination),
+          (hasPublicJumpDestination(f)
+            ? " · 도약 목적지 " + formatWorld(f.jump.destination) +
+              " · " + (f.jump.turnId + 1) + "턴 출현 예정 5초 / 전투 활성화 예정 7.6초" +
+              " · 위치 보정: 함대 전체 각 축 ±" + (2 * COMMAND_GRID.displaySpacing) +
+              ", 개별 함선 각 축 ±" + (2 * COMMAND_GRID.displaySpacing) + "/±" +
+              (3 * COMMAND_GRID.displaySpacing) + "/±" + (4 * COMMAND_GRID.displaySpacing)
+            : ""),
       )
       .join("\n");
     if (notice.textContent !== text) notice.textContent = text;

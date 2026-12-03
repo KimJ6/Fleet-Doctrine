@@ -11,6 +11,9 @@ export function createTacticalGuides({
   getSelected,
   getCamera,
   getChosenShip,
+  getHoveredFleet,
+  onFleetLabel,
+  onFleetLabelHover,
   gridToWorld,
 }) {
   const guideBuffer = (color, capacity) => {
@@ -209,9 +212,24 @@ export function createTacticalGuides({
     for (const f of state.fleets) {
       let el = fleetLabels.get(f.id);
       if (!el) {
-        el = document.createElement("span");
+        el = document.createElement("button");
+        el.type = "button";
+        el.dataset.fleetId = f.id;
         el.style.cssText =
-          "position:absolute;pointer-events:none;color:#a8d8dc;background:#101e2dbb;font:11px system-ui;padding:2px 4px;border-radius:3px";
+          "position:absolute;pointer-events:auto;color:#a8d8dc;background:#101e2dbb;font:11px system-ui;padding:2px 4px;border:1px solid transparent;min-height:26px;border-radius:3px;text-align:left;z-index:2";
+        el.addEventListener("pointerdown", (event) => {
+          if (event.button === 0) event.stopPropagation();
+        });
+        el.addEventListener("click", (event) => {
+          event.stopPropagation();
+          if (event.detail < 2) onFleetLabel(f.id, false);
+        });
+        el.addEventListener("dblclick", (event) => {
+          event.stopPropagation();
+          onFleetLabel(f.id, true);
+        });
+        el.addEventListener("pointerenter", () => onFleetLabelHover(f.id));
+        el.addEventListener("pointerleave", () => onFleetLabelHover(null));
         viewport.append(el);
         fleetLabels.set(f.id, el);
       }
@@ -239,6 +257,7 @@ export function createTacticalGuides({
         Math.abs(p.y) > 1;
       el.style.left = (p.x * 0.5 + 0.5) * viewport.clientWidth + "px";
       el.style.top = (-p.y * 0.5 + 0.5) * viewport.clientHeight - 18 + "px";
+      el.style.borderColor = getHoveredFleet() === f.id ? "#71d8cc" : "transparent";
     }
     for (const [id, el] of fleetLabels)
       if (!state.fleets.some((f) => f.id === id)) {

@@ -72,6 +72,7 @@ import {
   tacticNames,
   zoneColors,
   zoneFactionColor,
+  hasPublicJumpDestination,
 } from "./status-ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -224,10 +225,7 @@ const publicJumpMarkers = new THREE.Group(),
   jumpMarkerPool = [];
 scene.add(publicJumpMarkers);
 function updatePublicJumpMarkers() {
-  const notices =
-    state.aiPlanningSession?.phase === "REVEALED"
-      ? (state.publicJumpNotices ?? [])
-      : [];
+  const notices = state.fleets.filter(hasPublicJumpDestination);
   while (jumpMarkerPool.length < notices.length) {
     const marker = new THREE.Mesh(jumpMarkerGeometry, jumpMarkerMaterials.ALLY);
     jumpMarkerPool.push(marker);
@@ -239,9 +237,9 @@ function updatePublicJumpMarkers() {
     marker.visible = !!notice;
     if (notice) {
       marker.position.set(
-        notice.destination.x,
-        notice.destination.y,
-        notice.destination.z,
+        notice.jump.destination.x,
+        notice.jump.destination.y,
+        notice.jump.destination.z,
       );
       marker.material = jumpMarkerMaterials[notice.team];
     }
@@ -669,6 +667,8 @@ const {
 );
 const referenceGrid = battlefieldGrid("XZ", 0x444444, 0.55);
 scene.add(referenceGrid);
+let hoveredFleetId = null;
+let cancelFleetToggle = () => {};
 const tacticalGuides = createTacticalGuides({
   state,
   scene,
@@ -679,6 +679,17 @@ const tacticalGuides = createTacticalGuides({
   getSelected: () => selected,
   getCamera: () => activeCamera,
   getChosenShip: () => chosenShip,
+  getHoveredFleet: () => !draft && !isMenuOpen() && !isReview() && !pointerStart && !draggedShip && !draggedReserve ? hoveredFleetId : null,
+  onFleetLabelHover: (id) => {
+    hoveredFleetId = !draft && !isMenuOpen() && !isReview() && !draggedShip && !draggedReserve && friendly.some((f) => f.id === id) ? id : null;
+  },
+  onFleetLabel: (id, track) => {
+    if (draft || isReview() || draggedShip || draggedReserve) return;
+    const fleet = friendly.find((item) => item.id === id);
+    if (!fleet) return;
+    selectFleetFromField(fleet);
+    if (track) focusFleet(fleet);
+  },
   gridToWorld,
 });
 const mapCanvas = $("minimap");
@@ -803,6 +814,7 @@ function updateJumpFollow() {
 }
 function selectFleet(fleet) {
   if (draft || !fleet || fleet.team !== "ALLY") return;
+  if (selected !== fleet) cancelFleetToggle();
   closeMenu();
   tacticalGuides.invalidate();
   const changed = selected !== fleet;
@@ -816,6 +828,53 @@ function selectFleet(fleet) {
   updatePreview();
   drawMinimap();
 }
+function selectFleetFromField(fleet) {
+  chosenShip = null;
+  selectFleet(fleet);
+}
+window.addEventListener("keydown", (event) => {
+  if (
+    event.defaultPrevented ||
+    event.repeat ||
+    event.isComposing ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    draft ||
+    isReview() ||
+    draggedShip ||
+    draggedReserve
+  )
+    return;
+  const target = event.target;
+  if (
+    target instanceof Element &&
+    (target.closest(
+      "input,select,textarea,[contenteditable]:not([contenteditable='false']),[role='textbox']",
+    ) ||
+      target.isContentEditable)
+  )
+    return;
+  let fleet = null;
+  if (/^Digit[0-9]$/.test(event.code) || /^Numpad[0-9]$/.test(event.code)) {
+    const number = Number(event.code.slice(-1)) || 10;
+    fleet = friendly.find((item) => item.displayName === String(number));
+  } else if (event.code === "KeyQ" || event.code === "KeyE") {
+    const index = friendly.indexOf(selected);
+    if (friendly.length)
+      fleet =
+        friendly[
+          (Math.max(index, 0) +
+            (event.code === "KeyQ" ? -1 : 1) +
+            friendly.length) %
+            friendly.length
+        ];
+  }
+  if (!fleet || fleet === selected) return;
+  event.preventDefault();
+  selectFleet(fleet);
+});
 function alignCamera(plane) {
   const target = selected ? selected.anchor : orbit.target;
   const distance = Math.max(camera.position.distanceTo(orbit.target), 12);
@@ -907,6 +966,7 @@ function movePicking(dt) {
 }
 renderer.domElement.addEventListener("pointerdown", (event) => {
   if (event.button !== 0 || isMenuOpen()) return;
+  hoveredFleetId = null;
   pointerStart = {
     id: event.pointerId,
     x: event.clientX,
@@ -939,100 +999,38 @@ renderer.domElement.addEventListener("pointermove", (event) => {
     pointerStart.lastY = event.clientY;
   }
 });
-renderer.domElement.addEventListener("pointerup", (event) => {
-  if (
-    event.button !== 0 ||
-    !pointerStart ||
-    pointerStart.id !== event.pointerId ||
-    pointerStart.dragged ||
-    Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) >
-      4
-  ) {
-    pointerStart = null;
-    return;
+// Screen-space limits are CSS pixels and deliberately independent of devicePixelRatio.
+const FLEET_PICK = Object.freeze({shipMargin:18,hullMargin:10,maxBoundaryDistance:48,ambiguityPixels:4,ambiguityDepth:.02,hoverInterval:1000/30});
+const selectionBox=new THREE.Box3(),selectionPoint=new THREE.Vector3(),selectionCenter=new THREE.Vector3();
+const selectionRoots=[],selectionHits=[],selectionShips=[],selectionGroups=new Map(),selectionBounds=new Map(),selectionCandidates=[],selectionCandidatePool=[],hullSorted=[],hullLower=[],hullUpper=[],hullResult=[],selectionMouse={x:0,y:0};
+let selectionRect=null;new ResizeObserver(()=>{selectionRect=null;}).observe(renderer.domElement);window.addEventListener("resize",()=>{selectionRect=null;});
+let lastSelectionClick=null,lastHoverTime=-Infinity;
+function pointRectDistance(x,y,r){return Math.hypot(Math.max(r.left-x,0,x-r.right),Math.max(r.top-y,0,y-r.bottom));}
+function segmentDistance(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,l=dx*dx+dy*dy,t=l?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/l)):0;return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);}
+function hullFor(points){hullSorted.length=0;hullSorted.push(...points);hullSorted.sort((a,b)=>a.x-b.x||a.y-b.y);hullLower.length=hullUpper.length=hullResult.length=0;const cross=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);if(hullSorted.length<2){hullResult.push(...hullSorted);return hullResult;}for(const p of hullSorted){while(hullLower.length>1&&cross(hullLower[hullLower.length-2],hullLower[hullLower.length-1],p)<=0)hullLower.pop();hullLower.push(p);}for(let i=hullSorted.length-1;i>=0;i--){const p=hullSorted[i];while(hullUpper.length>1&&cross(hullUpper[hullUpper.length-2],hullUpper[hullUpper.length-1],p)<=0)hullUpper.pop();hullUpper.push(p);}hullLower.pop();hullUpper.pop();hullResult.push(...hullLower,...hullUpper);return hullResult;}
+function hullDistance(point,hull){if(!hull.length)return Infinity;if(hull.length===1)return Math.hypot(point.x-hull[0].x,point.y-hull[0].y);let inside=hull.length>2,minimum=Infinity;for(let i=0;i<(hull.length===2?1:hull.length);i++){const a=hull[i],b=hull[(i+1)%hull.length];minimum=Math.min(minimum,segmentDistance(point,a,b));if((b.x-a.x)*(point.y-a.y)-(b.y-a.y)*(point.x-a.x)<0)inside=false;}return inside?0:minimum;}
+function resolveBattleSelection(event,measure=false){
+  const rect=measure||!selectionRect?(selectionRect=renderer.domElement.getBoundingClientRect()):selectionRect,x=event.clientX,y=event.clientY,roster=getRoster(state);if(!rect.width||!rect.height||x<rect.left||x>rect.right||y<rect.top||y>rect.bottom)return {kind:'blocked'};
+  selectionRoots.length=0;selectionShips.length=0;selectionCandidates.length=0;for(const [fleet,group] of selectionGroups){if(!state.fleets.includes(fleet))selectionGroups.delete(fleet);else group.length=0;}for(const id of selectionBounds.keys())if(!views.has(id))selectionBounds.delete(id);
+  for(const [id,view] of views){const ship=roster.liveShipById.get(id),fleet=ship&&roster.fleetById.get(ship.fleetId);if(!ship||!fleet||!view.visible||ship.jumpState)continue;
+    selectionBox.setFromObject(view);if(selectionBox.isEmpty())continue;selectionBox.getCenter(selectionCenter).project(camera);const depth=selectionCenter.z;let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity,clipped=false;
+    for(let mask=0;mask<8;mask++){selectionPoint.set(mask&1?selectionBox.max.x:selectionBox.min.x,mask&2?selectionBox.max.y:selectionBox.min.y,mask&4?selectionBox.max.z:selectionBox.min.z).project(camera);if(!Number.isFinite(selectionPoint.x)||!Number.isFinite(selectionPoint.y)||selectionPoint.z < -1||selectionPoint.z > 1){clipped=true;break;}const px=rect.left+(selectionPoint.x+1)*rect.width/2,py=rect.top+(1-selectionPoint.y)*rect.height/2;left=Math.min(left,px);right=Math.max(right,px);top=Math.min(top,py);bottom=Math.max(bottom,py);}
+    if(clipped){left=rect.left;right=rect.right;top=rect.top;bottom=rect.bottom;}
+    if(right<rect.left||left>rect.right||bottom<rect.top||top>rect.bottom)continue;
+    let projected=selectionBounds.get(id);if(!projected){projected={};selectionBounds.set(id,projected);}Object.assign(projected,{id,ship,fleet,view,left,right,top,bottom,clipped,x:rect.left+(selectionCenter.x+1)*rect.width/2,y:rect.top+(1-selectionCenter.y)*rect.height/2,depth});selectionShips.push(projected);
+    if(x>=left&&x<=right&&y>=top&&y<=bottom){view.userData.pickShipId=id;selectionRoots.push(view);}
   }
-  pointerStart = null;
-  if (draft) {
-    commitPick(event);
-    return;
-  }
-  const rect = renderer.domElement.getBoundingClientRect();
-  pickNdc.set(
-    ((event.clientX - rect.left) / rect.width) * 2 - 1,
-    (-(event.clientY - rect.top) / rect.height) * 2 + 1,
-  );
-  pickRay.setFromCamera(pickNdc, camera);
-  const roster = getRoster(state),
-    roots = [];
-  for (const [id, view] of views) {
-    const unit = roster.liveShipById.get(id);
-    if (unit && view.visible && !unit.jumpState) {
-      view.userData.pickShipId = id;
-      roots.push(view);
-    }
-  }
-  const hits = pickRay.intersectObjects(roots, true);
-  let hitShip = false;
-  for (const hit of hits) {
-    let node = hit.object,
-      visible = true,
-      id = null;
-    while (node) {
-      if (!node.visible && !node.userData.instanceHidden) visible = false;
-      if (node.userData.pickShipId) id = node.userData.pickShipId;
-      node = node.parent;
-    }
-    if (!visible || !id) continue;
-    hitShip = true;
-    const unit = roster.liveShipById.get(id),
-      fleet = roster.fleetById.get(unit?.fleetId);
-    if (!unit || !fleet || fleet.team !== "ALLY") break;
-    fleetPanelOpen = true;
-    document.body.classList.add("fleet-open");
-    selectFleet(fleet);
-    chosenShip = id;
-    refreshShips();
-    updateShipSelection();
-    state.lastRosterRefresh = -Infinity;
-    updatePanel(performance.now());
-    shipCards.get(id)?.scrollIntoView({ block: "nearest" });
-    break;
-  }
-  if (!hitShip) stopFollowing();
-});
-renderer.domElement.addEventListener("dblclick", (event) => {
-  if (draft || isMenuOpen() || event.button !== 0) return;
-  const rect = renderer.domElement.getBoundingClientRect();
-  pickNdc.set(
-    ((event.clientX - rect.left) / rect.width) * 2 - 1,
-    (-(event.clientY - rect.top) / rect.height) * 2 + 1,
-  );
-  pickRay.setFromCamera(pickNdc, camera);
-  const roster = getRoster(state),
-    roots = [];
-  for (const [id, view] of views) {
-    const unit = roster.liveShipById.get(id);
-    if (unit && view.visible && !unit.jumpState) {
-      view.userData.pickShipId = id;
-      roots.push(view);
-    }
-  }
-  for (const hit of pickRay.intersectObjects(roots, true)) {
-    let node = hit.object,
-      visible = true,
-      id = null;
-    while (node) {
-      if (!node.visible && !node.userData.instanceHidden) visible = false;
-      if (node.userData.pickShipId) id = node.userData.pickShipId;
-      node = node.parent;
-    }
-    if (!visible || !id) continue;
-    const unit = roster.liveShipById.get(id),
-      fleet = roster.fleetById.get(unit?.fleetId);
-    if (unit && fleet?.team === "ALLY") focusShip(unit);
-    break;
-  }
-});
+  pickNdc.set((x-rect.left)/rect.width*2-1,-(y-rect.top)/rect.height*2+1);pickRay.setFromCamera(pickNdc,camera);selectionHits.length=0;pickRay.intersectObjects(selectionRoots,true,selectionHits);
+  for(const hit of selectionHits){let node=hit.object,visible=true,id=null;while(node){if(!node.visible&&!node.userData.instanceHidden)visible=false;if(node.userData.pickShipId)id=node.userData.pickShipId;node=node.parent;}if(!visible||!id)continue;const ship=roster.liveShipById.get(id),fleet=ship&&roster.fleetById.get(ship.fleetId);if(!ship||!fleet||fleet.team!=='ALLY')return {kind:'blocked'};return {kind:'ship',fleet,ship};}
+  for(const projected of selectionShips){if(projected.clipped||projected.depth < -1||projected.depth > 1)continue;let group=selectionGroups.get(projected.fleet);if(!group)selectionGroups.set(projected.fleet,group=[]);group.push(projected);}
+  selectionMouse.x=x;selectionMouse.y=y;for(const [fleet,ships] of selectionGroups){if(!ships.length)continue;let nearest=Infinity,depth=Infinity;for(const ship of ships){const d=pointRectDistance(x,y,ship);if(d<nearest){nearest=d;depth=ship.depth;}}if(nearest>FLEET_PICK.maxBoundaryDistance)continue;const hull=hullFor(ships),distance=hullDistance(selectionMouse,hull);if(distance>FLEET_PICK.hullMargin&&nearest>FLEET_PICK.shipMargin)continue;const entry=selectionCandidatePool[selectionCandidates.length]??(selectionCandidatePool[selectionCandidates.length]={});Object.assign(entry,{fleet,nearest,depth});selectionCandidates.push(entry);}
+  selectionCandidates.sort((a,b)=>a.nearest-b.nearest||a.depth-b.depth);if(!selectionCandidates.length)return {kind:'empty'};const best=selectionCandidates[0],second=selectionCandidates[1];if(second&&Math.abs(best.nearest-second.nearest)<=FLEET_PICK.ambiguityPixels&&Math.abs(best.depth-second.depth)<=FLEET_PICK.ambiguityDepth)return {kind:'blocked'};return best.fleet.team==='ALLY'?{kind:'fleet',fleet:best.fleet}:{kind:'blocked'};
+}
+function applyBattleSelection(result){if(result.kind==='ship'){fleetPanelOpen=true;document.body.classList.add('fleet-open');selectFleet(result.fleet);chosenShip=result.ship.id;refreshShips();updateShipSelection();state.lastRosterRefresh=-Infinity;updatePanel(performance.now());shipCards.get(result.ship.id)?.scrollIntoView({block:'nearest'});}else if(result.kind==='fleet')selectFleetFromField(result.fleet);else if(result.kind==='empty')stopFollowing();}
+renderer.domElement.addEventListener('pointermove',event=>{if(draft||isMenuOpen()||isReview()||pointerStart||draggedShip||draggedReserve){hoveredFleetId=null;return;}const now=performance.now();if(now-lastHoverTime<FLEET_PICK.hoverInterval)return;lastHoverTime=now;const result=resolveBattleSelection(event);hoveredFleetId=result.kind==='ship'||result.kind==='fleet'?result.fleet.id:null;});
+renderer.domElement.addEventListener('pointerenter',()=>{selectionRect=null;});renderer.domElement.addEventListener('pointerleave',()=>{hoveredFleetId=null;});
+renderer.domElement.addEventListener('pointerup',event=>{if(event.button!==0||!pointerStart||pointerStart.id!==event.pointerId||pointerStart.dragged||Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4){pointerStart=null;lastSelectionClick=null;return;}pointerStart=null;if(draft){commitPick(event);return;}if(isMenuOpen()||isReview())return;const result=resolveBattleSelection(event,true);lastSelectionClick={result,x:event.clientX,y:event.clientY};applyBattleSelection(result);});
+renderer.domElement.addEventListener('dblclick',event=>{if(draft||isMenuOpen()||isReview()||event.button!==0||!lastSelectionClick||Math.hypot(event.clientX-lastSelectionClick.x,event.clientY-lastSelectionClick.y)>4)return;const result=lastSelectionClick.result;if(result.kind==='ship')focusShip(result.ship);else if(result.kind==='fleet')focusFleet(result.fleet);});
 renderer.domElement.addEventListener("pointercancel", () => {
   pointerStart = null;
 });
@@ -1068,6 +1066,7 @@ function swapShips(a, b) {
 }
 const shipCards = new Map();
 const {
+  cancelPendingSelection,
   refreshShips,
   updateSelection: updateShipSelection,
   refreshInputs,
@@ -1117,6 +1116,7 @@ const {
   getRoster,
   gridToWorld,
 });
+cancelFleetToggle = cancelPendingSelection;
 function removeEmptyFleet(fleet) {
   if (
     !removeEmptyFleetFromState(state, fleet, (unit) => {
@@ -1333,6 +1333,7 @@ const { updateStatus } = createStatusUI({
   getShipPrice: () => balance?.shipSpecs.get($("ship-type").value)?.price,
   incomeFor: incomeForUI,
   CONFIG,
+  COMMAND_GRID,
 });
 $("battle-pause").addEventListener("click", () => {
   if (state.phase !== "RUNNING") return;
@@ -1606,6 +1607,7 @@ renderer.setAnimationLoop((ms) => {
   updatePanel(ms);
   if (ms - (state.lastStatusRefresh ?? 0) >= 100) {
     state.lastStatusRefresh = ms;
+    updatePublicJumpMarkers();
     updateStatus();
   }
   const visualStart = state.profile ? performance.now() : null;
