@@ -19,6 +19,18 @@ export function requiredFormationSpacing(baseSpacing, radiusA, radiusB) {
   );
   return Math.max(baseSpacing, radiusA + radiusB + clearance);
 }
+// Detached first-deployment geometry uses the same slot and radius rules as the game.
+export function previewFormationOffsets(ships, rotation, spacingLevels, bounds, spacing, policy = "COLUMN") {
+  const vec = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+  const system = createFormation({ CONFIG: { spacing }, BATTLEFIELD: bounds, axes: ["x", "y", "z"], vec, pointKey: p => `${p.x},${p.y},${p.z}`, resetColumnRoute() {}, insideBattlefield: () => true });
+  const ghost = {
+    ships: ships.map(s => ({ id: s.id, alive: true, collisionRadius: s.radius, position: vec() })),
+    anchor: vec(), size: vec(), rotation: new THREE.Quaternion(rotation.x, rotation.y, rotation.z, rotation.w).normalize(),
+    tactics: { policy, revision: 0 }, spacingLevels: { ...spacingLevels },
+    encounter: { active: false }, columnPath: null, columnLayout: null, formationRevision: 0, rosterRevision: 0,
+  };
+  return system.slots(ghost).map(p => ({ x: p.x, y: p.y, z: p.z }));
+}
 export function createFormation({
   CONFIG,
   BATTLEFIELD,

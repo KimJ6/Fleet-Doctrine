@@ -92,6 +92,9 @@ f.stagedShips = [
 assert(commandReason(state, f, "f"));
 f.stagedShips.push({ id: "d", alive: true });
 assert.equal(commandReason(state, f, "f"), "");
+const revisionBefore=state.aiObservationRevision??0;
+run({type:"TACTIC",policy:"LINE"});
+assert.equal(state.aiObservationRevision,revisionBefore+1);
 assert(commandReason(state, f, "f", { jump: true }));
 f.emptyDraft = false;
 f.ships = [];

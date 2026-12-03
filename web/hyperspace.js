@@ -1,4 +1,5 @@
 import { sphereOutsideBounds, spheresOverlap } from "./placement.js";
+import { bumpPlanningRevision } from "./roster.js";
 // Arrival order is visual only; IDs and simulation positions remain authoritative.
 export function createArrivalSchedule(
   ships,
@@ -71,6 +72,9 @@ export function jumpVisualState(jump, ship, time, turn) {
     return { visible: false };
   return null;
 }
+export function jumpSchedule(ticksPerSecond = 60, turnSeconds = 30) {
+  return { departure: Math.round((turnSeconds - 10) * ticksPerSecond), arrival: 5 * ticksPerSecond, active: Math.round(7.6 * ticksPerSecond) };
+}
 // The caller invokes this once per simulation tick and owns all world mutations.
 export function advanceJumpClock(
   jump,
@@ -80,9 +84,7 @@ export function advanceJumpClock(
   turnSeconds = 30,
 ) {
   if (!jump || !Number.isInteger(turn) || !Number.isInteger(tick)) return null;
-  const departure = Math.round((turnSeconds - 10) * ticksPerSecond),
-    arrival = 5 * ticksPerSecond,
-    active = Math.round(7.6 * ticksPerSecond);
+  const { departure, arrival, active } = jumpSchedule(ticksPerSecond, turnSeconds);
   if (jump.phase === "DECLARED" && turn === jump.turnId && tick === 0) {
     jump.phase = "CHARGING";
     return "CHARGE";
@@ -126,6 +128,8 @@ export function createHyperspace({
   invalidateRoster,
 }) {
   function declareHyperspace(state, f, target, policy) {
+    if (f.team === "ALLY" && (state.aiPlanningLock || (state.aiPlanningSession?.turn === (state.turnId ?? 0) + 1 && state.aiPlanningSession.phase === "REVEALED")))
+      throw Error("도약 공개 이후에는 새 도약을 선언할 수 없습니다.");
     if (
       state.phase !== "PREPARATION" ||
       f.emptyDraft ||
@@ -153,16 +157,19 @@ export function createHyperspace({
       previousDestination: f.destination.clone(),
       previousIndex: f.destinationIndex ? { ...f.destinationIndex } : null,
     };
+    bumpPlanningRevision(state);
     return f.jump;
   }
   function cancelHyperspace(state, f) {
     if (
+      (state.aiPlanningLock && f?.team === "ALLY") ||
       state.phase !== "PREPARATION" ||
       f.jump?.phase !== "DECLARED" ||
       f.jump.publicLocked
     )
       return false;
     f.jump = null;
+    bumpPlanningRevision(state);
     return true;
   }
   function changeJumpField(state, f, active) {

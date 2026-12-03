@@ -1,4 +1,5 @@
 // Player-only order gateway. Simulation setters remain usable by AI.
+import { MIN_NEW_FLEET_SIZE, bumpPlanningRevision } from "./roster.js";
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const policies = ["COLUMN", "LINE", "BREAKTHROUGH", "POINT_DEFENSE"];
 export const playerTarget = (f) =>
@@ -11,6 +12,7 @@ export function commandReason(
   selectedId,
   { jump = false, ignoreLock = false } = {},
 ) {
+  if (state.aiPlanningLock) return "적 지휘 계획 중입니다.";
   if (
     !f ||
     f.id !== selectedId ||
@@ -20,6 +22,8 @@ export function commandReason(
     return "선택한 아군 함대를 확인하세요.";
   if (state.phase !== "PREPARATION" || state.result)
     return "준비 단계에서만 명령할 수 있습니다.";
+  if (jump && state.aiPlanningSession?.turn === state.turnId + 1 && state.aiPlanningSession.phase === "REVEALED")
+    return "도약 공개 후에는 새로운 도약을 선언할 수 없습니다.";
   if (!ignoreLock && f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase))
     return "도약이 확정된 함대입니다.";
   if (f.emptyDraft) {
@@ -29,7 +33,7 @@ export function commandReason(
         .filter((r) => r.status === "ASSIGNED" && r.fleetId === f.id)
         .map((r) => r.id),
     ]);
-    if (ids.size < 4) return "신규 함대는 4척 이상 편성해야 합니다.";
+    if (ids.size < MIN_NEW_FLEET_SIZE) return `신규 함대는 ${MIN_NEW_FLEET_SIZE}척 이상 편성해야 합니다.`;
     if (jump) return "최초 배치 전에는 도약할 수 없습니다.";
   } else if (!f.ships.some((s) => s.alive)) return "생존 함선이 없습니다.";
   return "";
@@ -60,6 +64,7 @@ export function executePlayerCommand(state, f, selectedId, command, api) {
     if (f.tactics.policy !== command.policy) setCombatPolicy(f, command.policy);
     const defense = command.policy === "POINT_DEFENSE" ? playerTarget(f) : null;
     if (!same(f.tactics.defenseAnchor, defense)) setDefenseAnchor(f, defense);
+    bumpPlanningRevision(state);
     return;
   }
   if (command.type === "JUMP") {
@@ -82,6 +87,7 @@ export function executePlayerCommand(state, f, selectedId, command, api) {
   if (!target) {
     setDestination(f, null);
     if (f.tactics.policy === "POINT_DEFENSE") setDefenseAnchor(f, null);
+    bumpPlanningRevision(state);
     return;
   }
   if (mode === "PATROL") {
@@ -96,4 +102,5 @@ export function executePlayerCommand(state, f, selectedId, command, api) {
     setMovementPolicy(f, "MOVE");
   }
   if (f.tactics.policy === "POINT_DEFENSE") setDefenseAnchor(f, target);
+  bumpPlanningRevision(state);
 }

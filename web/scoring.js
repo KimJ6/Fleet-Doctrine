@@ -1,4 +1,4 @@
-import { isFieldParticipant, canContributeOrRepair } from "./roster.js";
+import { isFieldParticipant, canContributeOrRepair, bumpPlanningRevision } from "./roster.js";
 import * as THREE from "three";
 const vec = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 export const SCORE_CONFIG = {
@@ -150,14 +150,29 @@ export function zoneCounts(state, zone) {
         counts[f.team]++;
   return counts;
 }
-export function zoneCaptureSeconds(zone, faction = zone.captureFaction) {
+export function zoneCaptureSeconds(zone, faction = zone.captureFaction, rules = SCORE_CONFIG) {
   return zone.type === "HOME"
-    ? SCORE_CONFIG.captureHome
+    ? rules.captureHome
     : zone.type === "ENHANCED"
       ? faction && faction === zone.affinity
-        ? SCORE_CONFIG.captureNormal
-        : SCORE_CONFIG.captureEnhanced
-      : SCORE_CONFIG.captureNormal;
+        ? rules.captureNormal
+        : rules.captureEnhanced
+      : rules.captureNormal;
+}
+// Shared by the authoritative tick and detached AI forecasts.
+export function captureStep(zone, counts, contributing, dt, rules = SCORE_CONFIG) {
+  let owner = zone.ownerFaction, claimant = zone.captureFaction, progress = zone.captureProgress;
+  const alone = counts.ALLY && !counts.ENEMY ? "ALLY" : counts.ENEMY && !counts.ALLY ? "ENEMY" : null;
+  const active = !!(alone && alone !== owner && contributing[alone]);
+  if (active) {
+    if (claimant !== alone) { claimant = alone; progress = 0; }
+    progress = Math.min(1, progress + dt / zoneCaptureSeconds(zone, alone, rules));
+    if (progress >= 1 - 1e-9) { owner = alone; claimant = null; progress = 0; }
+  } else if (!(counts.ALLY && counts.ENEMY)) {
+    progress = Math.max(0, progress - dt / zoneCaptureSeconds(zone, claimant, rules));
+    if (!progress) claimant = null;
+  }
+  return { owner, claimant, progress, active };
 }
 function updateZoneCapture(state, zone, dt) {
   const counts = zoneCounts(state, zone);
@@ -184,28 +199,11 @@ function updateZoneCapture(state, zone, dt) {
             s.position.z <= zone.max.z,
         ),
     );
-  zone.captureActive = !!(alone && alone !== zone.ownerFaction && contributing);
-  if (zone.captureActive) {
-    if (zone.captureFaction !== alone) {
-      zone.captureFaction = alone;
-      zone.captureProgress = 0;
-    }
-    zone.captureProgress = Math.min(
-      1,
-      zone.captureProgress + dt / zoneCaptureSeconds(zone, alone),
-    );
-    if (zone.captureProgress >= 1 - 1e-9) {
-      zone.ownerFaction = alone;
-      zone.captureFaction = null;
-      zone.captureProgress = 0;
-    }
-  } else if (!(counts.ALLY && counts.ENEMY)) {
-    zone.captureProgress = Math.max(
-      0,
-      zone.captureProgress - dt / zoneCaptureSeconds(zone),
-    );
-    if (!zone.captureProgress) zone.captureFaction = null;
-  }
+  const result = captureStep(zone, counts, { [alone]: contributing }, dt);
+  zone.ownerFaction = result.owner;
+  zone.captureFaction = result.claimant;
+  zone.captureProgress = result.progress;
+  zone.captureActive = result.active;
   zone.incomeActive =
     !!zone.ownerFaction &&
     !counts[zone.ownerFaction === "ALLY" ? "ENEMY" : "ALLY"];
@@ -230,6 +228,15 @@ function updateZoneOwnershipPeak(state, zones) {
     state.zoneMaximum[team] = Math.max(state.zoneMaximum[team], owned);
   }
 }
+export function repairRates(team, zone, enemyPresent, recentlyHit, rules = SCORE_CONFIG) {
+  if (!zone || zone.ownerFaction !== team) return { shield: 0, hull: 0 };
+  const combat = enemyPresent || recentlyHit;
+  const home = zone.type === "HOME" && zone.affinity === team;
+  const enhanced = zone.type === "ENHANCED" && zone.affinity === team;
+  const factor = home ? rules.homeShieldMultiplier : enhanced ? rules.enhancedShieldMultiplier : 1;
+  const efficiency = combat ? (home ? rules.homeCombatEfficiency : enhanced ? rules.enhancedCombatEfficiency : 0) : 1;
+  return { shield: rules.shieldPerSecond * factor * efficiency, hull: home && !combat ? rules.homeHullPerSecond : 0 };
+}
 function repairShipsInZones(state, zones, dt) {
   for (const f of state.fleets)
     for (const ship of f.ships) {
@@ -245,33 +252,22 @@ function repairShipsInZones(state, zones, dt) {
           ship.position.z <= z.max.z,
       );
       if (!zone) continue;
-      const combat =
-          !!zone.occupancy[f.team === "ALLY" ? "ENEMY" : "ALLY"] ||
-          state.time - (ship.lastDamageTime ?? -Infinity) <
-            SCORE_CONFIG.repairDelay,
-        home = zone.type === "HOME" && zone.affinity === f.team,
-        enhanced = zone.type === "ENHANCED" && zone.affinity === f.team,
-        factor = home
-          ? SCORE_CONFIG.homeShieldMultiplier
-          : enhanced
-            ? SCORE_CONFIG.enhancedShieldMultiplier
-            : 1,
-        efficiency = combat
-          ? home
-            ? SCORE_CONFIG.homeCombatEfficiency
-            : enhanced
-              ? SCORE_CONFIG.enhancedCombatEfficiency
-              : 0
-          : 1;
+      const rates = repairRates(f.team, zone, !!zone.occupancy[f.team === "ALLY" ? "ENEMY" : "ALLY"], state.time - (ship.lastDamageTime ?? -Infinity) < SCORE_CONFIG.repairDelay);
+      const hpBefore=ship.hp,shieldBefore=ship.shield;
       ship.shield = Math.min(
         ship.maxShield,
-        ship.shield + SCORE_CONFIG.shieldPerSecond * factor * efficiency * dt,
+        ship.shield + rates.shield * dt,
       );
-      if (home && !combat)
+      if (rates.hull)
         ship.hp = Math.min(
           ship.maxHp,
-          ship.hp + SCORE_CONFIG.homeHullPerSecond * dt,
+          ship.hp + rates.hull * dt,
         );
+      const aiTurn=state.enemyAiMemory?.lastDecision;
+      if(f.team==="ENEMY" && aiTurn && aiTurn.turn===state.turnId && (ship.hp>hpBefore||ship.shield>shieldBefore)) {
+        const repair=(aiTurn.actualRepairs??={})[ship.id]??={hp:0,shield:0};
+        repair.hp+=ship.hp-hpBefore;repair.shield+=ship.shield-shieldBefore;
+      }
     }
 }
 export function updateZones(state, dt) {
@@ -280,6 +276,14 @@ export function updateZones(state, dt) {
   settleCapturedHomes(state, zones);
   updateZoneOwnershipPeak(state, zones);
   repairShipsInZones(state, zones, dt);
+}
+export function incomeBreakdown(activeZoneCount, ownedZoneCount, maximumOwnedCount, disabled, rules = SCORE_CONFIG) {
+  const zoneIncome = rules.zoneIncome * activeZoneCount,
+    homeBase = rules.homeBase,
+    ownedBonus = rules.ownedFactor * ownedZoneCount,
+    maximumBonus = rules.maximumFactor * maximumOwnedCount,
+    homeIncome = disabled ? 0 : homeBase + ownedBonus + maximumBonus;
+  return { activeZoneCount, ownedZoneCount, maximumOwnedCount, zoneIncome, homeBase, ownedBonus, maximumBonus, homeIncomeDisabled: disabled, homeIncome, total: Math.round((zoneIncome + homeIncome) * 100) / 100 };
 }
 // Pure calculation shared by settlement and the HUD. Overrides are read-only forecasts.
 export function calculateIncome(
@@ -292,27 +296,11 @@ export function calculateIncome(
     activeZoneCount = owned.filter((z) => z.incomeActive).length,
     ownedZoneCount = owned.length,
     maximumOwnedCount = state.zoneMaximum?.[team] ?? ownedZoneCount;
-  const zoneIncome = SCORE_CONFIG.zoneIncome * activeZoneCount,
-    homeBase = SCORE_CONFIG.homeBase,
-    ownedBonus = SCORE_CONFIG.ownedFactor * ownedZoneCount,
-    maximumBonus = SCORE_CONFIG.maximumFactor * maximumOwnedCount;
   const disabled =
       homeIncomeDisabled ??
       (state.homeIncomeDisabledTurnId?.[team] != null &&
-        state.homeIncomeDisabledTurnId[team] === turnId),
-    homeIncome = disabled ? 0 : homeBase + ownedBonus + maximumBonus;
-  return {
-    activeZoneCount,
-    ownedZoneCount,
-    maximumOwnedCount,
-    zoneIncome,
-    homeBase,
-    ownedBonus,
-    maximumBonus,
-    homeIncomeDisabled: disabled,
-    homeIncome,
-    total: Math.round((zoneIncome + homeIncome) * 100) / 100,
-  };
+        state.homeIncomeDisabledTurnId[team] === turnId);
+  return incomeBreakdown(activeZoneCount, ownedZoneCount, maximumOwnedCount, disabled);
 }
 export function incomeForDisplay(state, team) {
   if (state.phase === "RESULT") return null;
@@ -350,6 +338,9 @@ export function scoreZones(state) {
     state.scores[team] =
       Math.round((state.scores[team] + gains[team]) * 100) / 100;
   }
+  const aiTurn=state.enemyAiMemory?.lastDecision;
+  if(gains.ALLY || gains.ENEMY)bumpPlanningRevision(state);
+  if(aiTurn && aiTurn.turn===state.turnId)aiTurn.grossOwnIncome=Math.round(((aiTurn.grossOwnIncome??0)+gains.ENEMY)*100)/100;
   const a = state.scores.ALLY >= SCORE_CONFIG.victory,
     e = state.scores.ENEMY >= SCORE_CONFIG.victory;
   if (a || e) {

@@ -8,7 +8,11 @@ export function canContributeOrRepair(ship) {
 export function isFleetJumpLocked(fleet) {
   return !!(fleet?.jump && !["FAILED", "COMPLETE"].includes(fleet.jump.phase));
 }
+export function bumpPlanningRevision(state) {
+  state.aiObservationRevision = (state.aiObservationRevision ?? 0) + 1;
+}
 export function invalidateRoster(state, ...fleets) {
+  bumpPlanningRevision(state);
   state.rosterDirty = true;
   for (const fleet of new Set(fleets.filter(Boolean))) {
     fleet.rosterRevision = (fleet.rosterRevision ?? 0) + 1;
@@ -18,6 +22,7 @@ export function invalidateRoster(state, ...fleets) {
 }
 // Death updates the live roster without reshuffling formation slots.
 export function invalidateAliveChange(state, fleet) {
+  bumpPlanningRevision(state);
   state.rosterDirty = true;
   if (fleet) fleet.rosterRevision = (fleet.rosterRevision ?? 0) + 1;
   state.rosterVersion = (state.rosterVersion ?? 0) + 1;
@@ -65,6 +70,7 @@ export function getRoster(state) {
     : state.roster;
 }
 export function swapFleetShips(state, fleet, a, b) {
+  if (state.aiPlanningLock && fleet.team === "ALLY") return false;
   if (isFleetJumpLocked(fleet)) return false;
   const from = fleet.ships.findIndex((s) => s.id === a && s.alive),
     to = fleet.ships.findIndex((s) => s.id === b && s.alive);
@@ -80,6 +86,7 @@ export function transferFleetShip(
   id,
   { sizeForSpacing, validateSize },
 ) {
+  if (state.aiPlanningLock && source?.team === "ALLY") return { ok: false, reason: "적 지휘 계획 중입니다." };
   if (!target || source === target)
     return { ok: false, reason: "대상 함대를 확인하세요." };
   if (isFleetJumpLocked(source) || isFleetJumpLocked(target))
@@ -164,3 +171,4 @@ export function removeEmptyFleet(state, fleet, disposeShip = () => {}) {
   invalidateRoster(state, fleet);
   return true;
 }
+export const MIN_NEW_FLEET_SIZE = 4;

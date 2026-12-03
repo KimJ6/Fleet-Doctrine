@@ -2,16 +2,15 @@ import {
   createProfiles,
   collectObservation,
   capturePublicFleets,
-  planEnemy,
-  planInvestment,
+  createPlanningInput,
 } from "./enemy-ai.js";
-import { createHyperspace } from "./hyperspace.js";
+import { createHyperspace, jumpSchedule } from "./hyperspace.js";
 import { createCombatManeuver } from "./combat-maneuver.js";
 import { createTactics } from "./tactics.js";
 import { createMovementCollision } from "./movement-collision.js";
 import { createCooperation } from "./cooperation.js";
 import { createCombatResolution } from "./combat-resolution.js";
-import { createFormation } from "./formation.js";
+import { createFormation, FORMATION_SPACING_POLICY } from "./formation.js";
 import {
   selectMoveTarget,
   executeMotion,
@@ -30,6 +29,7 @@ import {
   invalidateAliveChange,
   nextFleetDisplayName,
   nextShipDisplayName,
+  MIN_NEW_FLEET_SIZE,
 } from "./roster.js";
 export { invalidateRoster, invalidateAliveChange };
 import * as THREE from "three";
@@ -49,6 +49,7 @@ import {
   scoreZones,
   createZones,
   updateZones,
+  calculateIncome,
 } from "./scoring.js";
 export { ZONES, SCORE_CONFIG, zoneCounts, zoneCaptureSeconds, scoreZones };
 import { createEconomy } from "./economy.js";
@@ -67,6 +68,7 @@ export const CONFIG = Object.freeze({
   acceleration: 4,
   turnRate: 1.4,
 });
+export const FLEET_CRUISE_FACTOR = 0.8;
 export const COMMAND_GRID = Object.freeze({
   origin: Object.freeze({ x: 0, y: 0, z: 0 }),
   spacing: 2,
@@ -560,8 +562,11 @@ function advanceColumnLoop(f, leader, loop) {
 }
 
 let balanceConfig = null;
+let balanceRevision = 0;
+let aiMatchSerial = 0;
 export function configureBalance(balance) {
   balanceConfig = balance;
+  balanceRevision++;
   Object.assign(SCORE_CONFIG, {
     tickCount: balance.rules.score_interval_sec / CONFIG.dt,
     zoneIncome: balance.rules.zone_income ?? 1,
@@ -819,6 +824,7 @@ export function initialState(mapSeed) {
 }
 // User-created empty fleets are drafts until a ship or reserve is assigned.
 export function createEmptyFleet(state, sourceId) {
+  if (state.aiPlanningLock) return { ok: false, reason: "적 지휘 계획 중입니다." };
   if (state.phase !== "PREPARATION" || state.result)
     return { ok: false, reason: "준비 단계에서만 함대를 추가할 수 있습니다." };
   const source = state.fleets.find(
@@ -876,14 +882,53 @@ const { purchaseShip, assignReserve, deployReserves } = createEconomy({
   getShipSpec: (type) => balanceConfig?.shipSpecs?.get(type),
 });
 export { purchaseShip, assignReserve, deployReserves };
-function fleetFactoryForReserve(id, team) {
-  const position = vec(0, 0, team === "ALLY" ? 96 : -96),
+function fleetFactoryForReserve(id, team, state) {
+  const home = state.zones?.find(z => z.type === "HOME" && z.affinity === team);
+  const position = home ? home.min.clone().add(home.max).multiplyScalar(0.5) : vec(0, 0, team === "ALLY" ? 96 : -96),
     created = fleet(id, team, position, position, 0);
   created.emptyDraft = true;
   setDestination(created, null);
   return created;
 }
 const pointForAI = (p) => ({ x: p.x, y: p.y, z: p.z });
+// Constructed on the authority side; contains only copyable, public or own data.
+export function createAIRulesSnapshot(state, profiles, turn) {
+  const score = { ...SCORE_CONFIG };
+  const bounds = (b) => ({ min: pointForAI(b.min), max: pointForAI(b.max) });
+  const publicIncome = Object.fromEntries(["ALLY", "ENEMY"].map((team) => {
+    const latched = state.homeIncomeDisabledTurnId?.[team] === turn;
+    const declared = (state.publicJumpNotices ?? []).some((n) => n.team === team && n.turn === turn);
+    const ownDeclared = team === "ENEMY" && state.fleets.some((f) => f.team === team && f.jump?.phase === "DECLARED" && f.jump.turnId === turn);
+    return [team, calculateIncome(state, team, { turnId: turn, homeIncomeDisabled: latched || declared || ownDeclared })];
+  }));
+  const rules = {
+    victory: score.victory, captureNormal: score.captureNormal, captureEnhanced: score.captureEnhanced,
+    captureHome: score.captureHome, enhancedShieldMultiplier: score.enhancedShieldMultiplier,
+    homeShieldMultiplier: score.homeShieldMultiplier, enhancedCombatEfficiency: score.enhancedCombatEfficiency,
+    homeCombatEfficiency: score.homeCombatEfficiency, zoneIncome: score.zoneIncome, homeBase: score.homeBase,
+    owned: score.ownedFactor, peak: score.maximumFactor, shield: score.shieldPerSecond,
+    hull: score.homeHullPerSecond, repair: score.repairDelay, maxOwned: ECONOMY_CONFIG.maxOwned,
+  };
+  const requiredPositive = [rules.victory, rules.captureNormal, rules.captureEnhanced, rules.captureHome, rules.maxOwned, CONFIG.dt, CONFIG.duration, score.tickCount];
+  const errors = [
+    ...(!balanceConfig ? ["validated balance is unavailable"] : []),
+    ...(requiredPositive.some(value => !Number.isFinite(value) || value <= 0) ? ["invalid authoritative rule value"] : []),
+    ...(!Object.keys(profiles).length ? ["no available ship profiles"] : []),
+  ];
+  return {
+    rules, publicIncome, errors,
+    ruleSnapshot: {
+      clock: { fixedDt: CONFIG.dt, turnSeconds: CONFIG.duration, ticksPerTurn: Math.round(CONFIG.duration / CONFIG.dt), scoreIntervalTicks: score.tickCount, scoreIntervalSec: score.tickCount * CONFIG.dt, scoreTickPhase: state.scoreTicks ?? 0, time: state.time, turnId: state.turnId },
+      map: { commandBounds: bounds(BATTLEFIELD), movementBounds: bounds(MOVEMENT_BOUNDS), grid: { ...COMMAND_GRID, origin: pointForAI(COMMAND_GRID.origin) }, seed: state.zones?.mapSeed ?? null },
+      revision: { rules: balanceRevision, map: state.zones?.mapSeed ?? null, profiles: state.enemyAiProfileRevision ?? 0 },
+      economy: { ...ECONOMY_CONFIG, minNewFleetSize: MIN_NEW_FLEET_SIZE },
+      score, jump: jumpSchedule(1 / CONFIG.dt, CONFIG.duration),
+      formation: { config: { ...FORMATION_CONFIG }, spacing: CONFIG.spacing, spacingLevels: structuredClone(SPACING_LEVELS), spacingPolicy: { ...FORMATION_SPACING_POLICY } },
+      navigation: { ...NAVIGATION_CONFIG, fleetCruiseFactor: FLEET_CRUISE_FACTOR }, encounter: { ...ENCOUNTER_CONFIG }, columnStop: { ...COLUMN_STOP_CONFIG },
+      profiles: structuredClone(profiles),
+    },
+  };
+}
 export function isNewCombatTurn(state) {
   return (
     state.phase === "PREPARATION" &&
@@ -913,7 +958,37 @@ function applyEnemyCommand(f, cmd) {
     setDestination(f, target);
   }
 }
-export function prepareEnemyAI(state, { revealOnly = false } = {}) {
+function boundedEnemyFallback(obs, reason, allowContest = true) {
+  const fleets = obs.fleets.filter(f => f.team === "ENEMY" && !f.locked && !f.draft && f.ships.some(s => s.active && s.hp > 0));
+  const orders = Object.fromEntries(fleets.map(f => [f.id,
+    {kind:f.move ? "KEEP" : "HOLD", target:f.move ?? null, policy:f.policy || "COLUMN"}]));
+  const home = obs.zones.find(z => z.type === "HOME" && z.affinity === "ENEMY" && z.captureFaction === "ALLY");
+  if (allowContest && home && fleets.length) {
+    const center = home.center ?? {x:(home.min.x+home.max.x)/2,y:(home.min.y+home.max.y)/2,z:(home.min.z+home.max.z)/2};
+    const available = fleets.filter(f => f.position).sort((a,b) =>
+      Math.hypot(a.position.x-center.x,a.position.y-center.y,a.position.z-center.z) -
+      Math.hypot(b.position.x-center.x,b.position.y-center.y,b.position.z-center.z) || a.id.localeCompare(b.id));
+    const f=available[0], speed=f && Math.min(...f.ships.filter(s=>s.active && s.hp>0).map(s=>s.profile?.speed ?? 0));
+    const distance=f && Math.hypot(f.position.x-center.x,f.position.y-center.y,f.position.z-center.z);
+    const deadline=(1-(home.progress??0))*(obs.rules.captureHome??0);
+    if (f && speed>0 && distance/speed<=deadline) orders[f.id] = {kind:"CONTEST", target:center, policy:"COLUMN", zone:home.id};
+  }
+  return {commands:orders, integratedPlan:{orders,investments:[],jumps:[],selection:"worker-fallback"},
+    jumps:[], reason, diagnostics:{fallback:true}};
+}
+// Local authority fingerprint: never transmitted to the planning worker.
+// It catches legal preparation mutations beyond rosterVersion, including
+// orders, cash, public notices and map changes while an async request waits.
+function planningAuthorityRevision(state) {
+  const signature=JSON.stringify({phase:state.phase,turn:state.turnId,preparation:state.preparationId,
+    scores:state.scores,zones:state.zones.map(z=>[z.id,z.ownerFaction,z.captureFaction,z.captureProgress,z.min.x,z.min.y,z.min.z,z.max.x,z.max.y,z.max.z]),
+    fleets:state.fleets.filter(f=>f.team==="ENEMY").map(f=>[f.id,f.team,f.emptyDraft,f.tactics?.revision,f.movement?.revision,f.formationRevision,f.spacingLevels,f.destinationIndex,f.anchor,f.rotation,f.jump?.phase,f.jump?.destination,
+      [...f.ships,...(f.stagedShips??[])].map(s=>[s.id,s.alive,s.fieldActive,s.hp,s.shield,s.position,s.rotation])]),
+    reserves:state.reserves.filter(r=>r.team==="ENEMY").map(r=>[r.id,r.status,r.fleetId,r.typeId]), publicFleets:state.enemyPublicSnapshot, notices:state.publicJumpNotices});
+  if(signature!==state.aiAuthoritySignature){state.aiAuthoritySignature=signature;state.aiObservationRevision=(state.aiObservationRevision??0)+1;}
+  return state.aiObservationRevision;
+}
+export async function prepareEnemyAI(state, { revealOnly = false, requestPlan, reusePlan = null } = {}) {
   if (!isNewCombatTurn(state)) return null;
   const turn = state.turnId + 1,
     memory = (state.enemyAiMemory ??= {
@@ -922,8 +997,9 @@ export function prepareEnemyAI(state, { revealOnly = false } = {}) {
       opponentPeak: 0,
     });
   if (memory.lastCommittedTurnId === turn) return memory.lastDecision;
+  if (!revealOnly && memory.lastPreparedTurnId === turn) return memory.lastDecision;
   if (revealOnly && state.aiPlanningSession?.turn === turn) return state.aiPlanningSession;
-  if (!revealOnly && state.aiPlanningSession?.turn !== turn) prepareEnemyAI(state, { revealOnly: true });
+  if (!revealOnly && state.aiPlanningSession?.turn !== turn) return null;
   if (!revealOnly) {
     const ally = state.fleets.filter(f => f.team === "ALLY" && f.jump?.phase === "DECLARED" && f.jump.turnId === turn);
     for (const f of ally) f.jump.publicLocked = true;
@@ -938,33 +1014,45 @@ export function prepareEnemyAI(state, { revealOnly = false } = {}) {
             (lastDecision.startScores.ENEMY - lastDecision.startScores.ALLY),
           expectedScoreDelta:
             lastDecision.plan?.assessment?.base?.scoreAt30 ?? null,
+          ownLosses: (lastDecision.startOwnShips ?? []).filter(id => !state.fleets.some(f => f.team === "ENEMY" && f.ships.some(s => s.id === id && s.alive))),
+          ownHealthChanges:state.fleets.filter(f=>f.team==="ENEMY").flatMap(f=>f.ships.filter(s=>s.alive && lastDecision.startOwnHealth?.[s.id]).map(s=>({id:s.id,hp:s.hp-lastDecision.startOwnHealth[s.id].hp,shield:s.shield-lastDecision.startOwnHealth[s.id].shield}))),
+          zoneOwners: Object.fromEntries(state.zones.map(z => [z.id,z.ownerFaction])),
+          scoreDeltaByTeam: {ENEMY:state.scores.ENEMY-lastDecision.startScores.ENEMY, ALLY:state.scores.ALLY-lastDecision.startScores.ALLY},
+          ownGrossIncome:lastDecision.grossOwnIncome??0,
+          ownRepairs:lastDecision.actualRepairs??{},
+          ownJoinEvents:lastDecision.joinEvents??[],
+          ownSpending:(lastDecision.actions??[]).filter(a=>a.kind==="purchase"&&a.ok).reduce((n,a)=>n+(a.price??0),0),
           turns: turn - lastDecision.turn,
         }
       : null;
-  const planningStarted = performance.now(),
-    profiles = (state.enemyAiProfiles ??= createProfiles(
-      balanceConfig,
-      state.shipSpawnRadii,
-      state.aiWeaponProfiles,
-    )),
-    obs = collectObservation(
+  const planningStarted = performance.now();
+  const inputs = state.enemyAiProfileInputs;
+  if (!inputs || inputs.balanceRevision !== balanceRevision || inputs.radii !== state.shipSpawnRadii || inputs.directions !== state.aiWeaponProfiles) {
+    state.enemyAiProfiles = createProfiles(balanceConfig, state.shipSpawnRadii, state.aiWeaponProfiles);
+    state.enemyAiProfileInputs = { balanceRevision, radii: state.shipSpawnRadii, directions: state.aiWeaponProfiles };
+    state.enemyAiProfileRevision = (state.enemyAiProfileRevision ?? 0) + 1;
+  }
+  const profiles = state.enemyAiProfiles,
+    rulesInput = createAIRulesSnapshot(state, profiles, turn),
+    collectedObservation = collectObservation(
       state,
       balanceConfig,
       profiles,
       turn,
       BATTLEFIELD,
       gridToWorld,
+      rulesInput,
     );
-  obs.movementBounds = MOVEMENT_BOUNDS;
-  memory.opponentPeak = Math.max(memory.opponentPeak, obs.peaks.ALLY);
+  collectedObservation.movementBounds = { min: pointForAI(MOVEMENT_BOUNDS.min), max: pointForAI(MOVEMENT_BOUNDS.max) };
+  memory.opponentPeak = Math.max(memory.opponentPeak, collectedObservation.peaks.ALLY);
   const revealed =
     state.aiPlanningSession?.turn === turn &&
     state.aiPlanningSession.phase === "REVEALED";
-  obs.publicJumpNotices = revealed ? (state.publicJumpNotices ?? []) : [];
+  collectedObservation.publicJumpNotices = revealed ? structuredClone(state.publicJumpNotices ?? []) : [];
   for (const known of memory.publicJumps ?? []) {
     if (
       known.turn + 1 !== turn ||
-      obs.fleets.some((f) => f.id === known.fleet.id)
+      collectedObservation.fleets.some((f) => f.id === known.fleet.id)
     )
       continue;
     const f = structuredClone(known.fleet);
@@ -978,32 +1066,52 @@ export function prepareEnemyAI(state, { revealOnly = false } = {}) {
       origin: { ...f.position },
       turnId: known.turn,
     };
-    obs.fleets.push(f);
+    collectedObservation.fleets.push(f);
   }
   memory.publicJumps = (memory.publicJumps ?? []).filter(
     (j) => j.turn + 1 >= turn,
   );
+  state.aiMatchId ??= ++aiMatchSerial;
+  const planningInput = createPlanningInput(collectedObservation, { turn, preparationId: state.preparationId, pass: revealed ? "POST" : "PRE", matchId: state.aiMatchId });
+  planningInput.stamp.observationRevision = planningAuthorityRevision(state);
+  const snapshotMs = performance.now() - planningStarted;
+  state.enemyAiLastInputStamp = planningInput.stamp;
+  const requestOwner = { turn, preparationId: state.preparationId, matchId: state.aiMatchId,
+    profileRevision: state.enemyAiProfileRevision, balanceRevision, mapRevision: state.zones?.mapSeed ?? null,
+    session: state.aiPlanningSession };
+  state.enemyAiActiveRequest = requestOwner;
+  const obs = planningInput.b0;
+  const requestStillValid=()=>state.enemyAiActiveRequest===requestOwner && isNewCombatTurn(state) && state.turnId+1===turn && state.preparationId===requestOwner.preparationId && state.aiMatchId===requestOwner.matchId && state.enemyAiProfileRevision===requestOwner.profileRevision && balanceRevision===requestOwner.balanceRevision && (state.zones?.mapSeed??null)===requestOwner.mapRevision && state.aiPlanningSession===requestOwner.session && planningAuthorityRevision(state)===planningInput.stamp.observationRevision;
+  const rejectStale=()=>{if(state.aiWorkerDiagnostics)state.aiWorkerDiagnostics.stale=(state.aiWorkerDiagnostics.stale??0)+1;return null;};
   let plan;
   try {
-    plan = planEnemy(obs, memory, {
+    if (rulesInput.errors.length) throw Error(rulesInput.errors.join(", "));
+    if (!requestPlan) throw Error("AI Worker를 사용할 수 없습니다.");
+    plan = reusePlan ?? await requestPlan(planningInput, {
+      operationsByFleet: structuredClone(memory.operationsByFleet ?? {}),
+      lastCommittedTurnId: memory.lastCommittedTurnId,
+    }, {
       allowJump: !revealed,
       maxPairs: revealed ? 24 : 64,
+      evaluateInvestment: true,
     });
+    if (!requestStillValid()) return rejectStale();
+    if (!plan || !plan.commands || typeof plan.commands !== "object" || !Array.isArray(plan.integratedPlan?.investments) ||
+        !plan.integratedPlan?.orders || typeof plan.integratedPlan.orders !== "object" || !Array.isArray(plan.jumps ?? []))
+      throw Error("잘못된 AI 계획 응답");
+    const jumpIds = (plan.jumps ?? []).map(j => j.fleetId ?? j.fleetRef);
+    if (new Set(jumpIds).size !== jumpIds.length || (plan.jumps ?? []).some(j =>
+      !state.fleets.some(f => f.id === (j.fleetId ?? j.fleetRef) && f.team === "ENEMY" && !f.emptyDraft) ||
+      !j.target || ![j.target.x,j.target.y,j.target.z].every(Number.isFinite) ||
+      !["COLUMN","LINE","BREAKTHROUGH","POINT_DEFENSE"].includes(j.policy)))
+      throw Error("잘못된 AI 도약 계획");
   } catch (error) {
+    if (!requestStillValid()) return rejectStale();
     console.error("적 지휘 예측 실패", error);
-    plan = {
-      commands: Object.fromEntries(
-        obs.fleets
-          .filter((f) => f.team === "ENEMY" && !f.locked && !f.draft)
-          .map((f) => [
-            f.id,
-            { kind: "HOLD", target: null, policy: f.policy || "COLUMN" },
-          ]),
-      ),
-      error: String(error),
-      jump: null,
-    };
+    plan = boundedEnemyFallback(obs, String(error), rulesInput.errors.length === 0);
+    plan.workerDiagnostics = {error:String(error), fallback:true, counters:{...(state.aiWorkerDiagnostics??{})}};
   }
+  if (state.enemyAiActiveRequest === requestOwner) state.enemyAiActiveRequest = null;
   if (!revealed) {
     for (const jump of plan.jumps ?? (plan.jump ? [plan.jump] : [])) {
       const fleet = state.fleets.find(
@@ -1032,7 +1140,7 @@ export function prepareEnemyAI(state, { revealOnly = false } = {}) {
       fleetId: f.id, team: f.team, destination: pointForAI(f.jump.destination),
       policy: f.jump.policy, turn,
     }));
-    state.aiPlanningSession = { turn, phase: "REVEALED", jump: plan.jump };
+    state.aiPlanningSession = { turn, phase: "REVEALED", jump: plan.jump, prePlan: plan };
     if (revealOnly) return state.aiPlanningSession;
   }
   for (const notice of (state.publicJumpNotices ?? []).filter(n => n.team === "ALLY")) {
@@ -1043,111 +1151,75 @@ export function prepareEnemyAI(state, { revealOnly = false } = {}) {
       memory.publicJumps.push({turn, destination: {...notice.destination}, fleet: structuredClone(fleet)});
     }
   }
-  let investment = null;
-  try {
-    if (plan.assessment) investment = planInvestment(obs, plan);
-  } catch (error) {
-    console.warn("적 구매 예측 실패", error);
+  const commitStarted = performance.now();
+  // Reject a malformed or stale bundle set before any purchase is committed.
+  const plannedBundles = plan.integratedPlan?.investments ?? [];
+  const reserveIds = plannedBundles.flatMap(b => b.reserveIds ?? []);
+  const refs = plannedBundles.map(b => b.targetFleetRef);
+  const lines = plannedBundles.flatMap(b => b.purchaseLines ?? []);
+  const total = lines.reduce((sum, line) => sum + (balanceConfig?.shipSpecs?.get(line.type)?.price ?? Infinity), 0);
+  const owned = new Set([
+    ...state.fleets.filter(f => f.team === "ENEMY").flatMap(f => [...f.ships, ...(f.stagedShips ?? [])]).filter(s => s.alive).map(s => s.id),
+    ...state.reserves.filter(r => r.team === "ENEMY" && ["OWNED", "ASSIGNED"].includes(r.status)).map(r => r.id),
+  ]);
+  const impossibleDraft = plannedBundles.some(b => {
+    if (b.mode !== "draft") return false;
+    const target = state.fleets.find(f => f.id === b.targetFleetRef && f.team === "ENEMY");
+    const ids = new Set([...(target?.stagedShips ?? []).filter(s => s.alive).map(s => s.id),
+      ...state.reserves.filter(r => r.team === "ENEMY" && r.status === "ASSIGNED" && r.fleetId === target?.id).map(r => r.id),
+      ...(b.reserveIds ?? [])]);
+    return ids.size + (b.purchaseLines?.length ?? 0) < MIN_NEW_FLEET_SIZE;
+  });
+  const invalid = new Set(reserveIds).size !== reserveIds.length || new Set(refs).size !== refs.length ||
+    plannedBundles.some(b => !["draft", "stage", "reinforce"].includes(b.mode) || !b.targetFleetRef) ||
+    reserveIds.some(id => !state.reserves.some(r => r.id === id && r.team === "ENEMY" && ["OWNED", "ASSIGNED"].includes(r.status))) ||
+    lines.some(line => !balanceConfig?.shipSpecs?.get(line.type)?.enabled) || total > state.scores.ENEMY ||
+    owned.size + lines.length > ECONOMY_CONFIG.maxOwned || impossibleDraft;
+  if (invalid) {
+    plan = { commands: {}, integratedPlan: { investments: [], orders: {} }, jumps: [],
+      reason: "invalid investment plan; existing orders retained" };
   }
-  const actions = [];
-  if (investment) {
-    let target = state.fleets.find(
-      (f) => f.id === (investment.draftId ?? investment.fleetId),
-    );
-    if (investment.mode === "draft" && !target) {
-      let id;
-      do {
-        id = "ENEMY-F" + state.nextFleetId++;
-      } while (state.fleets.some((f) => f.id === id));
-      target = fleetFactoryForReserve(id, "ENEMY");
-      target.displayName = nextFleetDisplayName(
-        state.displayFleetSerial,
-        "ENEMY",
-      );
-      state.fleets.push(target);
-      invalidateRoster(state, target);
-    }
-    if (target) {
-      investment.actualFleetId = target.id;
-      for (const id of investment.reserveIds ?? []) {
-        const result = assignReserve(state, "ENEMY", id, target.id);
-        actions.push({
-          kind: "assign",
-          id,
-          ok: result.ok,
-          reason: result.reason,
-        });
-      }
-      const purchases =
-        investment.purchases ??
-        Array(investment.count ?? 0).fill(investment.type);
-      for (let i = 0; i < purchases.length; i++) {
-        const result = purchaseShip(
-          state,
-          "ENEMY",
-          purchases[i],
-          "ai:enemy:" + turn + ":" + i,
-        );
-        actions.push({
-          kind: "purchase",
-          type: purchases[i],
-          ok: result.ok,
-          reason: result.reason,
-        });
-        if (result.ok) {
-          const assigned = assignReserve(
-            state,
-            "ENEMY",
-            result.shipId,
-            target.id,
-          );
-          actions.push({
-            kind: "assign",
-            id: result.shipId,
-            ok: assigned.ok,
-            reason: assigned.reason,
-          });
-        }
+  // Resolve virtual references and execute every selected bundle once.
+  const investments = [], actions = [], fleetMap = {};
+  for (const [bundleIndex, bundle] of (plan.integratedPlan?.investments ?? []).entries()) {
+    let target = state.fleets.find(f => f.id === bundle.targetFleetRef && f.team === "ENEMY");
+    if (!target && bundle.targetFleetRef === "virtual-draft" && ["draft", "stage"].includes(bundle.mode)) {
+      if (!state.fleets.some(f => f.team === "ENEMY" && f.emptyDraft && !f.ships.length)) {
+        let id;
+        do { id = "ENEMY-F" + state.nextFleetId++; } while (state.fleets.some(f => f.id === id));
+        target = fleetFactoryForReserve(id, "ENEMY", state);
+        target.displayName = nextFleetDisplayName(state.displayFleetSerial, "ENEMY");
+        state.fleets.push(target);
+        invalidateRoster(state, target);
       }
     }
-  }
-  for (const [id, cmd] of Object.entries(plan.commands)) {
-    const f = state.fleets.find((x) => x.id === id && x.team === "ENEMY");
-    if (
-      !f ||
-      f.emptyDraft ||
-      (f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase)) ||
-      cmd.kind === "KEEP"
-    )
-      continue;
-    if (investment?.mode === "reinforce" && investment.fleetId === id) {
-      actions.push({
-        kind: "command",
-        fleet: id,
-        ok: true,
-        reason: "증원 배치 후 적용 대기",
-      });
+    const result = { ...bundle, actualFleetId: target?.id ?? null, failed: !target, shipIds: [] };
+    investments.push(result);
+    if (!target || (target.jump && !["FAILED", "COMPLETE"].includes(target.jump.phase))) {
+      result.failed = true;
+      actions.push({kind:"investment", bundle:bundle.bundleId, ok:false, reason:"함대 생성 또는 잠금 상태"});
       continue;
     }
-    try {
-      applyEnemyCommand(f, cmd);
-      actions.push({
-        kind: "command",
-        fleet: id,
-        operation: cmd.kind,
-        zone: cmd.zone,
-        ok: true,
-      });
-    } catch (error) {
-      actions.push({
-        kind: "command",
-        fleet: id,
-        ok: false,
-        reason: error.message,
-      });
+    fleetMap[bundle.targetFleetRef] = target.id;
+    for (const id of bundle.reserveIds ?? []) {
+      const assigned = assignReserve(state, "ENEMY", id, target.id);
+      actions.push({kind:"assign", bundle:bundle.bundleId, id, ok:assigned.ok, reason:assigned.reason});
+      if (assigned.ok) result.shipIds.push(id); else result.failed = true;
+    }
+    for (const [lineIndex, line] of (bundle.purchaseLines ?? []).entries()) {
+      const bought = purchaseShip(state, "ENEMY", line.type, "ai:" + state.aiMatchId + ":" + turn + ":" + bundleIndex + ":" + lineIndex);
+      actions.push({kind:"purchase", bundle:bundle.bundleId, type:line.type, price:balanceConfig?.shipSpecs?.get(line.type)?.price??null, id:bought.shipId, ok:bought.ok, reason:bought.reason});
+      if (!bought.ok) { result.failed = true; continue; }
+      const assigned = assignReserve(state, "ENEMY", bought.shipId, target.id);
+      actions.push({kind:"assign", bundle:bundle.bundleId, id:bought.shipId, ok:assigned.ok, reason:assigned.reason});
+      if (assigned.ok) result.shipIds.push(bought.shipId); else result.failed = true;
     }
   }
-
+  const investment = investments[0] ?? null;
+  // Commands are applied only after the common authoritative deployment.
+  plan.commands = Object.fromEntries(Object.entries(plan.integratedPlan?.orders ?? plan.commands ?? {})
+    .map(([id, command]) => [fleetMap[id] ?? id, command]));
+  const pendingOrders = { ...plan.commands };
   memory.operationsByFleet ??= {};
   const previousOperations = structuredClone(memory.operationsByFleet),
     operationResults = [];
@@ -1228,15 +1300,19 @@ export function prepareEnemyAI(state, { revealOnly = false } = {}) {
       .filter((f) => f.team === "ALLY")
       .map((f) => [f.id, { ...f.position }]),
   );
+  memory.publicPositionsTime = state.time;
   if (state.aiPlanningSession?.turn === turn)
-    state.aiPlanningSession.phase = "COMMITTED";
-  memory.lastCommittedTurnId = turn;
+    state.aiPlanningSession.phase = "COMMITTING";
+  memory.lastPreparedTurnId = turn;
   memory.lastPublicScores = { ...obs.scores };
+  memory.fallbackStreak = plan.diagnostics?.fallback ? (memory.fallbackStreak??0)+1 : 0;
   memory.lastDecision = {
     turn,
     operationResults,
     previousOperations,
     startScores: { ...obs.scores },
+    startOwnShips: state.fleets.filter(f=>f.team==="ENEMY").flatMap(f=>f.ships.filter(s=>s.alive).map(s=>s.id)),
+    inputStamp: {matchId:planningInput.stamp.matchId,turn,preparationId:planningInput.stamp.preparationId,pass:reusePlan?"PRE":planningInput.stamp.pass,observationRevision:planningInput.stamp.observationRevision,rulesRevision:planningInput.stamp.rulesRevision,mapRevision:planningInput.stamp.mapRevision,profileRevision:planningInput.stamp.profileRevision},
     actual,
     observation: {
       scores: { ...obs.scores },
@@ -1245,106 +1321,52 @@ export function prepareEnemyAI(state, { revealOnly = false } = {}) {
     },
     plan,
     investment,
+    investments,
+    pendingOrders,
     actions,
     planningMs: performance.now() - planningStarted,
+    snapshotMs,
+    mainCommitMs: performance.now() - commitStarted,
+    warnings: memory.fallbackStreak>=2 ? [String(plan.reason).includes("budget")?"PERSISTENT_BUDGET_FALLBACK":"PERSISTENT_AI_FALLBACK"] : [],
   };
   memory.history.push(memory.lastDecision);
   if (memory.history.length > 10) memory.history.shift();
-  if (state.profile) console.info("AI decision", memory.lastDecision);
   return memory.lastDecision;
 }
 
 export function finalizeEnemyAI(state, deployment) {
   const decision = state.enemyAiMemory?.lastDecision;
-  if (decision && deployment)
-    decision.deployment = {
-      deployed: deployment.deployed,
-      waiting: deployment.waiting,
-      failures: [...(deployment.failures ?? [])],
-    };
-  const investment = decision?.investment;
-  if (!investment || !investment.actualFleetId) return;
-  if (investment.mode === "reinforce") {
-    const f = state.fleets.find(
-        (f) => f.id === investment.actualFleetId && f.team === "ENEMY",
-      ),
-      failed =
-        decision.actions.some(
-          (a) => (a.kind === "purchase" || a.kind === "assign") && !a.ok,
-        ) ||
-        state.reserves.some(
-          (r) =>
-            r.team === "ENEMY" &&
-            r.fleetId === investment.actualFleetId &&
-            r.status === "ASSIGNED",
-        );
-    if (f && !failed) {
-      try {
-        const cmd = decision.plan.commands[f.id];
-        if (cmd && cmd.kind !== "KEEP") applyEnemyCommand(f, cmd);
-        decision.actions.push({
-          kind: "reinforcement-command",
-          fleet: f.id,
-          ok: true,
-        });
-      } catch (error) {
-        const memory = state.enemyAiMemory,
-          previous = decision.previousOperations?.[f.id];
-        if (previous) memory.operationsByFleet[f.id] = previous;
-        else delete memory.operationsByFleet[f.id];
-        decision.actions.push({
-          kind: "reinforcement-command",
-          fleet: f.id,
-          ok: false,
-          reason: error.message,
-        });
-      }
-    } else {
-      const memory = state.enemyAiMemory,
-        previous = decision.previousOperations?.[investment.actualFleetId];
-      if (previous)
-        memory.operationsByFleet[investment.actualFleetId] = previous;
-      else delete memory.operationsByFleet[investment.actualFleetId];
-      decision.actions.push({
-        kind: "reinforcement-command",
-        fleet: investment.actualFleetId,
-        ok: false,
-        reason: "증원 실패: 기존 명령 유지",
-      });
+  if (!decision) return;
+  decision.deployment = deployment && { deployed: deployment.deployed, waiting: deployment.waiting,
+    failures: [...(deployment.failures ?? [])] };
+  for (const [id, command] of Object.entries(decision.pendingOrders ?? {})) {
+    const f = state.fleets.find(x => x.id === id && x.team === "ENEMY");
+    const bundle = (decision.investments ?? []).find(x => x.actualFleetId === id);
+    const waiting = bundle?.shipIds.some(shipId => state.reserves.some(r => r.id === shipId && r.status === "ASSIGNED"));
+    if (!f || f.emptyDraft || (f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase)) || bundle?.failed || waiting) {
+      if (bundle) decision.actions.push({kind:"command", fleet:id, ok:false, reason:"투자 또는 배치 실패: 기존 명령 유지"});
+      const previous = decision.previousOperations?.[id];
+      if (previous) state.enemyAiMemory.operationsByFleet[id] = previous;
+      else delete state.enemyAiMemory.operationsByFleet[id];
+      continue;
     }
-    return;
+    if (command.kind === "KEEP") continue;
+    try {
+      applyEnemyCommand(f, command);
+      decision.actions.push({kind:"command", fleet:id, operation:command.kind, ok:true});
+    } catch (error) {
+      decision.actions.push({kind:"command", fleet:id, ok:false, reason:error.message});
+      const previous = decision.previousOperations?.[id];
+      if (previous) state.enemyAiMemory.operationsByFleet[id] = previous;
+      else delete state.enemyAiMemory.operationsByFleet[id];
+    }
   }
-  if (investment.mode !== "draft") return;
-  const f = state.fleets.find(
-    (f) => f.id === investment.actualFleetId && f.team === "ENEMY",
-  );
-  if (
-    !f ||
-    f.emptyDraft ||
-    !f.ships.some((s) => s.alive && s.fieldActive !== false)
-  )
-    return;
-  try {
-    setCombatPolicy(f, investment.policy);
-    setMovementPolicy(f, "MOVE");
-    setDestination(
-      f,
-      investment.target ? worldToNearestGrid(investment.target) : null,
-    );
-    decision.actions.push({
-      kind: "deployed-command",
-      fleet: f.id,
-      zone: investment.zone,
-      ok: true,
-    });
-  } catch (error) {
-    decision.actions.push({
-      kind: "deployed-command",
-      fleet: f.id,
-      ok: false,
-      reason: error.message,
-    });
-  }
+  decision.pendingOrders = {};
+  decision.pendingJoinIds = new Set((decision.investments??[]).filter(b=>b.mode==="reinforce").flatMap(b=>b.shipIds));
+  decision.joinEvents = [];
+  decision.startOwnShips = state.fleets.filter(f=>f.team==="ENEMY").flatMap(f=>f.ships.filter(s=>s.alive).map(s=>s.id));
+  decision.startOwnHealth = Object.fromEntries(state.fleets.filter(f=>f.team==="ENEMY").flatMap(f=>f.ships.filter(s=>s.alive).map(s=>[s.id,{hp:s.hp,shield:s.shield}])));
+  if (state.profile) console.info("AI decision", decision);
 }
 export function checkRecovery(state) {
   if (state.result) return;
@@ -1425,10 +1447,10 @@ export function fleetManeuverLimits(f) {
   f.maneuverLimitsRevision = revision;
   return (f.cachedManeuverLimits = count
     ? {
-        cruise: 0.8 * cruise,
-        verticalCruise: 0.8 * verticalCruise,
-        acceleration: 0.8 * acceleration,
-        verticalAcceleration: 0.8 * verticalAcceleration,
+        cruise: FLEET_CRUISE_FACTOR * cruise,
+        verticalCruise: FLEET_CRUISE_FACTOR * verticalCruise,
+        acceleration: FLEET_CRUISE_FACTOR * acceleration,
+        verticalAcceleration: FLEET_CRUISE_FACTOR * verticalAcceleration,
         brake,
         maneuverTypes,
       }
@@ -1451,7 +1473,7 @@ function directionalCruise(f, direction) {
       allowed = Math.min(allowed, maneuver.max_vertical_speed / verticalFactor);
     limit = Math.min(limit, allowed);
   }
-  return 0.8 * limit;
+  return FLEET_CRUISE_FACTOR * limit;
 }
 function moveAnchor(f, dt) {
   const alive = f.ships.filter((s) => s.alive),
@@ -2170,6 +2192,13 @@ export function step(state, dt = CONFIG.dt) {
           ? slots(f, true)
           : (f.preparedMovement?.points ?? slots(f)),
       alive = f.ships.map((s, i) => ({ s, i })).filter(({ s }) => s.alive);
+    const aiDecision=state.enemyAiMemory?.lastDecision;
+    if(f.team==="ENEMY" && aiDecision?.turn===state.turnId && aiDecision.pendingJoinIds?.size) {
+      for(const {s,i} of alive) if(aiDecision.pendingJoinIds.has(s.id) && goals[i] && s.position.distanceTo(goals[i])<=Math.max(1,(s.collisionRadius??1.1)*2)) {
+        aiDecision.pendingJoinIds.delete(s.id);
+        aiDecision.joinEvents.push({shipId:s.id,fleetId:f.id,time:state.time,criterion:"slot-proximity"});
+      }
+    }
     if (f.assembly?.phase === "ASSEMBLE") {
       const tolerance = Math.max(
           0.8,

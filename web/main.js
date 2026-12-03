@@ -9,6 +9,7 @@ import { createTacticalGuides } from "./tactical-guides.js";
 import {
   getRoster,
   invalidateRoster,
+  bumpPlanningRevision,
   setFleetSpacing,
   nextShipDisplayName,
   swapFleetShips,
@@ -1061,6 +1062,7 @@ for (const button of document.querySelectorAll("[data-spacing]"))
       return;
     }
     setFleetSpacing(selected, levels, size);
+    bumpPlanningRevision(state);
     setError("");
     refreshInputs();
     updatePreview();
@@ -1129,6 +1131,7 @@ for (const axis of ["x", "y", "z"])
       return;
     }
     setFleetSpacing(selected, levels, size);
+    bumpPlanningRevision(state);
     setError("");
     refreshInputs();
     updatePreview();
@@ -1138,10 +1141,11 @@ function syncUI() {
     editing = !!draft;
   updatePublicJumpMarkers();
   document.body.classList.toggle("running", state.phase === "RUNNING");
+  $("command-dock").inert = !!state.aiPlanningLock;
   refreshFleetTabs();
 
   $("start").disabled =
-    !prep ||
+    !prep || state.aiPlanningLock ||
     editing ||
     !prepareUnitView ||
     !state.assetsAvailable ||
@@ -1154,7 +1158,7 @@ function syncUI() {
       : !state.assetsAvailable
         ? "사용 가능한 함선 모델을 확인하세요."
         : "";
-  const reason = state.result ? "전투가 종료되었습니다." : editing ? "" : balanceError ? "밸런스 데이터: " + balanceError : initialization.phase === "ERROR" ? "초기화 오류: " + initialization.error : !prepareUnitView ? "함선 모델을 불러오는 중입니다." : !state.assetsAvailable ? "사용 가능한 함선 모델을 확인하세요." : "";
+  const reason = state.aiPlanningLock ? "적 지휘 계획 중" : state.result ? "전투가 종료되었습니다." : editing ? "" : balanceError ? "밸런스 데이터: " + balanceError : initialization.phase === "ERROR" ? "초기화 오류: " + initialization.error : !prepareUnitView ? "함선 모델을 불러오는 중입니다." : !state.assetsAvailable ? "사용 가능한 함선 모델을 확인하세요." : "";
   $("start-reason").textContent = reason;
   $("start-reason").hidden = !reason;
   $("start").hidden = state.phase === "RUNNING";
@@ -1198,9 +1202,54 @@ for (const button of document.querySelectorAll("[data-battle-speed]"))
     state.simulationSpeed = speed;
     syncUI();
   });
-$("start").addEventListener("click", () => {
+let aiWorker = null, aiRequestId = 0, aiWorkerGeneration = 0;
+function requestEnemyPlan(input, memory, options) {
+  return new Promise((resolve, reject) => {
+    const stats = state.aiWorkerDiagnostics ??= {requests:0,errors:0,timeouts:0,rejected:0,generations:0};
+    stats.requests++;
+    try {
+      if (!aiWorker) { aiWorker = new Worker(new URL("./enemy-ai-worker.js", import.meta.url), {type:"module"}); aiWorkerGeneration++; stats.generations++; }
+      const worker = aiWorker, requestId = ++aiRequestId, sentAt = performance.now();
+      let done = false;
+      const finish = (error, plan) => {
+        if (done) return;
+        done = true; clearTimeout(timer);
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+        worker.removeEventListener("messageerror", onError);
+        if (error) { stats.errors++; if(String(error).includes("시간 초과"))stats.timeouts++; if(String(error).includes("불일치"))stats.rejected++; worker.terminate(); if (aiWorker === worker) aiWorker = null; reject(error); }
+        else resolve(plan);
+      };
+      const onMessage = ({data}) => {
+        if (data?.requestId !== requestId) return;
+        if (data.version !== 1 || JSON.stringify(data.stamp) !== JSON.stringify(input.stamp))
+          return finish(Error("AI 응답 식별 정보 불일치"));
+        if (data.type === "READY") {
+          try { worker.postMessage({type:"PLAN", version:1, requestId, stamp:input.stamp,
+            observation:input.b0, memory, options}); } catch (error) { finish(error); }
+          return;
+        }
+        if (data.type !== "RESULT") return finish(Error(data.error ?? "AI 계산 오류"));
+        if (data.plan) data.plan.workerDiagnostics = {computeMs:data.computeMs,
+          roundTripMs:performance.now()-sentAt, requestId, generation:aiWorkerGeneration,
+          pass:input.stamp.pass, payloadBytesEstimate:input.stamp.observationSignature.length+input.stamp.rulesSignature.length, counters:{...stats}};
+        finish(null, data.plan);
+      };
+      const onError = event => finish(Error(event.message || "AI Worker 오류"));
+      const timer = setTimeout(() => finish(Error("AI 계획 시간 초과")), 60000);
+      worker.addEventListener("message", onMessage);
+      worker.addEventListener("error", onError);
+      worker.addEventListener("messageerror", onError);
+      try {
+        worker.postMessage({type:"INIT", version:1, requestId, stamp:input.stamp});
+      } catch (error) { finish(error); }
+    } catch (error) { stats.errors++; reject(error); }
+  });
+}
+window.addEventListener("pagehide", () => { aiWorker?.terminate(); aiWorker = null; });
+$("start").addEventListener("click", async () => {
   if (
-    state.phase !== "PREPARATION" ||
+    state.phase !== "PREPARATION" || state.aiPlanningLock ||
     draft ||
     !prepareUnitView ||
     balanceError
@@ -1222,9 +1271,33 @@ $("start").addEventListener("click", () => {
         document.body.classList.remove("fleet-open");
       }
     }
-  prepareEnemyAI(state);
-  const result = deployReserves(state, prepareUnitView);
-  finalizeEnemyAI(state, result);
+  state.aiPlanningLock = true;
+  syncUI();
+  try {
+  const turn = state.turnId + 1;
+  if (state.aiPlanningSession?.turn !== turn) {
+    const pre = await prepareEnemyAI(state, {revealOnly:true, requestPlan:requestEnemyPlan});
+    if (!pre || state.phase !== "PREPARATION") return;
+    const declarations = state.fleets.filter(f => f.jump?.phase === "DECLARED" && f.jump.turnId === turn);
+    if (declarations.length) {
+      for (const f of declarations) f.jump.publicLocked = true;
+      state.publicJumpNotices = declarations.map(f => ({fleetId:f.id, team:f.team,
+        destination:{x:f.jump.destination.x, y:f.jump.destination.y, z:f.jump.destination.z}, policy:f.jump.policy, turn}));
+      setError("도약 목적지가 공개되었습니다. 대응 명령을 확인한 후 전투를 시작하세요.");
+      return;
+    }
+    await prepareEnemyAI(state, {requestPlan:requestEnemyPlan, reusePlan:pre.prePlan});
+  } else {
+    await prepareEnemyAI(state, {requestPlan:requestEnemyPlan});
+  }
+  if (state.phase !== "PREPARATION" || state.enemyAiMemory?.lastPreparedTurnId !== turn) return;
+  const aiCommitStarted = performance.now();
+  const session = state.aiPlanningSession;
+  const result = session.deploymentResult ?? deployReserves(state, prepareUnitView);
+  if (!session.deploymentResult) {
+    session.deploymentResult = result;
+    finalizeEnemyAI(state, result);
+  }
   friendly.splice(
     0,
     friendly.length,
@@ -1245,6 +1318,12 @@ $("start").addEventListener("click", () => {
       }
       if (followedShip === ship) stopFollowing();
     });
+  if (state.phase === "RUNNING" || state.result) {
+    state.enemyAiMemory.lastCommittedTurnId = turn;
+    state.aiPlanningSession.phase = "COMMITTED";
+    state.enemyAiMemory.lastDecision.mainCommitMs += performance.now()-aiCommitStarted;
+    if (state.profile) console.info("AI committed", state.enemyAiMemory.lastDecision);
+  }
   const failed = state.reserves.filter(
       (r) => r.status === "ASSIGNED" && r.reason,
     ),
@@ -1269,6 +1348,13 @@ $("start").addEventListener("click", () => {
             : "",
   );
   syncUI();
+  } catch (error) {
+    console.error("적 지휘 준비 오류", error);
+    setError("적 지휘 준비 실패: " + error.message);
+  } finally {
+    state.aiPlanningLock = false;
+    syncUI();
+  }
 });
 function resizeViewport() {
   const { width, height } = viewportSize();
@@ -1295,7 +1381,6 @@ try {
   if (!neutralConfirmed)
     setError("검증된 리깅 모델과 일치하지 않아 사격을 보류합니다.");
   initialization.phase = state.assetsAvailable ? "READY" : "ERROR";
-  if (initialization.phase === "READY") prepareEnemyAI(state, { revealOnly: true });
   if (!state.assetsAvailable && !initialization.error)
     initialization.error = neutralConfirmed
       ? "함선 또는 밸런스 데이터 오류"
@@ -1499,8 +1584,6 @@ renderer.setAnimationLoop((ms) => {
   } else acc = 0;
   if (lastPhase !== state.phase) {
     lastPhase = state.phase;
-    if (state.phase === "PREPARATION" && initialization.phase === "READY")
-      prepareEnemyAI(state, { revealOnly: true });
     syncUI();
   }
   updatePanel(ms);

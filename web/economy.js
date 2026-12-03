@@ -1,4 +1,4 @@
-import { isFieldParticipant, isFleetJumpLocked } from "./roster.js";
+import { isFieldParticipant, isFleetJumpLocked, MIN_NEW_FLEET_SIZE, bumpPlanningRevision } from "./roster.js";
 import {
   sphereInsideBounds,
   spheresOverlap,
@@ -25,6 +25,7 @@ export function createEconomy({
     typeId = ECONOMY_CONFIG.typeId,
     requestId,
   ) {
+    if (state.aiPlanningLock && team === "ALLY") return { ok: false, reason: "적 지휘 계획 중입니다." };
     if (typeof requestId !== "string" || !requestId)
       return { ok: false, reason: "구매 요청이 올바르지 않습니다." };
     const key = team + ":" + requestId;
@@ -88,6 +89,7 @@ export function createEconomy({
           state.scores[team] =
             Math.round((state.scores[team] - price) * 100) / 100;
           state.reserves.push(reserve);
+          bumpPlanningRevision(state);
           state.stalledDeployments = 0;
           return { ok: true, shipId: reserve.id };
         })();
@@ -95,6 +97,7 @@ export function createEconomy({
     return result;
   }
   function assignReserve(state, team, shipId, fleetId) {
+    if (state.aiPlanningLock && team === "ALLY") return { ok: false, reason: "적 지휘 계획 중입니다." };
     if (state.phase !== "PREPARATION" || state.result)
       return { ok: false, reason: "준비 단계에서만 배정할 수 있습니다." };
     const reserve = state.reserves.find(
@@ -126,6 +129,7 @@ export function createEconomy({
     reserve.fleetId = fleetId;
     reserve.status = fleetId === null ? "OWNED" : "ASSIGNED";
     reserve.reason = "";
+    bumpPlanningRevision(state);
     state.stalledDeployments = 0;
     return { ok: true };
   }
@@ -330,7 +334,7 @@ export function createEconomy({
         continue;
       }
       const isNew = !!target.emptyDraft && !target.ships.some((s) => s.alive);
-      if (isNew && group.length < 4) {
+      if (isNew && group.length < MIN_NEW_FLEET_SIZE) {
         for (const r of group)
           r.reason = "최초 투입에는 함선 4척이 필요합니다.";
         waiting += group.length;
