@@ -1,3 +1,10 @@
+import {
+  AUDIO_SPATIAL_TIMING as SPATIAL,
+  profileForRole,
+  spatialAt,
+  updateProfiles,
+} from "./audio-spatial.js";
+
 // Presentation-only audio. Fixed queue and source limits include UI and fading voices.
 export class AudioDirector {
   constructor() {
@@ -13,6 +20,22 @@ export class AudioDirector {
     this.rays = new Map();
     this.engines = new Map();
     this.listener = { x: 0, y: 0, z: 0 };
+    this.observation = {
+      x: 0,
+      y: 0,
+      z: 0,
+      rx: 1,
+      ry: 0,
+      rz: 0,
+      halfHeight: 16,
+      aspect: 1,
+    };
+    this.spatialScratch = { gain: 1, pan: 0 };
+    this.lastSpatial = -Infinity;
+    this.alarmRemaining = 0;
+    this.alarmNextAt = Infinity;
+    this.alarmToken = 0;
+    updateProfiles(16);
     this.stats = { peakQueue: 0, dropped: 0, merged: 0, peakSources: 0 };
     this.jumpSeen = new Set();
     this.encounters = new Map();
@@ -35,13 +58,13 @@ export class AudioDirector {
         this.master.connect(this.context.destination);
         this.buses = {};
         for (const [name, gain] of Object.entries({
-          combat: 0.8,
-          impact: 0.75,
-          engine: 0.35,
-          jump: 0.85,
-          alert: 0.85,
-          mechanical: 0.25,
-          ui: 0.5,
+          combat: 1,
+          impact: 1,
+          engine: 1,
+          jump: 1,
+          alert: 1,
+          mechanical: 1,
+          ui: 1,
         })) {
           const node = this.context.createGain();
           node.gain.value = gain;
@@ -80,7 +103,7 @@ export class AudioDirector {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
     return this.seed / 4294967296;
   }
-  enqueue(role, pos, priority = 50, group = null) {
+  enqueue(role, pos, priority = 50, group = null, offset = 0) {
     if (
       !this.ready ||
       this.muted ||
@@ -89,18 +112,12 @@ export class AudioDirector {
     )
       return;
     if (role === "fleet_alert") {
+      if (this.alarmRemaining) return;
       for (const v of this.voices) if (v.role === role) return;
     }
     const x = pos?.x ?? 0,
       y = pos?.y ?? 0,
       z = pos?.z ?? 0;
-    if (pos) {
-      const d =
-        (x - this.listener.x) ** 2 +
-        (y - this.listener.y) ** 2 +
-        (z - this.listener.z) ** 2;
-      if (d > 6400) return;
-    }
     if (group !== null)
       for (let i = 0; i < this.count; i++) {
         const q = this.queue[i];
@@ -134,6 +151,7 @@ export class AudioDirector {
       priority,
       group,
       strength: 1,
+      offset,
     });
     this.stats.peakQueue = Math.max(this.stats.peakQueue, this.count);
   }
@@ -147,6 +165,7 @@ export class AudioDirector {
     loop = false,
     key = null,
     pitch = 1,
+    offset = 0,
   ) {
     const c = this.context,
       config = this.roles[role],
@@ -172,31 +191,58 @@ export class AudioDirector {
       this.stats.dropped++;
       return null;
     }
-    let attenuation = 1,
-      pan = 0;
-    if (spatial) {
-      const dx = x - this.listener.x,
-        dy = y - this.listener.y,
-        dz = z - this.listener.z,
-        d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 >= 6400) return null;
-      const d = Math.sqrt(d2);
-      attenuation = Math.max(0, 1 - Math.max(0, d - 8) / 72);
-      pan = Math.max(-1, Math.min(1, dx / Math.max(8, d)));
-    }
+    const profile = spatial ? profileForRole(role) : null;
+    const spatialResult = spatialAt(
+      profile,
+      this.observation,
+      x,
+      y,
+      z,
+      this.spatialScratch,
+    );
+    const attenuation = spatial ? spatialResult.gain : 1,
+      pan = spatial ? spatialResult.pan : 0;
+    if (spatial && attenuation <= (loop ? SPATIAL.enter - Number.EPSILON : 0))
+      return null;
     const source = c.createBufferSource(),
       gain = c.createGain(),
       panner = c.createStereoPanner();
+    if (role === "fleet_alert" && !this.alarmRemaining) {
+      this.alarmToken++;
+      this.alarmRemaining = 3;
+    }
     source.buffer = buffer;
     source.loop = loop;
-    source.playbackRate.value =
-      pitch * (loop ? 1 : 0.97 + this.random() * 0.06);
-    gain.gain.value = config.gain * strength * attenuation;
+    source.playbackRate.value = pitch;
+    const targetGain = config.gain * strength * attenuation;
+    gain.gain.value = loop ? 0 : targetGain;
+    if (loop)
+      gain.gain.linearRampToValueAtTime(
+        targetGain,
+        c.currentTime + SPATIAL.fadeIn,
+      );
     panner.pan.value = pan;
     source.connect(gain);
     gain.connect(panner);
     panner.connect(this.buses[config.bus] || this.master);
-    const voice = { source, gain, panner, loop, key, role };
+    const voice = {
+      source,
+      gain,
+      panner,
+      loop,
+      key,
+      role,
+      spatial,
+      profile,
+      x,
+      y,
+      z,
+      strength,
+      alarmToken: this.alarmToken,
+      inaudibleSince: null,
+      fadingOut: false,
+      fadeInUntil: loop ? c.currentTime + SPATIAL.fadeIn : 0,
+    };
     this.voices.add(voice);
     this.stats.peakSources = Math.max(this.stats.peakSources, this.voices.size);
     source.onended = () => {
@@ -205,48 +251,103 @@ export class AudioDirector {
       source.disconnect();
       gain.disconnect();
       panner.disconnect();
+      if (
+        role === "fleet_alert" &&
+        voice.alarmToken === this.alarmToken &&
+        this.alarmRemaining > 0
+      ) {
+        this.alarmRemaining--;
+        if (this.alarmRemaining) this.alarmNextAt = c.currentTime + 0.15;
+      }
     };
-    source.start();
+    source.start(
+      0,
+      Math.max(0, Math.min(offset, Math.max(0, buffer.duration - 0.001))),
+    );
     if (key !== null) this.loops.set(key, voice);
     return voice;
   }
-  stop(key) {
+  stop(key, fade = 0.06) {
     const v = this.loops.get(key);
     if (!v) return;
-    this.loops.delete(key);
+    if (v.fadingOut) return;
+    v.fadingOut = true;
     try {
       const now = this.context.currentTime;
       v.gain.gain.cancelScheduledValues(now);
-      v.gain.gain.setTargetAtTime(0, now, 0.015);
-      v.source.stop(now + 0.06);
+      v.gain.gain.setValueAtTime(v.gain.gain.value, now);
+      v.gain.gain.linearRampToValueAtTime(0, now + fade);
+      v.source.stop(now + fade);
     } catch {}
   }
   moveLoop(key, x, y, z, strength = 1, pitch = 1) {
     const v = this.loops.get(key);
     if (!v) return;
-    const dx = x - this.listener.x,
-      dy = y - this.listener.y,
-      dz = z - this.listener.z,
-      d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 >= 6400) {
-      this.stop(key);
-      return;
-    }
-    const distance = Math.sqrt(d2),
-      gain =
-        this.roles[v.role].gain *
-        strength *
-        Math.max(0, 1 - Math.max(0, distance - 8) / 72),
-      now = this.context.currentTime;
-    v.gain.gain.setTargetAtTime(gain, now, 0.05);
-    v.panner.pan.setTargetAtTime(
-      Math.max(-1, Math.min(1, dx / Math.max(8, distance))),
-      now,
-      0.05,
-    );
+    v.x = x;
+    v.y = y;
+    v.z = z;
+    v.strength = strength;
+    const now = this.context.currentTime;
     v.source.playbackRate.setTargetAtTime(pitch, now, 0.05);
   }
+  updateObservation(camera, focus) {
+    if (!camera?.isPerspectiveCamera || !focus) return;
+    const o = this.observation,
+      p = camera.position,
+      m = camera.matrixWorld.elements;
+    o.x = focus.x;
+    o.y = focus.y;
+    o.z = focus.z;
+    o.rx = m[0];
+    o.ry = m[1];
+    o.rz = m[2];
+    o.aspect = camera.aspect || 1;
+    o.halfHeight =
+      Math.hypot(p.x - focus.x, p.y - focus.y, p.z - focus.z) *
+      Math.tan((camera.getEffectiveFOV() * Math.PI) / 360);
+    this.listener.x = o.x;
+    this.listener.y = o.y;
+    this.listener.z = o.z;
+    updateProfiles(o.halfHeight);
+  }
+  updateSpatial(now) {
+    if (now - this.lastSpatial < SPATIAL.interval) return;
+    this.lastSpatial = now;
+    for (const v of this.voices) {
+      if (!v.spatial || v.fadingOut) continue;
+      const s = spatialAt(
+        v.profile,
+        this.observation,
+        v.x,
+        v.y,
+        v.z,
+        this.spatialScratch,
+      );
+      if (v.loop) {
+        if (s.gain <= SPATIAL.exit) {
+          if (v.inaudibleSince === null) v.inaudibleSince = now;
+          else if (now - v.inaudibleSince >= SPATIAL.hold) {
+            this.stop(v.key, SPATIAL.fadeOut);
+            continue;
+          }
+        } else v.inaudibleSince = null;
+      }
+      if (now >= v.fadeInUntil)
+        v.gain.gain.setTargetAtTime(
+          this.roles[v.role].gain * v.strength * s.gain,
+          now,
+          SPATIAL.gainTau,
+        );
+      v.panner.pan.setTargetAtTime(s.pan, now, SPATIAL.panTau);
+    }
+  }
+  cancelAlarm() {
+    this.alarmToken++;
+    this.alarmRemaining = 0;
+    this.alarmNextAt = Infinity;
+  }
   stopAll() {
+    this.cancelAlarm();
     for (const v of this.voices) {
       try {
         v.source.stop();
@@ -259,18 +360,21 @@ export class AudioDirector {
     this.muted = value;
     if (value) this.stopAll();
   }
-  setPaused(value) {
+  setPaused(value, preserveTails = false) {
     if (this.paused === value) return;
     this.paused = value;
     this.count = 0;
-    if (value) this.stopAll();
+    if (value) {
+      this.cancelAlarm();
+      if (preserveTails) {
+        for (const key of [...this.loops.keys()]) this.stop(key);
+      } else this.stopAll();
+    }
   }
-  update(camera, state) {
+  update(camera, state, focus = null, useObservation = true) {
     if (!this.context) return;
-    const p = camera.position;
-    this.listener.x = p.x;
-    this.listener.y = p.y;
-    this.listener.z = p.z;
+    if (useObservation) this.updateObservation(camera, focus);
+    this.updateSpatial(this.context.currentTime);
     if (state.time < this.lastSample) {
       this.stopAll();
       this.rays.clear();
@@ -282,14 +386,51 @@ export class AudioDirector {
       this.lastSample = -Infinity;
       this.lastScene = -Infinity;
     }
-    this.setPaused(state.phase !== "RUNNING" || !!state.simulationPaused);
+    const ended = state.phase !== "RUNNING" && !state.simulationPaused;
+    if (ended && !this.paused) {
+      for (let i = 0; i < this.count; i++) {
+        const q = this.queue[i];
+        this.play(
+          q.role,
+          q.x,
+          q.y,
+          q.z,
+          q.spatial,
+          q.strength,
+          false,
+          null,
+          1,
+          q.offset,
+        );
+      }
+      this.count = 0;
+    }
+    this.setPaused(
+      state.phase !== "RUNNING" || !!state.simulationPaused,
+      ended,
+    );
     if (this.paused || this.muted) {
       this.count = 0;
       return;
     }
+    if (this.alarmRemaining && this.context.currentTime >= this.alarmNextAt) {
+      this.alarmNextAt = Infinity;
+      if (!this.play("fleet_alert", 0, 0, 0, false)) this.cancelAlarm();
+    }
     for (let i = 0; i < this.count; i++) {
       const q = this.queue[i];
-      this.play(q.role, q.x, q.y, q.z, q.spatial, q.strength);
+      this.play(
+        q.role,
+        q.x,
+        q.y,
+        q.z,
+        q.spatial,
+        q.strength,
+        false,
+        null,
+        1,
+        q.offset,
+      );
     }
     this.count = 0;
     if (state.time - this.lastSample < 1 / 15) return;
@@ -301,7 +442,12 @@ export class AudioDirector {
       if (!this.rays.has(key)) {
         this.rays.set(key, { x: r.origin.x, y: r.origin.y, z: r.origin.z });
         this.enqueue("ray_start", r.origin, 70);
-      }
+      } else
+        Object.assign(this.rays.get(key), {
+          x: r.origin.x,
+          y: r.origin.y,
+          z: r.origin.z,
+        });
       if (!this.loops.has(key))
         this.play(
           "ray_loop",
@@ -357,9 +503,12 @@ export class AudioDirector {
           this.stop(k);
           continue;
         }
+        const role =
+          ["engine_core_", "engine_thrust_", "engine_boost_"][i] + e.group;
+        if (this.loops.has(k) && this.loops.get(k).role !== role) this.stop(k);
         if (!this.loops.has(k))
           this.play(
-            ["engine_core", "engine_thrust", "engine_boost"][i],
+            role,
             e.x,
             e.y,
             e.z,
@@ -388,8 +537,12 @@ export class AudioDirector {
       stage,
       level,
       time,
-      volume: Math.min(2, Math.pow(count, 0.35)),
-      pitch: Math.pow(ship.visualScale || 1, -0.7),
+      group: count === 1 ? "single" : count <= 3 ? "cluster" : "dense",
+      volume:
+        0.45 *
+        (count === 1 ? 0.92 : count <= 3 ? 0.96 : 1) *
+        ((ship.shipType || "").startsWith("D") ? 1 : 0.35),
+      pitch: (ship.shipType || "").startsWith("D") ? 0.95 : 1,
     });
   }
   combat(event) {
@@ -419,7 +572,8 @@ export class AudioDirector {
           y: a.impact.y,
           z: a.impact.z,
         });
-        if (item.shieldBroken && !event.destroyedThisTick) this.enqueue("shield_break", a.impact, 75);
+        if (item.shieldBroken && !event.destroyedThisTick)
+          this.enqueue("shield_break", a.impact, 75);
       }
     }
     if (event.destroyedThisTick)
@@ -434,7 +588,8 @@ export class AudioDirector {
   impact(item, pos) {
     const a = item.attack,
       n = Number(a.weaponType?.slice(-2)) || 1;
-    if (item.shieldAbsorbed > 0) this.enqueue("shield_hit_0" + n, pos, 55);
+    if (item.shieldAbsorbed > 0 && !item.shieldBroken)
+      this.enqueue("shield_hit_0" + n, pos, 55);
     if (item.hpDamage > 0) this.enqueue("hull_hit_0" + n, pos, 55);
     if (item.shieldBroken) this.enqueue("shield_break", pos, 75);
   }
@@ -479,13 +634,16 @@ export class AudioDirector {
             kind = "jump_arrive";
           }
           const key = fleet.id + ":" + jump.turnId + ":" + ship.id + ":" + kind;
+          const speed = state.simulationSpeed || 1;
+          const lead = this.roles[kind]?.syncImpactSeconds || 0;
+          const elapsed = (state.time - start) / speed;
           if (
-            state.time >= start &&
-            state.time < start + 0.6 &&
+            elapsed >= -lead &&
+            elapsed < 0.6 / speed &&
             !this.jumpSeen.has(key)
           ) {
             this.jumpSeen.add(key);
-            this.enqueue(kind, point, 85);
+            this.enqueue(kind, point, 85, null, Math.max(0, lead + elapsed));
           }
         }
       for (const ship of fleet.ships) {
@@ -495,10 +653,6 @@ export class AudioDirector {
           ship.jumpState === "CHARGING"
         )
           continue;
-        const dx = ship.position.x - this.listener.x,
-          dy = ship.position.y - this.listener.y,
-          dz = ship.position.z - this.listener.z;
-        if (dx * dx + dy * dy + dz * dz > 144) continue;
         const rig = rigs.get(ship.id);
         if (!rig) continue;
         for (const w of rig.weapons) {

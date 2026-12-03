@@ -1,0 +1,128 @@
+{
+  "group_by_engine_count": {
+    "single": "1",
+    "cluster": "2-3",
+    "dense": "4+"
+  },
+  "group_gain": {
+    "single": 0.92,
+    "cluster": 0.96,
+    "dense": 1.0
+  },
+  "ship_class": {
+    "light_cruiser": {
+      "gain": 0.35,
+      "pitch": 1.0
+    },
+    "destroyer": {
+      "gain": 1.0,
+      "pitch": 0.95
+    }
+  },
+  "global_engine_gain": 0.45,
+  "role_gains": {
+    "engine_core_single": {
+      "file": "engine_core_single.wav",
+      "role_gain": 0.173653,
+      "source": "new density render",
+      "measured_loop_rms_dbfs": -21.79
+    },
+    "engine_core_cluster": {
+      "file": "engine_core_cluster.wav",
+      "role_gain": 0.68509,
+      "source": "approved unchanged",
+      "measured_loop_rms_dbfs": -33.71
+    },
+    "engine_core_dense": {
+      "file": "engine_core_dense.wav",
+      "role_gain": 0.173803,
+      "source": "new density render",
+      "measured_loop_rms_dbfs": -21.8
+    },
+    "engine_thrust_single": {
+      "file": "engine_thrust_single.wav",
+      "role_gain": 0.157264,
+      "source": "new density render",
+      "measured_loop_rms_dbfs": -19.93
+    },
+    "engine_thrust_cluster": {
+      "file": "engine_thrust_cluster.wav",
+      "role_gain": 0.55177,
+      "source": "approved unchanged",
+      "measured_loop_rms_dbfs": -30.84
+    },
+    "engine_thrust_dense": {
+      "file": "engine_thrust_dense.wav",
+      "role_gain": 0.156869,
+      "source": "new density render",
+      "measured_loop_rms_dbfs": -19.91
+    },
+    "engine_boost_single": {
+      "file": "engine_boost_single.wav",
+      "role_gain": 0.174722,
+      "source": "new density render",
+      "measured_loop_rms_dbfs": -18.85
+    },
+    "engine_boost_cluster": {
+      "file": "engine_boost_cluster.wav",
+      "role_gain": 0.86416,
+      "source": "approved unchanged",
+      "measured_loop_rms_dbfs": -32.73
+    },
+    "engine_boost_dense": {
+      "file": "engine_boost_dense.wav",
+      "role_gain": 0.175237,
+      "source": "new density render",
+      "measured_loop_rms_dbfs": -18.87
+    }
+  },
+  "stage_weights": {
+    "core": [
+      0.55,
+      0.2,
+      0
+    ],
+    "thrust": [
+      0.75,
+      0.65,
+      0.15
+    ],
+    "boost": [
+      1,
+      1,
+      0.75
+    ]
+  },
+  "comparison_master_gain": 1.0,
+  "comparison_bus_gain": 1.0,
+  "application": "final gain = role_gain * stage_weight * group_gain * ship_class.gain * global_engine_gain; pitch = ship_class.pitch; do not apply legacy count**0.35 or legacy visualScale pitch as well",
+  "warning": "The prior development gains assumed unity buses. Current runtime engine bus is 0.35 and per-ship pitch/count factors differ; integration requires reconciliation. Relative perceived loudness and phase-dependent overlaps require listening.",
+  "comparison_order": {
+    "compare_output": [
+      "core",
+      "thrust",
+      "boost"
+    ],
+    "compare_density": [
+      "single",
+      "cluster",
+      "dense"
+    ],
+    "compare_ship_class": [
+      "light_cruiser cluster boost",
+      "destroyer cluster boost"
+    ],
+    "compare_extremes": [
+      "light_cruiser dense boost",
+      "destroyer single boost"
+    ],
+    "compare_battle_hierarchy": [
+      "explosion_destroyer",
+      "bolt_04",
+      "shield_break",
+      "ray_loop",
+      "hull_hit_01",
+      "destroyer dense boost"
+    ]
+  }
+}

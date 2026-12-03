@@ -1,0 +1,29 @@
+{
+  "schema":"sound-effects/1",
+  "title":"Fleet Doctrine arrival impact and silence",
+  "seed":20261214,
+  "variants":1,
+  "channels":1,
+  "notes":"Audition starts 0.51 seconds before visual appearance: low approach, 0.08 seconds of silence, distinct impact, then stabilization. References are user-provided CC0 or approved derivatives. No instruments.",
+  "level":{"mode":"match","ceiling_dbtp":-3,"limit_db":3,"target_lufs":-18},
+  "sounds":[{
+    "id":"jump_arrive","category":"scifi",
+    "notes":"Approach 0–0.43; silence 0.43–0.51; arrival impact starts at 0.51; residual tail follows.",
+    "layers":[
+      {"source":{"type":"sample","library":"arrival-impact","file":"low_approach"},"start":0,"length":0.43,"gain_db":-11,
+       "filter":{"type":"lowpass","cutoff":[[0,650],[0.3,1350],[0.43,1500]],"q":0.7},
+       "env":[[0,0],[0.04,0.35],[0.25,0.7],[0.38,1],[0.43,0]]},
+      {"source":{"type":"sample","library":"arrival-impact","file":"boost_approach"},"start":0,"length":0.43,"gain_db":-15,
+       "filter":{"type":"lowpass","cutoff":650,"q":0.7},"env":[[0,0],[0.05,0.2],[0.32,0.7],[0.39,1],[0.43,0]]},
+      {"source":{"type":"sample","library":"arrival-impact","file":"departure","offset":0.475},"start":0.51,"length":0.38,"gain_db":0,
+       "filter":{"type":"lowpass","cutoff":5500,"q":0.7},"env":[[0,0],[0.003,1],[0.08,0.9],[0.2,0.45],[0.38,0]]},
+      {"source":{"type":"sample","library":"arrival-impact","file":"departure","offset":0.475},"start":0.51,"length":0.55,"gain_db":-5,
+       "filter":{"type":"lowpass","cutoff":800,"q":0.7},"env":[[0,0],[0.005,1],[0.14,0.75],[0.35,0.32],[0.55,0]]},
+      {"source":{"type":"sample","library":"arrival-impact","file":"boost_settle"},"start":0.53,"length":1.65,"gain_db":-9,
+       "filter":{"type":"lowpass","cutoff":[[0,1050],[0.5,800],[1.65,450]],"q":0.7},"env":[[0,0],[0.035,0.85],[0.18,0.7],[0.65,0.32],[1.65,0]]},
+      {"source":{"type":"sample","library":"arrival-impact","file":"explosion_tail","offset":1.15},"start":0.66,"length":1.5,"gain_db":-22,
+       "filter":{"type":"lowpass","cutoff":650,"q":0.7},"env":[[0,0],[0.2,0.65],[0.7,0.3],[1.5,0]]}
+    ],
+    "chain":{"eq":{"low_cut_hz":32,"high_cut_hz":10000},"saturation":{"drive":0.08,"mix":0.2}}
+  }]
+}

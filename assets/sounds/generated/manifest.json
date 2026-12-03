@@ -1,9 +1,9 @@
 {
   "bolt_01": {
     "files": [
-      "generated/bolt_01.wav"
+      "production/bolt_01.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.70128,
     "ui": false,
     "bus": "combat",
     "mode": "oneshot",
@@ -12,9 +12,9 @@
   },
   "bolt_02": {
     "files": [
-      "generated/bolt_02.wav"
+      "production/bolt_02.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.53615,
     "ui": false,
     "bus": "combat",
     "mode": "oneshot",
@@ -23,9 +23,9 @@
   },
   "bolt_03": {
     "files": [
-      "generated/bolt_03.wav"
+      "production/bolt_03.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.48321,
     "ui": false,
     "bus": "combat",
     "mode": "oneshot",
@@ -34,9 +34,9 @@
   },
   "bolt_04": {
     "files": [
-      "generated/bolt_04.wav"
+      "production/bolt_04.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.59591,
     "ui": false,
     "bus": "combat",
     "mode": "oneshot",
@@ -45,9 +45,9 @@
   },
   "shield_hit_01": {
     "files": [
-      "generated/shield_hit_01.wav"
+      "production/shield_hit_01.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.25814,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -56,9 +56,9 @@
   },
   "shield_hit_02": {
     "files": [
-      "generated/shield_hit_02.wav"
+      "production/shield_hit_02.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.29064,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -67,9 +67,9 @@
   },
   "shield_hit_03": {
     "files": [
-      "generated/shield_hit_03.wav"
+      "production/shield_hit_03.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.36754,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -78,9 +78,9 @@
   },
   "shield_hit_04": {
     "files": [
-      "generated/shield_hit_04.wav"
+      "production/shield_hit_04.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.46466,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -89,9 +89,9 @@
   },
   "hull_hit_01": {
     "files": [
-      "generated/hull_hit_01.wav"
+      "production/hull_hit_01.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.31368,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -100,9 +100,9 @@
   },
   "hull_hit_02": {
     "files": [
-      "generated/hull_hit_02.wav"
+      "production/hull_hit_02.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.35274,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -111,9 +111,9 @@
   },
   "hull_hit_03": {
     "files": [
-      "generated/hull_hit_03.wav"
+      "production/hull_hit_03.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.43572,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -122,9 +122,9 @@
   },
   "hull_hit_04": {
     "files": [
-      "generated/hull_hit_04.wav"
+      "production/hull_hit_04.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.94114,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -133,9 +133,9 @@
   },
   "shield_break": {
     "files": [
-      "generated/shield_break.wav"
+      "production/shield_break.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.59006,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -144,9 +144,9 @@
   },
   "explosion_light": {
     "files": [
-      "generated/explosion_light.wav"
+      "production/explosion_light.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.85207,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -155,20 +155,21 @@
   },
   "explosion_destroyer": {
     "files": [
-      "generated/explosion_destroyer.wav"
+      "production/explosion_destroyer.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.74835,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
     "priority": 90,
-    "seed": 20875
+    "seed": 20875,
+    "syncImpactSeconds": 0.1
   },
   "ray_start": {
     "files": [
-      "generated/ray_start.wav"
+      "production/ray_start.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.49788,
     "ui": false,
     "bus": "combat",
     "mode": "oneshot",
@@ -177,9 +178,9 @@
   },
   "ray_end": {
     "files": [
-      "generated/ray_end.wav"
+      "production/ray_end.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.46622,
     "ui": false,
     "bus": "combat",
     "mode": "oneshot",
@@ -188,9 +189,9 @@
   },
   "ray_loop": {
     "files": [
-      "generated/ray_loop.wav"
+      "production/ray_loop.wav"
     ],
-    "gain": 0.15,
+    "gain": 0.27172,
     "ui": false,
     "bus": "combat",
     "mode": "loop",
@@ -199,9 +200,9 @@
   },
   "ray_shield_contact": {
     "files": [
-      "generated/ray_shield_contact.wav"
+      "production/ray_shield_contact.wav"
     ],
-    "gain": 0.15,
+    "gain": 0.80024,
     "ui": false,
     "bus": "combat",
     "mode": "loop",
@@ -210,75 +211,44 @@
   },
   "ray_hull_contact": {
     "files": [
-      "generated/ray_hull_contact.wav"
+      "production/ray_hull_contact.wav"
     ],
-    "gain": 0.15,
+    "gain": 0.65345,
     "ui": false,
     "bus": "combat",
     "mode": "loop",
     "priority": 65,
     "seed": 14486
   },
-  "engine_core": {
-    "files": [
-      "generated/engine_core.wav"
-    ],
-    "gain": 0.12,
-    "ui": false,
-    "bus": "engine",
-    "mode": "loop",
-    "priority": 20,
-    "seed": 6913
-  },
-  "engine_thrust": {
-    "files": [
-      "generated/engine_thrust.wav"
-    ],
-    "gain": 0.12,
-    "ui": false,
-    "bus": "engine",
-    "mode": "loop",
-    "priority": 20,
-    "seed": 10050
-  },
-  "engine_boost": {
-    "files": [
-      "generated/engine_boost.wav"
-    ],
-    "gain": 0.12,
-    "ui": false,
-    "bus": "engine",
-    "mode": "loop",
-    "priority": 20,
-    "seed": 8421
-  },
   "jump_depart": {
     "files": [
-      "generated/jump_depart.wav"
+      "production/jump_depart.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.53875,
     "ui": false,
     "bus": "jump",
     "mode": "oneshot",
     "priority": 85,
-    "seed": 7082
+    "seed": 7082,
+    "syncImpactSeconds": 0.49
   },
   "jump_arrive": {
     "files": [
-      "generated/jump_arrive.wav"
+      "production/jump_arrive.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.69397,
     "ui": false,
     "bus": "jump",
     "mode": "oneshot",
     "priority": 85,
-    "seed": 7118
+    "seed": 7118,
+    "syncImpactSeconds": 0
   },
   "fleet_alert": {
     "files": [
-      "generated/fleet_alert.wav"
+      "production/fleet_alert.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.17953,
     "ui": true,
     "bus": "alert",
     "mode": "oneshot",
@@ -287,9 +257,9 @@
   },
   "mechanical_yaw_01": {
     "files": [
-      "generated/mechanical_yaw_01.wav"
+      "production/mechanical_yaw_01.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.42973,
     "ui": false,
     "bus": "mechanical",
     "mode": "oneshot",
@@ -298,9 +268,9 @@
   },
   "mechanical_yaw_02": {
     "files": [
-      "generated/mechanical_yaw_02.wav"
+      "production/mechanical_yaw_02.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.43404,
     "ui": false,
     "bus": "mechanical",
     "mode": "oneshot",
@@ -309,9 +279,9 @@
   },
   "mechanical_yaw_03": {
     "files": [
-      "generated/mechanical_yaw_03.wav"
+      "production/mechanical_yaw_03.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.43706,
     "ui": false,
     "bus": "mechanical",
     "mode": "oneshot",
@@ -320,9 +290,9 @@
   },
   "mechanical_yaw_04": {
     "files": [
-      "generated/mechanical_yaw_04.wav"
+      "production/mechanical_yaw_04.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.41259,
     "ui": false,
     "bus": "mechanical",
     "mode": "oneshot",
@@ -331,9 +301,9 @@
   },
   "mechanical_pitch_01": {
     "files": [
-      "generated/mechanical_pitch_01.wav"
+      "production/mechanical_pitch_01.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.45678,
     "ui": false,
     "bus": "mechanical",
     "mode": "oneshot",
@@ -342,9 +312,9 @@
   },
   "mechanical_pitch_02": {
     "files": [
-      "generated/mechanical_pitch_02.wav"
+      "production/mechanical_pitch_02.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.45693,
     "ui": false,
     "bus": "mechanical",
     "mode": "oneshot",
@@ -353,9 +323,9 @@
   },
   "mechanical_pitch_03": {
     "files": [
-      "generated/mechanical_pitch_03.wav"
+      "production/mechanical_pitch_03.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.45146,
     "ui": false,
     "bus": "mechanical",
     "mode": "oneshot",
@@ -364,13 +334,103 @@
   },
   "mechanical_pitch_04": {
     "files": [
-      "generated/mechanical_pitch_04.wav"
+      "production/mechanical_pitch_04.wav"
     ],
-    "gain": 0.3,
+    "gain": 0.44323,
     "ui": false,
     "bus": "mechanical",
     "mode": "oneshot",
     "priority": 10,
     "seed": 17643
+  },
+  "engine_core_single": {
+    "files": [
+      "production/engine_core_single.wav"
+    ],
+    "gain": 0.173653,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20
+  },
+  "engine_core_cluster": {
+    "files": [
+      "production/engine_core_cluster.wav"
+    ],
+    "gain": 0.68509,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20
+  },
+  "engine_core_dense": {
+    "files": [
+      "production/engine_core_dense.wav"
+    ],
+    "gain": 0.173803,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20
+  },
+  "engine_thrust_single": {
+    "files": [
+      "production/engine_thrust_single.wav"
+    ],
+    "gain": 0.157264,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20
+  },
+  "engine_thrust_cluster": {
+    "files": [
+      "production/engine_thrust_cluster.wav"
+    ],
+    "gain": 0.55177,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20
+  },
+  "engine_thrust_dense": {
+    "files": [
+      "production/engine_thrust_dense.wav"
+    ],
+    "gain": 0.156869,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20
+  },
+  "engine_boost_single": {
+    "files": [
+      "production/engine_boost_single.wav"
+    ],
+    "gain": 0.174722,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20
+  },
+  "engine_boost_cluster": {
+    "files": [
+      "production/engine_boost_cluster.wav"
+    ],
+    "gain": 0.86416,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20
+  },
+  "engine_boost_dense": {
+    "files": [
+      "production/engine_boost_dense.wav"
+    ],
+    "gain": 0.175237,
+    "ui": false,
+    "bus": "engine",
+    "mode": "loop",
+    "priority": 20
   }
 }

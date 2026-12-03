@@ -1,0 +1,56 @@
+{
+  "compare_bolt": [
+    "bolt_01",
+    "bolt_02",
+    "bolt_03",
+    "bolt_04"
+  ],
+  "compare_hull": [
+    "hull_hit_01",
+    "hull_hit_02",
+    "hull_hit_03",
+    "hull_hit_04"
+  ],
+  "compare_shield": [
+    "shield_hit_01",
+    "shield_hit_02",
+    "shield_hit_03",
+    "shield_hit_04"
+  ],
+  "compare_hierarchy": [
+    "explosion_destroyer",
+    "jump_arrive",
+    "jump_depart",
+    "explosion_light",
+    "bolt_04",
+    "shield_break",
+    "bolt_03",
+    "ray_start",
+    "hull_hit_04",
+    "fleet_alert",
+    "bolt_02",
+    "shield_hit_04",
+    "hull_hit_03",
+    "ray_loop",
+    "shield_hit_03",
+    "bolt_01",
+    "ray_end",
+    "hull_hit_02",
+    "shield_hit_02",
+    "hull_hit_01",
+    "shield_hit_01",
+    "ray_shield_contact",
+    "ray_hull_contact",
+    "engine_boost",
+    "engine_thrust",
+    "engine_core",
+    "mechanical_yaw_01",
+    "mechanical_yaw_02",
+    "mechanical_yaw_03",
+    "mechanical_yaw_04",
+    "mechanical_pitch_01",
+    "mechanical_pitch_02",
+    "mechanical_pitch_03",
+    "mechanical_pitch_04"
+  ]
+}

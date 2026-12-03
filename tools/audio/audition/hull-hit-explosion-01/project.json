@@ -1,0 +1,28 @@
+{
+  "schema":"sound-effects/1",
+  "title":"Fleet Doctrine local hull explosion",
+  "seed":20261211,
+  "variants":1,
+  "channels":1,
+  "notes":"Short local explosion from two user-provided CC0 explosion recordings; related to the destroyer explosion. No instruments or external downloads.",
+  "level":{"mode":"match","ceiling_dbtp":-3,"limit_db":2,"target_lufs":-18},
+  "sounds":[{
+    "id":"hull_hit_01","category":"impact",
+    "notes":"Immediate blast, expanding body at about 0.07 s, rapid decay; source excerpts are preserved in render.py.",
+    "layers":[
+      {"source":{"type":"sample","library":"hull-explosion","file":"destroyer_body","time_stretch":{"factor":0.35,"method":"phase-locked","keep_attack_ms":10}},
+       "start":0,"length":0.40,"gain_db":-2,
+       "filter":{"type":"lowpass","cutoff":7000,"q":0.7},
+       "env":[[0,0],[0.003,1],[0.07,0.95],[0.14,0.5],[0.25,0.18],[0.4,0]]},
+      {"source":{"type":"sample","library":"hull-explosion","file":"local_blast","time_stretch":{"factor":0.65,"method":"phase-locked","keep_attack_ms":10}},
+       "start":0,"length":0.38,"gain_db":-6,
+       "filter":{"type":"lowpass","cutoff":9000,"q":0.7},
+       "env":[[0,0],[0.003,1],[0.07,0.8],[0.14,0.4],[0.26,0.12],[0.38,0]]},
+      {"source":{"type":"sample","library":"hull-explosion","file":"destroyer_body","time_stretch":{"factor":0.35,"method":"phase-locked","keep_attack_ms":10}},
+       "start":0,"length":0.35,"gain_db":-12,
+       "filter":{"type":"lowpass","cutoff":650,"q":0.7},
+       "env":[[0,0],[0.006,1],[0.07,0.85],[0.14,0.4],[0.35,0]]}
+    ],
+    "chain":{"eq":{"low_cut_hz":65,"high_cut_hz":11000},"saturation":{"drive":0.1,"mix":0.22},"room":{"size":0.6,"decay":0.2,"mix":0.025},"fade":{"out":0.02}}
+  }]
+}

@@ -1,0 +1,33 @@
+{
+  "schema":"sound-effects/1",
+  "title":"Fleet Doctrine explosion body and tail",
+  "seed":20261212,
+  "variants":1,
+  "channels":1,
+  "notes":"Two related explosions from the user's CC0 source recordings. Recorded blast and decays form the body; space processing is restrained. No musical instruments or external downloads.",
+  "level":{"mode":"match","ceiling_dbtp":-3,"limit_db":3,"target_lufs":-18},
+  "sounds":[
+    {"id":"hull_hit_01","category":"impact","trim_db":-8,
+     "notes":"Local blast: original 490266 peak about 0.07 s after onset, 487064 second blast layered beneath; low-level source tail beyond the 0.14 s visual.",
+     "layers":[
+       {"source":{"type":"sample","library":"blast-materials","file":"hull_destroyer_source"},"start":0,"length":1.20,"gain_db":-3,
+        "env":[[0,0],[0.004,1],[0.07,1],[0.14,0.78],[0.35,0.42],[0.7,0.17],[1.2,0]]},
+       {"source":{"type":"sample","library":"blast-materials","file":"hull_impact_source"},"start":0,"length":0.85,"gain_db":-8,
+        "filter":{"type":"lowpass","cutoff":7500,"q":0.7},
+        "env":[[0,0],[0.004,1],[0.07,0.9],[0.14,0.6],[0.4,0.18],[0.85,0]]},
+       {"source":{"type":"sample","library":"blast-materials","file":"hull_destroyer_source"},"start":0,"length":1.1,"gain_db":-14,
+        "filter":{"type":"lowpass","cutoff":700,"q":0.7},"env":[[0,0],[0.01,1],[0.14,0.7],[0.5,0.22],[1.1,0]]}
+     ],"chain":{"eq":{"low_cut_hz":65,"high_cut_hz":11000},"saturation":{"drive":0.09,"mix":0.2},"room":{"size":1.25,"decay":0.55,"mix":0.035}}},
+    {"id":"explosion_destroyer","category":"scifi","trim_db":0,
+     "notes":"Existing accepted explosion body starts with its leading impact at visual onset; adds the original fading blast texture and a restrained irregular secondary tail.",
+     "layers":[
+       {"source":{"type":"sample","library":"blast-materials","file":"prior_destroyer"},"start":0,"length":2.55,"gain_db":-2,
+        "env":[[0,0],[0.003,1],[1.8,1],[2.2,0.65],[2.55,0]]},
+       {"source":{"type":"sample","library":"blast-materials","file":"destroyer_tail"},"start":1.48,"length":2.65,"gain_db":-9,
+        "filter":{"type":"lowpass","cutoff":[[0,4200],[1,2200],[2.65,700]],"q":0.7},
+        "env":[[0,0],[0.2,0.8],[0.55,0.7],[1.5,0.33],[2.65,0]]},
+       {"source":{"type":"sample","library":"blast-materials","file":"hull_impact_source"},"start":0.82,"length":0.75,"gain_db":-22,
+        "filter":{"type":"lowpass","cutoff":2500,"q":0.7},"env":[[0,0],[0.05,0.65],[0.2,0.55],[0.75,0]]}
+     ],"chain":{"eq":{"low_cut_hz":30,"high_cut_hz":11500},"saturation":{"drive":0.08,"mix":0.2},"room":{"size":1.5,"decay":0.8,"mix":0.04}}}
+  ]
+}

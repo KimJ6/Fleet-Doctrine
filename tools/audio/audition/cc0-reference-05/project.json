@@ -1,0 +1,42 @@
+{
+  "schema": "sound-effects/1",
+  "title": "Fleet Doctrine five CC0 references",
+  "seed": 20261207,
+  "variants": 1,
+  "channels": 1,
+  "notes": "User-supplied CC0 sources only; no instrument sounds, no external downloads. BOLT04 remains unchanged.",
+  "level": {"mode":"match", "ceiling_dbtp":-3, "limit_db":3, "target_lufs":-18},
+  "sounds": [
+    {"id":"bolt_01", "category":"scifi", "trim_db":-9,
+      "notes":"Rapid auxiliary shot; source 805193; 0.2 s weapon interval.",
+      "layers":[
+        {"source":{"type":"sample","library":"fleet-cc0","file":"805193__mrspivey__laser-gun-01","offset":0.055},"start":0,"length":0.19,"gain_db":-3,"env":[[0,0],[0.002,1],[0.07,0.85],[0.13,0.38],[0.19,0]]},
+        {"source":{"type":"sample","library":"fleet-cc0","file":"805193__mrspivey__laser-gun-01","offset":0.08},"start":0,"length":0.16,"gain_db":-12,"filter":{"type":"lowpass","cutoff":850,"q":0.7},"env":[[0,0],[0.003,1],[0.08,0.5],[0.16,0]]}
+      ],"chain":{"eq":{"low_cut_hz":100,"high_cut_hz":10000},"saturation":{"drive":0.1,"mix":0.2}}},
+    {"id":"explosion_destroyer", "category":"scifi", "trim_db":0,
+      "notes":"One destroyer destruction event, source 490266, with its original evolving blast body and tail.",
+      "layers":[
+        {"source":{"type":"sample","library":"fleet-cc0","file":"490266__anomaex__sci-fi_explosion_2","offset":0.18},"start":0,"length":2.8,"gain_db":-2,"env":[[0,0],[0.003,1],[0.7,0.85],[1.5,0.55],[2.8,0]]},
+        {"source":{"type":"sample","library":"fleet-cc0","file":"490266__anomaex__sci-fi_explosion_2","offset":0.18},"start":0,"length":2.8,"gain_db":-10,"filter":{"type":"lowpass","cutoff":600,"q":0.7},"env":[[0,0],[0.012,1],[0.85,0.8],[1.8,0.35],[2.8,0]]}
+      ],"chain":{"eq":{"low_cut_hz":30,"high_cut_hz":11500},"saturation":{"drive":0.12,"mix":0.3},"room":{"size":1.1,"decay":0.6,"mix":0.04}}},
+    {"id":"hull_hit_01", "category":"impact", "trim_db":-10,
+      "notes":"Localized light hull impact, source 242859; short enough for frequent shots.",
+      "layers":[
+        {"source":{"type":"sample","library":"fleet-cc0","file":"242859__severaltimes__bit-cannon","offset":0.015},"start":0,"length":0.20,"gain_db":-3,"filter":{"type":"lowpass","cutoff":4300,"q":0.65},"env":[[0,0],[0.002,1],[0.07,0.7],[0.14,0.3],[0.2,0]]},
+        {"source":{"type":"sample","library":"fleet-cc0","file":"242859__severaltimes__bit-cannon","offset":0.02},"start":0,"length":0.16,"gain_db":-12,"filter":{"type":"lowpass","cutoff":600,"q":0.7},"env":[[0,0],[0.003,1],[0.09,0.4],[0.16,0]]}
+      ],"chain":{"eq":{"low_cut_hz":90,"high_cut_hz":8500},"saturation":{"drive":0.12,"mix":0.25},"fade":{"out":0.025}}},
+    {"id":"jump_depart", "category":"scifi", "trim_db":-2,
+      "notes":"Warp source cropped from 13.85 s: acceleration peaks near the ship's 0.6 s disappearance, with short residual energy.",
+      "layers":[
+        {"source":{"type":"sample","library":"fleet-cc0","file":"warp_depart_excerpt"},"start":0,"length":1.35,"gain_db":-3,"env":[[0,0],[0.015,0.7],[0.35,0.9],[0.58,1],[0.85,0.65],[1.35,0]]},
+        {"source":{"type":"sample","library":"fleet-cc0","file":"warp_depart_excerpt"},"start":0,"length":1.3,"gain_db":-11,"filter":{"type":"lowpass","cutoff":700,"q":0.7},"env":[[0,0],[0.03,0.7],[0.5,1],[0.9,0.5],[1.3,0]]}
+      ],"chain":{"eq":{"low_cut_hz":35,"high_cut_hz":11000},"saturation":{"drive":0.1,"mix":0.2}}},
+    {"id":"engine_boost", "category":"ambience", "use":"loop", "loop":{"seconds":4}, "trim_db":-17,
+      "notes":"Two overlapping fragments from the post-onset blast texture, repeated as a 4-second propulsion bed; no explosion onset.",
+      "layers":[
+        {"source":{"type":"sample","library":"fleet-cc0","file":"490266__anomaex__sci-fi_explosion_2","offset":0.75},"start":0,"length":3,"gain_db":-5,"filter":{"type":"lowpass","cutoff":1350,"q":0.7},"env":[[0,0],[0.7,1],[2,1],[3,0]]},
+        {"source":{"type":"sample","library":"fleet-cc0","file":"490266__anomaex__sci-fi_explosion_2","offset":0.9},"start":2,"length":3,"gain_db":-5,"filter":{"type":"lowpass","cutoff":1350,"q":0.7},"env":[[0,0],[0.7,1],[2,1],[3,0]]},
+        {"source":{"type":"noise","color":"brown"},"start":0,"length":4,"gain_db":-25,"filter":{"type":"lowpass","cutoff":350,"q":0.7},"tremolo":{"rate_hz":7.5,"depth":0.35}}
+      ],"chain":{"eq":{"low_cut_hz":40,"high_cut_hz":4500},"saturation":{"drive":0.12,"mix":0.2}}}
+  ]
+}

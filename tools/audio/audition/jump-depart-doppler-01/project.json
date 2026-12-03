@@ -1,0 +1,27 @@
+{
+  "schema":"sound-effects/1",
+  "title":"Fleet Doctrine heavy hyperspace departure",
+  "seed":20261209,
+  "variants":1,
+  "channels":1,
+  "notes":"Preserves existing build-up; user-provided CC0 warp source and existing Engine Boost feed a time-varying varispeed departure. No instruments or external downloads.",
+  "level":{"mode":"match","ceiling_dbtp":-3,"limit_db":3,"target_lufs":-18},
+  "sounds":[{
+    "id":"jump_depart", "category":"scifi",
+    "notes":"Original swell retained until 0.35 s, crossfading into descending motor and warp textures around 0.4–0.6 s.",
+    "layers":[
+      {"source":{"type":"sample","library":"jump-materials","file":"prior_jump"},"start":0,"length":0.55,"gain_db":-2,
+       "env":[[0,0],[0.005,1],[0.35,1],[0.45,0.65],[0.55,0]]},
+      {"source":{"type":"sample","library":"jump-materials","file":"warp_recede"},"start":0.38,"length":1.35,"gain_db":-6,
+       "filter":{"type":"lowpass","cutoff":[[0,3600],[0.2,2200],[0.7,850],[1.35,420]],"q":0.7},
+       "env":[[0,0],[0.07,0.65],[0.20,1],[0.40,0.5],[0.85,0.17],[1.35,0]]},
+      {"source":{"type":"sample","library":"jump-materials","file":"boost_recede"},"start":0.34,"length":1.5,"gain_db":-3,
+       "filter":{"type":"lowpass","cutoff":[[0,1400],[0.26,1000],[0.8,500],[1.5,240]],"q":0.7},
+       "env":[[0,0],[0.1,0.4],[0.26,1],[0.55,0.53],[1,0.15],[1.5,0]]},
+      {"source":{"type":"sample","library":"jump-materials","file":"boost_recede"},"start":0.38,"length":1.45,"gain_db":-12,
+       "filter":{"type":"lowpass","cutoff":350,"q":0.7},
+       "env":[[0,0],[0.22,1],[0.55,0.62],[1,0.2],[1.45,0]]}
+    ],
+    "chain":{"eq":{"low_cut_hz":32,"high_cut_hz":10500},"saturation":{"drive":0.1,"mix":0.2},"room":{"size":1.1,"decay":0.6,"mix":0.05}}
+  }]
+}

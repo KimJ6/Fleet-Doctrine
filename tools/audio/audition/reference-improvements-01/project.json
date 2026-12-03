@@ -1,0 +1,636 @@
+{
+  "schema": "sound-effects/1",
+  "title": "Fleet Doctrine reference improvements",
+  "seed": 20261208,
+  "variants": 1,
+  "channels": 1,
+  "level": {
+    "mode": "match",
+    "ceiling_dbtp": -3,
+    "limit_db": 3,
+    "target_lufs": -18
+  },
+  "sounds": [
+    {
+      "id": "hull_hit_01",
+      "category": "impact",
+      "trim_db": -10,
+      "notes": "Short local blast taken from destroyer source after the initial shock.",
+      "layers": [
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "490266__anomaex__sci-fi_explosion_2",
+            "offset": 0.42
+          },
+          "start": 0,
+          "length": 0.19,
+          "gain_db": -3,
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 5200,
+            "q": 0.7
+          },
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.002,
+              1
+            ],
+            [
+              0.07,
+              0.65
+            ],
+            [
+              0.14,
+              0.2
+            ],
+            [
+              0.19,
+              0
+            ]
+          ]
+        },
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "490266__anomaex__sci-fi_explosion_2",
+            "offset": 0.42
+          },
+          "start": 0,
+          "length": 0.17,
+          "gain_db": -11,
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 900,
+            "q": 0.7
+          },
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.004,
+              1
+            ],
+            [
+              0.08,
+              0.5
+            ],
+            [
+              0.17,
+              0
+            ]
+          ]
+        }
+      ],
+      "chain": {
+        "eq": {
+          "low_cut_hz": 90,
+          "high_cut_hz": 8500
+        },
+        "fade": {
+          "out": 0.025
+        }
+      }
+    },
+    {
+      "id": "explosion_destroyer",
+      "category": "scifi",
+      "trim_db": 0,
+      "notes": "0.10 s leading impact; visualize at +0.10 s, then expansion for 0.12 s and decay.",
+      "layers": [
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "490266__anomaex__sci-fi_explosion_2",
+            "offset": 0.18
+          },
+          "start": 0,
+          "length": 0.105,
+          "gain_db": -8,
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 7000,
+            "q": 0.7
+          },
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.003,
+              1
+            ],
+            [
+              0.055,
+              0.55
+            ],
+            [
+              0.105,
+              0
+            ]
+          ]
+        },
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "490266__anomaex__sci-fi_explosion_2",
+            "offset": 0.28
+          },
+          "start": 0.1,
+          "length": 2.35,
+          "gain_db": -2,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.04,
+              0.75
+            ],
+            [
+              0.12,
+              1
+            ],
+            [
+              0.35,
+              0.82
+            ],
+            [
+              0.75,
+              0.48
+            ],
+            [
+              1.6,
+              0.18
+            ],
+            [
+              2.35,
+              0
+            ]
+          ]
+        },
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "490266__anomaex__sci-fi_explosion_2",
+            "offset": 0.28
+          },
+          "start": 0.1,
+          "length": 2.3,
+          "gain_db": -10,
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 600,
+            "q": 0.7
+          },
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.08,
+              0.7
+            ],
+            [
+              0.12,
+              1
+            ],
+            [
+              0.75,
+              0.5
+            ],
+            [
+              1.6,
+              0.2
+            ],
+            [
+              2.3,
+              0
+            ]
+          ]
+        }
+      ],
+      "chain": {
+        "eq": {
+          "low_cut_hz": 30,
+          "high_cut_hz": 11000
+        },
+        "saturation": {
+          "drive": 0.12,
+          "mix": 0.3
+        },
+        "room": {
+          "size": 1.1,
+          "decay": 0.5,
+          "mix": 0.04
+        }
+      }
+    },
+    {
+      "id": "engine_boost",
+      "category": "ambience",
+      "use": "loop",
+      "loop": {
+        "seconds": 4
+      },
+      "trim_db": -17,
+      "notes": "Prior boost preserved in the mix, supported by the same engine reference used in departure.",
+      "layers": [
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "prior_engine",
+            "offset": 0
+          },
+          "start": 0,
+          "length": 3,
+          "gain_db": -5,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.6,
+              1
+            ],
+            [
+              2,
+              1
+            ],
+            [
+              3,
+              0
+            ]
+          ]
+        },
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "prior_engine",
+            "offset": 1
+          },
+          "start": 2,
+          "length": 3,
+          "gain_db": -5,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.6,
+              1
+            ],
+            [
+              2,
+              1
+            ],
+            [
+              3,
+              0
+            ]
+          ]
+        },
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "engine_reference",
+            "offset": 0
+          },
+          "start": 0,
+          "length": 3,
+          "gain_db": -8,
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1100,
+            "q": 0.7
+          },
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.6,
+              1
+            ],
+            [
+              2,
+              1
+            ],
+            [
+              3,
+              0
+            ]
+          ]
+        },
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "engine_reference",
+            "offset": 2
+          },
+          "start": 2,
+          "length": 3,
+          "gain_db": -8,
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1100,
+            "q": 0.7
+          },
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.6,
+              1
+            ],
+            [
+              2,
+              1
+            ],
+            [
+              3,
+              0
+            ]
+          ]
+        }
+      ],
+      "chain": {
+        "eq": {
+          "low_cut_hz": 40,
+          "high_cut_hz": 4500
+        },
+        "saturation": {
+          "drive": 0.1,
+          "mix": 0.2
+        }
+      }
+    },
+    {
+      "id": "jump_depart",
+      "category": "scifi",
+      "trim_db": -2,
+      "notes": "Prior departure with a rising layer from the boost motor; event at 0, disappearance at 0.6 seconds.",
+      "layers": [
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "prior_jump",
+            "offset": 0
+          },
+          "start": 0,
+          "length": 1.45,
+          "gain_db": -2,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.008,
+              1
+            ],
+            [
+              0.9,
+              1
+            ],
+            [
+              1.45,
+              0
+            ]
+          ]
+        },
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "engine_reference",
+            "offset": 0.3
+          },
+          "start": 0,
+          "length": 1.1,
+          "gain_db": -11,
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 1000,
+            "q": 0.7
+          },
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.08,
+              0.2
+            ],
+            [
+              0.32,
+              0.55
+            ],
+            [
+              0.55,
+              1
+            ],
+            [
+              0.7,
+              0.5
+            ],
+            [
+              1.1,
+              0
+            ]
+          ]
+        }
+      ],
+      "chain": {
+        "eq": {
+          "low_cut_hz": 35,
+          "high_cut_hz": 11000
+        },
+        "saturation": {
+          "drive": 0.08,
+          "mix": 0.2
+        }
+      }
+    },
+    {
+      "id": "bolt_01",
+      "category": "scifi",
+      "trim_db": -9,
+      "notes": "Prior light shot with subtle energy texture shared with BOLT04.",
+      "layers": [
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "prior_bolt_01",
+            "offset": 0
+          },
+          "start": 0,
+          "length": 0.2,
+          "gain_db": -2,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.002,
+              1
+            ],
+            [
+              0.12,
+              1
+            ],
+            [
+              0.2,
+              0
+            ]
+          ]
+        },
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "36847__ecodtr__laserrocket2",
+            "offset": 0.49
+          },
+          "start": 0.006,
+          "length": 0.14,
+          "gain_db": -23,
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 4800,
+            "q": 0.7
+          },
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.004,
+              1
+            ],
+            [
+              0.06,
+              0.5
+            ],
+            [
+              0.14,
+              0
+            ]
+          ]
+        }
+      ],
+      "chain": {
+        "eq": {
+          "low_cut_hz": 100,
+          "high_cut_hz": 10000
+        }
+      }
+    },
+    {
+      "id": "bolt_04",
+      "category": "scifi",
+      "trim_db": -1,
+      "notes": "Prior heavy shot with subtle common auxiliary-gun texture.",
+      "layers": [
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "prior_bolt_04",
+            "offset": 0
+          },
+          "start": 0,
+          "length": 0.8,
+          "gain_db": -2,
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.002,
+              1
+            ],
+            [
+              0.5,
+              1
+            ],
+            [
+              0.8,
+              0
+            ]
+          ]
+        },
+        {
+          "source": {
+            "type": "sample",
+            "library": "fleet-improvements",
+            "file": "805193__mrspivey__laser-gun-01",
+            "offset": 0.055
+          },
+          "start": 0.004,
+          "length": 0.16,
+          "gain_db": -24,
+          "filter": {
+            "type": "lowpass",
+            "cutoff": 5000,
+            "q": 0.7
+          },
+          "env": [
+            [
+              0,
+              0
+            ],
+            [
+              0.003,
+              1
+            ],
+            [
+              0.06,
+              0.4
+            ],
+            [
+              0.16,
+              0
+            ]
+          ]
+        }
+      ],
+      "chain": {
+        "eq": {
+          "low_cut_hz": 32,
+          "high_cut_hz": 11500
+        }
+      }
+    }
+  ],
+  "notes": "Audition only. Explosion WAV begins 0.10 seconds before intended visual start. Source recordings are user-provided CC0."
+}

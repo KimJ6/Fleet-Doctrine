@@ -1,0 +1,346 @@
+{
+  "method": "Relative presence offsets are preliminary, not a direct conversion of 0-100. Comparisons apply only proposed role gains; master and buses 1.0. Existing runtime bus gains are not included.",
+  "global_reference_dbfs": -18,
+  "roles": {
+    "bolt_01": {
+      "file": "resources/bolt_01.wav",
+      "sha256": "afd7952561853102f00516754f5f9b8357be261daa1649dc5d0fcd4d70e2f5ca",
+      "proposed_role_gain": 0.70128,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -26.92,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/reference-improvements-01/bolt_01.wav"
+    },
+    "bolt_02": {
+      "file": "resources/bolt_02.wav",
+      "sha256": "93a6fa80dc90001b4afe49d580560304f67fdb2a355625e2521e835e4a2ab02b",
+      "proposed_role_gain": 0.53615,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -21.59,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "new project.json"
+    },
+    "bolt_03": {
+      "file": "resources/bolt_03.wav",
+      "sha256": "342859a6b81f4337241b2f98f61a7bde6f5fdc840982c2b18aa178fa5a0d587c",
+      "proposed_role_gain": 0.48321,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -17.68,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "new project.json"
+    },
+    "bolt_04": {
+      "file": "resources/bolt_04.wav",
+      "sha256": "6636e96a654890f3fed86d1e26fb9cd63d0ea64a486a371e40244046f0d5548a",
+      "proposed_role_gain": 0.59591,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -17.5,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/reference-improvements-01/bolt_04.wav"
+    },
+    "shield_hit_01": {
+      "file": "resources/shield_hit_01.wav",
+      "sha256": "2b10809f4263a8a7261103871815f049231fbc562a0f0e1655f9fddda40f6798",
+      "proposed_role_gain": 0.25814,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -22.24,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "new project.json"
+    },
+    "shield_hit_02": {
+      "file": "resources/shield_hit_02.wav",
+      "sha256": "7a070706814ba067d61676809f9fa5e183fcd5cce50535852d9f85ca9d440b8f",
+      "proposed_role_gain": 0.29064,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -21.27,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "new project.json"
+    },
+    "shield_hit_03": {
+      "file": "resources/shield_hit_03.wav",
+      "sha256": "8469ec45b12b924fb977b7d4bdc4cd1667367cbbcc105c26dc4e1e0746a35501",
+      "proposed_role_gain": 0.36754,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -20.31,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "new project.json"
+    },
+    "shield_hit_04": {
+      "file": "resources/shield_hit_04.wav",
+      "sha256": "93f4231e838afccc10f9489eba9e9cff1348f2c46e5e94df20c3d8dea009fe3d",
+      "proposed_role_gain": 0.46466,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -20.34,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/arrival-shield04-01/shield_hit_04.wav"
+    },
+    "hull_hit_01": {
+      "file": "resources/hull_hit_01.wav",
+      "sha256": "faee2331b87bc8abd17c7c616b36dc765c8e628395d93b8629fa68a5d8daad59",
+      "proposed_role_gain": 0.31368,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -22.93,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "new project.json"
+    },
+    "hull_hit_02": {
+      "file": "resources/hull_hit_02.wav",
+      "sha256": "56334d2ef4b1328a7bc58efd7a1588ae10948af2b5d03e66c342a64ec8dfc4dd",
+      "proposed_role_gain": 0.35274,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -21.95,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "new project.json"
+    },
+    "hull_hit_03": {
+      "file": "resources/hull_hit_03.wav",
+      "sha256": "d88878ad8b55564afb88f0373ccade5ea06de8f69098b81c1866c3aae053eba4",
+      "proposed_role_gain": 0.43572,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -20.78,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "new project.json"
+    },
+    "hull_hit_04": {
+      "file": "resources/hull_hit_04.wav",
+      "sha256": "a50c1074edf1c008ae3be4ed95289cfd92557cf6eb3ad59f77c39a1403bc9fad",
+      "proposed_role_gain": 0.94114,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -25.47,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/explosions-spatial-01/hull_hit_01.wav"
+    },
+    "shield_break": {
+      "file": "resources/shield_break.wav",
+      "sha256": "b5221f44e6e1c4b1aa9affc0c2d211068195581fc8c19bd07efc630854f1baec",
+      "proposed_role_gain": 0.59006,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -18.42,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/ray-shield-break-01/shield_break.wav"
+    },
+    "explosion_light": {
+      "file": "resources/explosion_light.wav",
+      "sha256": "80fd683399149ceaac0f02015eddf953fcba232c1416e1f18392efaad4158414",
+      "proposed_role_gain": 0.85207,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -19.61,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/production-set-01/explosion_light.wav"
+    },
+    "explosion_destroyer": {
+      "file": "resources/explosion_destroyer.wav",
+      "sha256": "e80e048dcc3e340e127446b9903a02c0885efc69798937709fc3452a05a07707",
+      "proposed_role_gain": 0.74835,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -15.48,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/explosions-spatial-01/explosion_destroyer.wav"
+    },
+    "ray_start": {
+      "file": "resources/ray_start.wav",
+      "sha256": "61dc8b3973475b8e278d59ce2dbf4fe704a691beb5bad5a8ccaeae92d1fc1ab9",
+      "proposed_role_gain": 0.49788,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -18.94,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "new project.json"
+    },
+    "ray_end": {
+      "file": "resources/ray_end.wav",
+      "sha256": "db6476084a6014fafbff5926ea1b05e0fe2306f22138f1f484fdfe80844eb3b3",
+      "proposed_role_gain": 0.46622,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -23.37,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/production-set-01/ray_end.wav"
+    },
+    "ray_loop": {
+      "file": "resources/ray_loop.wav",
+      "sha256": "2c76225e97fdc4476748010ce1a1337abbdd5cc40c56d81d01f2c7b7eebb0b72",
+      "proposed_role_gain": 0.27172,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -16.68,
+      "measurement": "loop rms",
+      "reference_source": "tools/audio/audition/ray-heavy-plasma-01/ray_loop.wav"
+    },
+    "ray_shield_contact": {
+      "file": "resources/ray_shield_contact.wav",
+      "sha256": "4559f5548b1a1bc898967b78b7f4b98629e52ecc826425c80f7f5500188c2877",
+      "proposed_role_gain": 0.80024,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -32.06,
+      "measurement": "loop rms",
+      "reference_source": "new project.json"
+    },
+    "ray_hull_contact": {
+      "file": "resources/ray_hull_contact.wav",
+      "sha256": "c96f94830019d604b41087a142ea08f45a79749a59583e102cf772ae3ba8d7fc",
+      "proposed_role_gain": 0.65345,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "new render",
+      "measured_reference_dbfs": -30.3,
+      "measurement": "loop rms",
+      "reference_source": "new project.json"
+    },
+    "engine_core": {
+      "file": "resources/engine_core.wav",
+      "sha256": "3a257a9c84598aa02d17cfa3feb296a1d234c61a9c730fb0e83c2ad4561358a4",
+      "proposed_role_gain": 0.68509,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -33.71,
+      "measurement": "loop rms",
+      "reference_source": "tools/audio/audition/production-set-01/engine_core.wav"
+    },
+    "engine_thrust": {
+      "file": "resources/engine_thrust.wav",
+      "sha256": "75abac24704ef2b25b925df40ed2aa5ba15c727ef106b84d452a5465881f19cd",
+      "proposed_role_gain": 0.55177,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -30.84,
+      "measurement": "loop rms",
+      "reference_source": "tools/audio/audition/production-set-01/engine_thrust.wav"
+    },
+    "engine_boost": {
+      "file": "resources/engine_boost.wav",
+      "sha256": "8b240578b89817c35eead0ef481ed2614d2f5322afad603443f1954a07e47e56",
+      "proposed_role_gain": 0.86416,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -32.73,
+      "measurement": "loop rms",
+      "reference_source": "tools/audio/audition/reference-improvements-01/engine_boost.wav"
+    },
+    "jump_depart": {
+      "file": "resources/jump_depart.wav",
+      "sha256": "958de58c82891a7b444692b18d74a0879428869fc6b0c5badefa92782acf473f",
+      "proposed_role_gain": 0.53875,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -14.63,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/jump-depart-impact-01/jump_depart.wav"
+    },
+    "jump_arrive": {
+      "file": "resources/jump_arrive.wav",
+      "sha256": "01f99962d20e5bb3715a3b3d62b1915b6b5498d815f2e8596ebd6af3114ebfc8",
+      "proposed_role_gain": 0.69397,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -15.83,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "assets/sounds/searched CC0/jump_arrive_[cut_1sec].wav"
+    },
+    "fleet_alert": {
+      "file": "resources/fleet_alert.wav",
+      "sha256": "4bfc3f362a3be65db3c66daedb9f0b5c0f3a2f1db0c759bc092065851cbca92a",
+      "proposed_role_gain": 0.17953,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "source retained",
+      "measured_reference_dbfs": -11.08,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "assets/sounds/searched CC0/832414__qubodup__factory-warning-buzzer.wav"
+    },
+    "mechanical_yaw_01": {
+      "file": "resources/mechanical_yaw_01.wav",
+      "sha256": "6295188d543e8e24eaa7e18bfe18d3b508a490d22a7606fc6901cd4f6f8e5a1c",
+      "proposed_role_gain": 0.42973,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -32.66,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/production-set-01/mechanical_yaw_01.wav"
+    },
+    "mechanical_yaw_02": {
+      "file": "resources/mechanical_yaw_02.wav",
+      "sha256": "e06e7331204aa40b27af6c9b63bc86f3879ff9ff15c219693bd4cd37ee2e3d25",
+      "proposed_role_gain": 0.43404,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -32.75,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/production-set-01/mechanical_yaw_02.wav"
+    },
+    "mechanical_yaw_03": {
+      "file": "resources/mechanical_yaw_03.wav",
+      "sha256": "bb5252af290db4ceec7313012cb09bd72c538e9fc2267fce61d65518e6d27ca4",
+      "proposed_role_gain": 0.43706,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -32.81,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/production-set-01/mechanical_yaw_03.wav"
+    },
+    "mechanical_yaw_04": {
+      "file": "resources/mechanical_yaw_04.wav",
+      "sha256": "038e30add7d4d21655cb3dff884a94e77dda0e1c7d06908420b8a18211ce3da9",
+      "proposed_role_gain": 0.41259,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -32.31,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/production-set-01/mechanical_yaw_04.wav"
+    },
+    "mechanical_pitch_01": {
+      "file": "resources/mechanical_pitch_01.wav",
+      "sha256": "b927ff41c3c7d5ace79bc55ecceb1638fa30202c7d1723ad0d18c61e79d3d216",
+      "proposed_role_gain": 0.45678,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -33.19,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/production-set-01/mechanical_pitch_01.wav"
+    },
+    "mechanical_pitch_02": {
+      "file": "resources/mechanical_pitch_02.wav",
+      "sha256": "efa02ef76cb494654b173fb5f50d1b33c07df218ee26f275281a30fb5ec0ab2e",
+      "proposed_role_gain": 0.45693,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -33.2,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/production-set-01/mechanical_pitch_02.wav"
+    },
+    "mechanical_pitch_03": {
+      "file": "resources/mechanical_pitch_03.wav",
+      "sha256": "4f20749869e0ab1849a45fa4942079517e457f84e77ddfead2040e5469ded53e",
+      "proposed_role_gain": 0.45146,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -33.09,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/production-set-01/mechanical_pitch_03.wav"
+    },
+    "mechanical_pitch_04": {
+      "file": "resources/mechanical_pitch_04.wav",
+      "sha256": "e894d89a42a988d2c34f405d243243de1f8033293c2dd59b1e35d152cef2dd33",
+      "proposed_role_gain": 0.44323,
+      "proposed_bus_gain": 1.0,
+      "wav_baked_level": "prior candidate retained",
+      "measured_reference_dbfs": -32.93,
+      "measurement": "maximum 200ms rms",
+      "reference_source": "tools/audio/audition/production-set-01/mechanical_pitch_04.wav"
+    }
+  }
+}

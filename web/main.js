@@ -1645,12 +1645,6 @@ renderer.setAnimationLoop((ms) => {
       }
     }
   updateRays();
-  try {
-    audio.update(activeCamera, state);
-    audio.scene(state, rigs);
-  } catch (error) {
-    console.warn("음향 갱신 오류", error);
-  }
   if (visualStart !== null && measuredFrame) {
     state.profile.ms.visualEffects =
       (state.profile.ms.visualEffects || 0) + performance.now() - visualStart;
@@ -1666,6 +1660,17 @@ renderer.setAnimationLoop((ms) => {
     updateCamera(elapsed);
   }
   activeCamera.updateMatrixWorld();
+  try {
+    audio.update(
+      camera,
+      state,
+      orbit.target,
+      activeCamera === camera && state.phase === "RUNNING",
+    );
+    audio.scene(state, rigs);
+  } catch (error) {
+    console.warn("음향 갱신 오류", error);
+  }
   tacticalGuides.updateFleetLabels();
   updateZoneVisuals();
   if (state.profile)

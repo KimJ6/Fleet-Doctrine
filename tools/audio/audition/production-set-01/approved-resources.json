@@ -1,0 +1,62 @@
+{
+  "bolt_01": {
+    "source": "tools/audio/audition/reference-improvements-01/bolt_01.wav",
+    "sha256": "afd7952561853102f00516754f5f9b8357be261daa1649dc5d0fcd4d70e2f5ca",
+    "selection_note": "Explicitly selected by user."
+  },
+  "bolt_04": {
+    "source": "tools/audio/audition/reference-improvements-01/bolt_04.wav",
+    "sha256": "6636e96a654890f3fed86d1e26fb9cd63d0ea64a486a371e40244046f0d5548a",
+    "selection_note": "Explicitly selected by user."
+  },
+  "hull_hit_04": {
+    "source": "tools/audio/audition/explosions-spatial-01/hull_hit_01.wav",
+    "sha256": "a50c1074edf1c008ae3be4ed95289cfd92557cf6eb3ad59f77c39a1403bc9fad",
+    "selection_note": "Explicitly reassigned by user as Hull Hit 04."
+  },
+  "explosion_destroyer": {
+    "source": "tools/audio/audition/explosions-spatial-01/explosion_destroyer.wav",
+    "sha256": "e80e048dcc3e340e127446b9903a02c0885efc69798937709fc3452a05a07707",
+    "selection_note": "Latest spatial-tail candidate; prior candidates preserved."
+  },
+  "shield_hit_04": {
+    "source": "tools/audio/audition/arrival-shield04-01/shield_hit_04.wav",
+    "sha256": "93f4231e838afccc10f9489eba9e9cff1348f2c46e5e94df20c3d8dea009fe3d",
+    "selection_note": "Explicitly approved."
+  },
+  "shield_break": {
+    "source": "tools/audio/audition/ray-shield-break-01/shield_break.wav",
+    "sha256": "b5221f44e6e1c4b1aa9affc0c2d211068195581fc8c19bd07efc630854f1baec",
+    "selection_note": "Explicitly approved."
+  },
+  "engine_boost": {
+    "source": "tools/audio/audition/reference-improvements-01/engine_boost.wav",
+    "sha256": "8b240578b89817c35eead0ef481ed2614d2f5322afad603443f1954a07e47e56",
+    "selection_note": "Latest candidate later referenced as approved."
+  },
+  "jump_depart": {
+    "source": "tools/audio/audition/jump-depart-impact-01/jump_depart.wav",
+    "sha256": "958de58c82891a7b444692b18d74a0879428869fc6b0c5badefa92782acf473f",
+    "selection_note": "Impact candidate subsequently referenced as approved."
+  },
+  "jump_arrive": {
+    "source": "assets/sounds/searched CC0/jump_arrive_[cut_1sec].wav",
+    "sha256": "01f99962d20e5bb3715a3b3d62b1915b6b5498d815f2e8596ebd6af3114ebfc8",
+    "selection_note": "User explicitly named edited file for future game use."
+  },
+  "ray_loop": {
+    "source": "tools/audio/audition/ray-heavy-plasma-01/ray_loop.wav",
+    "sha256": "2c76225e97fdc4476748010ce1a1337abbdd5cc40c56d81d01f2c7b7eebb0b72",
+    "selection_note": "Latest candidate; this request approves role."
+  },
+  "fleet_alert": {
+    "source": "assets/sounds/searched CC0/832414__qubodup__factory-warning-buzzer.wav",
+    "sha256": "4bfc3f362a3be65db3c66daedb9f0b5c0f3a2f1db0c759bc092065851cbca92a",
+    "selection_note": "User explicitly selected 832414 original."
+  },
+  "shield_light_reference": {
+    "source": "tools/audio/audition/reference-improvements-01/shield_hit_candidate.wav",
+    "sha256": "a0fccde9f3b58817b8aa3d78b5f29a19456e6a8232417942cc1c7184fa98e396",
+    "selection_note": "Preserved former Hull Hit 01 as light shield reference."
+  }
+}

@@ -18,7 +18,7 @@
 - 작은 피격
 
 454683__dylanthefish__warp-speed
-- 초공간도약 출발
+- 초공간도약 출발. 레퍼런스는 내 의도에서 다소 과장됨. 기존 jump_arrive/depart의 방향성이 잘못되진 않았음.
 
 487064__craigsmith__r02-19-ray-gun-and-explosion
 - ray : 참고만할 것. 너무 가벼움 더 무게감이 필요.

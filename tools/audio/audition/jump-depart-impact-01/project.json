@@ -1,0 +1,33 @@
+{
+  "schema":"sound-effects/1",
+  "title":"Fleet Doctrine hyperspace departure impact",
+  "seed":20261210,
+  "variants":1,
+  "channels":1,
+  "notes":"Original CC0-derived build-up and departure attack followed by receding warp and boost. No instruments or external downloads.",
+  "level":{"mode":"match","ceiling_dbtp":-3,"limit_db":3,"target_lufs":-17},
+  "sounds":[{
+    "id":"jump_depart", "category":"scifi",
+    "notes":"Original rise, distinct impact around 0.49 s, then moving receding low and mid frequencies after 0.53 s.",
+    "layers":[
+      {"source":{"type":"sample","library":"jump-impact","file":"prior_jump"},"start":0,"length":0.58,"gain_db":-3,
+       "env":[[0,0],[0.005,1],[0.43,1],[0.53,0.6],[0.58,0]]},
+      {"source":{"type":"sample","library":"jump-impact","file":"prior_jump","offset":0.475},"start":0.475,"length":0.22,"gain_db":0,
+       "filter":{"type":"lowpass","cutoff":3800,"q":0.7},
+       "env":[[0,0],[0.004,1],[0.07,0.85],[0.14,0.42],[0.22,0]]},
+      {"source":{"type":"sample","library":"jump-impact","file":"prior_jump","offset":0.475},"start":0.475,"length":0.32,"gain_db":-4,
+       "filter":{"type":"lowpass","cutoff":550,"q":0.7},
+       "env":[[0,0],[0.006,1],[0.10,0.8],[0.22,0.3],[0.32,0]]},
+      {"source":{"type":"noise","color":"pink"},"start":0.475,"length":0.17,"gain_db":-13,
+       "filter":{"type":"lowpass","cutoff":850,"q":0.7},
+       "env":[[0,0],[0.003,1],[0.045,0.75],[0.17,0]]},
+      {"source":{"type":"sample","library":"jump-impact","file":"warp_recede"},"start":0.54,"length":1.3,"gain_db":-8,
+       "filter":{"type":"lowpass","cutoff":[[0,3600],[0.18,2100],[0.7,850],[1.3,420]],"q":0.7},
+       "env":[[0,0],[0.04,0.7],[0.12,0.8],[0.4,0.43],[0.85,0.16],[1.3,0]]},
+      {"source":{"type":"sample","library":"jump-impact","file":"boost_recede"},"start":0.54,"length":1.5,"gain_db":-5,
+       "filter":{"type":"lowpass","cutoff":[[0,1500],[0.3,900],[0.8,450],[1.5,240]],"q":0.7},
+       "env":[[0,0],[0.04,0.8],[0.15,0.9],[0.5,0.48],[1,0.14],[1.5,0]]}
+    ],
+    "chain":{"eq":{"low_cut_hz":30,"high_cut_hz":10500},"saturation":{"drive":0.12,"mix":0.25},"room":{"size":1.1,"decay":0.5,"mix":0.04}}
+  }]
+}

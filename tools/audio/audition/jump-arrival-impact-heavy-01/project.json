@@ -1,0 +1,16 @@
+{
+ "schema":"sound-effects/1", "title":"Fleet Doctrine heavy immediate arrival", "seed":20261216, "variants":1, "channels":1,
+ "notes":"Jump departure impact cropped later to remove the preceding mechanical-sounding portion; user-provided CC0 sources and approved derivatives. Mono, no approach.",
+ "level":{"mode":"match","ceiling_dbtp":-3,"limit_db":4,"target_lufs":-16},
+ "sounds":[{"id":"jump_arrive","category":"scifi", "notes":"Immediate cropped impact and expanded mid-low pressure, then spatial energy decay.",
+  "layers":[
+   {"source":{"type":"sample","library":"heavy-arrival","file":"departure","offset":0.486},"start":0,"length":0.38,"gain_db":0,
+    "filter":{"type":"lowpass","cutoff":4000,"q":0.7},"env":[[0,0],[0.002,1],[0.08,0.9],[0.21,0.48],[0.38,0]]},
+   {"source":{"type":"sample","library":"heavy-arrival","file":"departure","offset":0.486},"start":0,"length":0.6,"gain_db":-2,
+    "filter":{"type":"lowpass","cutoff":950,"q":0.7},"env":[[0,0],[0.004,1],[0.14,0.85],[0.35,0.4],[0.6,0]]},
+   {"source":{"type":"sample","library":"heavy-arrival","file":"pressure"},"start":0,"length":1.5,"gain_db":-5,
+    "filter":{"type":"lowpass","cutoff":[[0,2400],[0.5,1500],[1.5,550]],"q":0.7},"env":[[0,0],[0.003,1],[0.09,0.95],[0.3,0.65],[0.8,0.25],[1.5,0]]},
+   {"source":{"type":"sample","library":"heavy-arrival","file":"pressure"},"start":0,"length":1.4,"gain_db":-10,
+    "filter":{"type":"lowpass","cutoff":500,"q":0.7},"env":[[0,0],[0.008,1],[0.2,0.85],[0.7,0.3],[1.4,0]]}
+  ],"chain":{"eq":{"low_cut_hz":30,"high_cut_hz":9000,"peak":{"hz":250,"gain_db":2,"q":0.8}},"saturation":{"drive":0.12,"mix":0.25},"room":{"size":1.35,"decay":0.75,"mix":0.035}}}]
+}
