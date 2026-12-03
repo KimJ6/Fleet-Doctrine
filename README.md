@@ -82,6 +82,8 @@ GitHub Pages에 배포할 때는 빌드를 수행한 신뢰된 환경에서 `dis
 
 함대 명령·편성 잠금 검증은 `node web/command-draft.test.mjs`, `node web/command-game.test.mjs`, `node web/roster-lock.test.mjs`, 좌표 평면 검증은 `node web/command-picker.test.mjs`로 실행합니다. 밸런스 데이터 검증은 `node web/balance.test.mjs`, 게임 규칙 회귀는 `node web/simulation.test.mjs`, 광선 주기는 `node web/weapon-combat.test.mjs`, 효과 수명은 `node web/effects.test.mjs`, 리깅 안전 검증은 `node rigging-test/rig-safety.test.mjs`로 실행합니다. 게임 규칙·리깅 검증은 고정된 three.js 모듈을 인터넷에서 불러옵니다. `node web/combat-benchmark.mjs`는 실제 렌더링을 제외한 고정 입력에서 A0와 A1을 비교합니다. 실제 게임에서 주소에 `?profile=1`을 붙인 뒤 개발 진단을 열면 전투 구간 프레임 간격의 p50/p95/p99, 경과시간 상한으로 제외된 시간, 고정 틱 상한으로 버린 시간과 처리별 누적 계측값을 볼 수 있습니다. 프레임 분포는 최근 최대 10,000개 표본을 60프레임마다 갱신하며, 렌더 제출 시간은 GPU 완료 시간이 아닙니다. 계측은 새로고침 전까지 전투 구간 사이에서 누적됩니다.
 
+음향 비교 검수는 게임 주소에 `?audioDebug=1`을 붙이고 오른쪽의 개발용 음향 비교 검수를 엽니다. 거리·줌 감쇠, 청취 범위, 좌우 음향, 일회성/지속음 대표화, 재생 예산과 Master Gain을 실시간 비교할 수 있습니다. 프리셋은 감쇠 설정만 바꾸며 기본값 복원은 URL의 재생 예산을 포함한 초기 설정으로 돌아갑니다. 출력 수치는 샘플 peak와 RMS이며 청취 검수를 대신하지 않습니다.
+
 개발용 부하 장면은 게임 주소 뒤에 `?profile=1&stress=64` 또는 `?profile=1&stress=128`을 붙여 실행합니다. 128척 장면은 양 진영 각 64척을 불러오며 일반 게임 시작 편성에는 영향을 주지 않습니다.
 
 `?profile=1`의 정보창은 선택된 어린진의 준비도·정렬각·슬롯 오차·경과시간과 원형진의 거점 거리·정체시간·슬롯 오차도 표시합니다. 이는 지연 원인 분석을 위한 관측값이며 충돌 원인을 자동 판정하지 않습니다.

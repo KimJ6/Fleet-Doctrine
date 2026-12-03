@@ -136,3 +136,80 @@ test("old alarm completion cannot advance a new sequence", () => {
   old.onended();
   assert.equal(a.alarmRemaining, 3);
 });
+
+test("inspection options independently control distance, zoom, range and pan", () => {
+  updateProfiles(40);
+  const profile = profileForRole("bolt_01"),
+    options = {
+      distance: true,
+      zoom: true,
+      zoomStrength: 1,
+      range: true,
+      pan: true,
+    };
+  const o = {
+    x: 0,
+    y: 0,
+    z: 0,
+    rx: 1,
+    ry: 0,
+    rz: 0,
+    halfHeight: 40,
+    aspect: 1,
+    audioOptions: options,
+  };
+  const sample = () => ({ ...spatialAt(profile, o, 45, 0, 0, {}) });
+  const original = sample();
+  assert.equal(
+    original.gain,
+    spatialAt(profile, { ...o, audioOptions: undefined }, 45, 0, 0, {}).gain,
+  );
+  options.distance = false;
+  assert.equal(sample().gain, profile.zoomGain);
+  assert.equal(sample().pan, original.pan);
+  options.zoom = false;
+  assert.equal(sample().gain, 1);
+  options.pan = false;
+  assert.equal(sample().pan, 0);
+  options.distance = true;
+  options.range = false;
+  const noRange = sample().gain;
+  options.range = true;
+  assert.ok(sample().gain > noRange);
+  options.distance = false;
+  options.zoom = true;
+  options.zoomStrength = 0;
+  assert.equal(sample().gain, 1);
+  options.zoomStrength = 0.25;
+  assert.ok(
+    Math.abs(sample().gain - (1 - 0.25 * (1 - profile.zoomGain))) < 1e-12,
+  );
+  options.zoomStrength = 1;
+  assert.equal(sample().gain, profile.zoomGain);
+});
+
+test("live options update direct and representative spatial gain and reset", () => {
+  const { a, ctx } = setup();
+  updateProfiles(40);
+  a.observation.halfHeight = 40;
+  const direct = a.play("ray_loop", 35, 0, 0, true, 1, false);
+  assert.ok(direct);
+  const before = direct.gain.gain.value;
+  a.setOptions({ distance: false, zoom: false, pan: false });
+  ctx.currentTime = 0.1;
+  a.updateSpatial(0.1);
+  assert.equal(direct.gain.gain.value, 0.5);
+  assert.ok(before < 0.5);
+  assert.equal(direct.panner.pan.value, 0);
+  const m = a.memberSpatial("ray_loop", [
+    { x: 35, y: 0, z: 0, strength: 1 },
+    { x: 36, y: 0, z: 0, strength: 1 },
+  ]);
+  assert.ok(Math.abs(m.gain - Math.SQRT2) < 1e-12);
+  a.setOptions({ budget: 128, master: 0.3, zoomStrength: 0.25 });
+  a.resetOptions();
+  assert.equal(a.budget.limit, 64);
+  assert.equal(a.options.master, 0.8);
+  assert.equal(a.options.zoomStrength, 1);
+  assert.equal(a.options.distance, true);
+});

@@ -285,3 +285,85 @@ test("engine pressure represents compatible ships with all stage layers", () => 
   a.reconcileLoops({ time: 1.1 });
   assert.equal(a.voices.size, 30);
 });
+
+test("representative sounds can be disabled without removing physical limits", () => {
+  const a = setup();
+  a.setOptions({ oneshotRepresent: false, loopRepresent: false });
+  for (let i = 0; i < 100; i++)
+    a.enqueue("bolt_01", { x: 0, y: 0, z: 0 }, 37, i, 0, 1);
+  a.flushQueue();
+  assert.equal(a.stats.representativeVoices, 0);
+  assert.ok(a.voices.size <= 64);
+  assert.ok(a.stats.budgetDropped > 0);
+  for (let i = 0; i < 80; i++)
+    a.rays.set("ray:" + i, { x: i * 0.01, y: 0, z: 0 });
+  a.reconcileLoops({ time: 1 });
+  assert.ok([...a.loopGroups.values()].every((g) => g.members.length === 1));
+  assert.ok(a.voices.size <= 64);
+});
+
+test("budget reduction fades lower-value voices and blocks allocation until within limit", () => {
+  const a = setup(128);
+  a.debug = true;
+  const alarm = a.play("fleet_alert", 0, 0, 0, false);
+  assert.ok(alarm);
+  for (let i = 0; i < 100; i++) assert.ok(a.play("bolt_01", 0, 0, 0, true));
+  a.context.currentTime = 1;
+  a.setOptions({ budget: 64 });
+  a.trimBudget();
+  assert.ok([...a.voices].filter((v) => v.fadingOut).length >= 37);
+  assert.equal(alarm.fadingOut, false);
+  assert.equal(a.play("bolt_04", 0, 0, 0, true), null);
+  assert.ok(a.diagnostics().transitioning);
+  for (const voice of [...a.voices])
+    if (voice.fadingOut) voice.source.onended();
+  assert.ok(a.voices.size <= 64);
+  assert.equal(a.diagnostics().transitioning, false);
+  a.setOptions({ budget: 128 });
+  assert.equal(a.budget.limit, 128);
+});
+
+test("inspection gain is shared by admission, direct playback and represented energy", () => {
+  const a = setup();
+  a.debug = true;
+  a.setOptions({ distance: false, zoom: false, pan: false });
+  for (let i = 0; i < 80; i++)
+    a.enqueue("bolt_01", { x: 1000, y: 0, z: 0 }, 37, i, 0, 1);
+  a.flushQueue();
+  assert.ok(a.stats.representativeVoices > 0);
+  const voice = [...a.voices].find((v) => v.members?.length > 1);
+  assert.ok(voice);
+  assert.ok(
+    Math.abs(voice.gain.gain.value - Math.sqrt(voice.members.length)) < 1e-12,
+  );
+  assert.equal(voice.panner.pan.value, 0);
+  const direct = a.play("bolt_04", 1000, 0, 0, true);
+  assert.ok(direct);
+  assert.equal(direct.gain.gain.value, 1);
+  a.setOptions({ distance: true });
+  assert.equal(a.play("bolt_04", 1000, 0, 0, true), null);
+});
+
+test("switching loop representation preserves logical activity without start or end events", () => {
+  const a = setup();
+  for (let i = 0; i < 80; i++)
+    a.rays.set("ray:" + i, { x: i * 0.001, y: 0, z: 0 });
+  a.reconcileLoops({ time: 1 });
+  assert.ok(
+    [...a.loopGroups.values()].some((group) => group.members.length > 1),
+  );
+  const requests = a.stats.requested;
+  a.context.currentTime = 1;
+  a.setOptions({ loopRepresent: false });
+  a.reconcileLoops({ time: 1 });
+  for (const voice of [...a.voices])
+    if (voice.fadingOut) voice.source.onended();
+  a.context.currentTime = 1.2;
+  a.reconcileLoops({ time: 1 });
+  assert.equal(a.rays.size, 80);
+  assert.equal(a.stats.requested, requests);
+  assert.ok(
+    [...a.loopGroups.values()].every((group) => group.members.length === 1),
+  );
+  assert.ok(a.voices.size <= a.budget.limit);
+});

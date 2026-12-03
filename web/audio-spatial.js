@@ -75,11 +75,32 @@ export function spatialAt(profile, observation, x, y, z, out) {
     dy = y - observation.y,
     dz = z - observation.z;
   const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-  const near = profile.near * profile.scale,
-    far = profile.far * profile.scale;
-  out.gain = clamp((far - d) / (far - near), 0, 1) * profile.zoomGain;
+  const options = observation.audioOptions;
+  if (!options) {
+    const near = profile.near * profile.scale,
+      far = profile.far * profile.scale;
+    out.gain = clamp((far - d) / (far - near), 0, 1) * profile.zoomGain;
+    out.pan =
+      0.65 *
+      clamp(
+        (dx * observation.rx + dy * observation.ry + dz * observation.rz) /
+          Math.max(8, observation.halfHeight * observation.aspect),
+        -1,
+        1,
+      );
+    return out;
+  }
+  const scale = options?.range === false ? 1 : profile.scale;
+  const near = profile.near * scale,
+    far = profile.far * scale;
+  const distanceGain =
+    options?.distance === false ? 1 : clamp((far - d) / (far - near), 0, 1);
+  const strength = options?.zoom === false ? 0 : (options?.zoomStrength ?? 1);
+  const zoomGain =
+    strength === 1 ? profile.zoomGain : 1 - strength * (1 - profile.zoomGain);
+  out.gain = distanceGain * zoomGain;
   out.pan =
-    0.65 *
+    (options?.pan === false ? 0 : 0.65) *
     clamp(
       (dx * observation.rx + dy * observation.ry + dz * observation.rz) /
         Math.max(8, observation.halfHeight * observation.aspect),

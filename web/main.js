@@ -1313,9 +1313,59 @@ try {
   syncUI();
 }
 // 96 and 128 are opt-in performance experiments; 64 remains the default.
+const audioDebug = profileOptions.get("audioDebug") === "1";
 const audio = new AudioDirector(
-  Number(new URLSearchParams(location.search).get("audioBudget")) || 64,
+  Number(profileOptions.get("audioBudget")) || 64,
+  { debug: audioDebug },
 );
+// Debug-only controls: no extra meter nodes or polling during normal play.
+function createAudioDebugPanel(director) {
+  const panel = document.createElement("details");
+  panel.className = "tool";
+  panel.innerHTML = '<summary>개발용 음향 비교 검수</summary><div style="display:grid;gap:5px;font-size:12px"><label>비교 프리셋 <select data-preset><option value="baseline">Baseline</option><option value="focus">Focus Only</option><option value="range">Focus + Range</option><option value="zoom25">Zoom 25%</option><option value="zoom50">Zoom 50%</option><option value="zoom75">Zoom 75%</option><option value="current" selected>Current</option></select></label><label><input type="checkbox" data-key="distance"> 관찰 중심 거리 감쇠</label><label><input type="checkbox" data-key="zoom"> 줌 감쇠</label><label>줌 감쇠 강도 <input type="range" data-key="zoomStrength" min="0" max="100" step="1"><output data-value="zoomStrength"></output></label><label><input type="checkbox" data-key="range"> 줌 기반 청취 범위 확장</label><label><input type="checkbox" data-key="pan"> 좌우 공간 음향</label><label><input type="checkbox" data-key="oneshotRepresent"> 일회성 대표 음향</label><label><input type="checkbox" data-key="loopRepresent"> 지속음 대표 음향</label><label>물리 재생 예산 <select data-key="budget"><option>64</option><option>96</option><option>128</option></select></label><label>Master Gain <input type="range" data-key="master" min="0" max="100" step="1"><output data-value="master"></output></label><button type="button" data-reset>기본값 복원</button><pre data-stats style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:11px system-ui" aria-live="off"></pre></div>';
+  $("camera-panel").append(panel);
+  const presets = {
+    baseline:{distance:false,zoom:false,range:false}, focus:{distance:true,zoom:false,range:false},
+    range:{distance:true,zoom:false,range:true}, zoom25:{distance:true,zoom:true,zoomStrength:.25,range:true},
+    zoom50:{distance:true,zoom:true,zoomStrength:.5,range:true}, zoom75:{distance:true,zoom:true,zoomStrength:.75,range:true},
+    current:{distance:true,zoom:true,zoomStrength:1,range:true},
+  };
+  const controls = [...panel.querySelectorAll("[data-key]")];
+  function refresh() {
+    for (const input of controls) {
+      const key=input.dataset.key, value=key==="budget" ? director.budget.limit : director.options[key];
+      if(input.type==="checkbox")input.checked=value;
+      else input.value=(key==="zoomStrength" || key==="master") ? Math.round(value*100) : value;
+      const output=panel.querySelector('[data-value="'+key+'"]');
+      if(output)output.textContent=key==="master" ? value.toFixed(2) : Math.round(value*100)+"%";
+    }
+  }
+  for(const input of controls) {
+    const apply=()=>{const key=input.dataset.key, value=input.type==="checkbox" ? input.checked : (key==="zoomStrength"||key==="master" ? Number(input.value)/100 : Number(input.value)); director.setOptions({[key]:value});refresh();};
+    input.addEventListener(input.type==="range" ? "input" : "change",apply);
+  }
+  panel.querySelector("[data-preset]").addEventListener("change", e=>{director.setOptions(presets[e.target.value]);refresh();});
+  panel.querySelector("[data-reset]").addEventListener("click",()=>{director.resetOptions();panel.querySelector("[data-preset]").value="current";refresh();});
+  const history=[];
+  setInterval(()=>{
+    if(!panel.open)return;
+    const now=performance.now(), d=director.diagnostics(), stats=d.stats;
+    while(history.length && history[0].now<now-5000)history.shift();
+    history.push({now,requested:stats.requested,represented:stats.representedInput,silent:stats.silent,dropped:stats.budgetDropped});
+    const first=history[0], o=director.observation, cfg=director.options;
+    const range=cfg.range ? Math.max(1,Math.min(4,o.halfHeight/16)) : 1;
+    panel.querySelector("[data-stats]").textContent=
+      "관찰 반높이 "+o.halfHeight.toFixed(1)+" · 카메라 거리 "+o.distance.toFixed(1)+" · 청취 범위 ×"+range.toFixed(2)+
+      "\n거리 "+(cfg.distance?"ON":"OFF")+" · 줌 "+(cfg.zoom?"ON":"OFF")+" "+Math.round(cfg.zoomStrength*100)+"%"+
+      "\n소스 "+d.active+" / "+d.budget+(d.transitioning?" (예산 축소 정리 중)":"")+" · 일회 "+d.oneShot+" · 지속 "+d.loops+
+      "\n직접 "+d.direct+" · 대표 "+d.represented+" · 페이드 "+d.fading+
+      "\n최근 최대 5초 요청 "+(stats.requested-first.requested)+" · 대표 사건 "+(stats.representedInput-first.represented)+" · 공간 무음 "+(stats.silent-first.silent)+" · 예산 제외 "+(stats.budgetDropped-first.dropped)+
+      "\n누적 요청 "+stats.requested+" · 대표 사건 "+stats.representedInput+" · 공간 무음 "+stats.silent+" · 예산 제외 "+stats.budgetDropped+
+      "\nMaster 샘플 peak "+(d.peak===null?"—":d.peak.toFixed(3))+" · RMS "+(d.rms===null?"—":d.rms.toFixed(3));
+  },500);
+  refresh();
+}
+if (audioDebug) createAudioDebugPanel(audio);
 function connectAudioControls(audio) {
   const unlockAudio = () => {
     audio.resume().catch((error) => console.warn("음향 재개 오류", error));

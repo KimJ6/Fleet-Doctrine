@@ -16,13 +16,25 @@ import { AUDIO_REFERENCE_RMS } from "./audio-reference-levels.js";
 
 // Presentation-only audio. Fixed queue and source limits include UI and fading voices.
 export class AudioDirector {
-  constructor(budget = 64) {
+  constructor(budget = 64, { debug = false } = {}) {
     this.context = null;
     this.roles = {};
     this.buffers = {};
     this.muted = false;
     this.paused = false;
-    this.budget = AUDIO_BUDGETS[budget] || AUDIO_BUDGETS[64];
+    this.initialBudget = AUDIO_BUDGETS[budget] ? Number(budget) : 64;
+    this.budget = AUDIO_BUDGETS[this.initialBudget];
+    this.debug = debug;
+    this.options = {
+      distance: true,
+      zoom: true,
+      zoomStrength: 1,
+      range: true,
+      pan: true,
+      oneshotRepresent: true,
+      loopRepresent: true,
+      master: 0.8,
+    };
     this.queue = Array.from({ length: 512 }, () => ({}));
     this.count = 0;
     this.voices = new Set();
@@ -43,6 +55,8 @@ export class AudioDirector {
       rz: 0,
       halfHeight: 16,
       aspect: 1,
+      audioOptions: debug ? this.options : null,
+      distance: 0,
     };
     this.spatialScratch = { gain: 1, pan: 0 };
     this.lastSpatial = -Infinity;
@@ -63,6 +77,7 @@ export class AudioDirector {
       representativeVoices: 0,
       replacements: 0,
       queueFull: 0,
+      budgetDropped: 0,
       queueEnergyDropped: 0,
       protectedDropped: 0,
       byRole: {},
@@ -78,6 +93,154 @@ export class AudioDirector {
     this.seed = 0x1348ab;
     this.contacts = new Map();
   }
+  setOptions(values) {
+    this.observation.audioOptions = this.options;
+    const boolKeys = [
+      "distance",
+      "zoom",
+      "range",
+      "pan",
+      "oneshotRepresent",
+      "loopRepresent",
+    ];
+    for (const key of boolKeys)
+      if (typeof values[key] === "boolean") this.options[key] = values[key];
+    if (Number.isFinite(values.zoomStrength))
+      this.options.zoomStrength = Math.max(0, Math.min(1, values.zoomStrength));
+    if (Number.isFinite(values.master)) {
+      this.options.master = Math.max(0, Math.min(1, values.master));
+      if (this.master?.gain)
+        this.master.gain.setTargetAtTime(
+          this.options.master,
+          this.context.currentTime,
+          SPATIAL.gainTau,
+        );
+    }
+    if (AUDIO_BUDGETS[values.budget])
+      this.budget = AUDIO_BUDGETS[values.budget];
+    this.lastSpatial = this.lastAllocation = -Infinity;
+  }
+  resetOptions() {
+    this.setOptions({
+      distance: true,
+      zoom: true,
+      zoomStrength: 1,
+      range: true,
+      pan: true,
+      oneshotRepresent: true,
+      loopRepresent: true,
+      master: 0.8,
+      budget: this.initialBudget,
+    });
+  }
+  trimBudget() {
+    if (!this.context || this.voices.size <= this.budget.limit) return;
+    const now = this.context.currentTime;
+    let pending = 0;
+    for (const v of this.voices) if (v.fadingOut) pending++;
+    let excess = this.voices.size - this.budget.limit - pending;
+    if (excess <= 0) return;
+    const candidates = [...this.voices]
+      .filter(
+        (v) =>
+          !v.fadingOut &&
+          v.role !== "fleet_alert" &&
+          now >= v.protectedUntil &&
+          now - v.startedAt >= 0.3,
+      )
+      .sort(
+        (a, b) =>
+          Number(isCritical(a.role)) - Number(isCritical(b.role)) ||
+          this.score(
+            a.role,
+            a.spatial
+              ? a.members
+                ? this.memberSpatial(a.role, a.members).gain
+                : a.strength *
+                  spatialAt(
+                    a.profile,
+                    this.observation,
+                    a.x,
+                    a.y,
+                    a.z,
+                    this.spatialScratch,
+                  ).gain
+              : a.strength,
+          ) -
+            this.score(
+              b.role,
+              b.spatial
+                ? b.members
+                  ? this.memberSpatial(b.role, b.members).gain
+                  : b.strength *
+                    spatialAt(
+                      b.profile,
+                      this.observation,
+                      b.x,
+                      b.y,
+                      b.z,
+                      this.spatialScratch,
+                    ).gain
+                : b.strength,
+            ),
+      );
+    for (const v of candidates) {
+      if (excess <= 0) break;
+      if (v.fadingOut) continue;
+      if (v.managedGroupId) {
+        const group = this.loopGroups.get(v.managedGroupId);
+        const count =
+          group?.keys.filter((key) => {
+            const voice = this.loops.get(key);
+            return voice && !voice.fadingOut;
+          }).length ?? 0;
+        this.stopLoopGroup(v.managedGroupId);
+        excess -= count;
+      } else {
+        this.fadeVoice(v, v.loop ? SPATIAL.fadeOut : 0.04);
+        excess--;
+      }
+    }
+  }
+  diagnostics() {
+    let oneShot = 0,
+      loops = 0,
+      direct = 0,
+      represented = 0,
+      fading = 0;
+    for (const v of this.voices) {
+      if (v.loop) loops++;
+      else oneShot++;
+      if (v.members?.length > 1) represented++;
+      else direct++;
+      if (v.fadingOut) fading++;
+    }
+    let peak = null,
+      rms = null;
+    if (this.analyser && this.meterSamples) {
+      this.analyser.getFloatTimeDomainData(this.meterSamples);
+      let energy = 0;
+      peak = 0;
+      for (const value of this.meterSamples) {
+        peak = Math.max(peak, Math.abs(value));
+        energy += value * value;
+      }
+      rms = Math.sqrt(energy / this.meterSamples.length);
+    }
+    return {
+      budget: this.budget.limit,
+      active: this.voices.size,
+      oneShot,
+      loops,
+      direct,
+      represented,
+      fading,
+      transitioning: this.voices.size > this.budget.limit,
+      peak,
+      rms,
+      stats: this.stats,
+    };
+  }
   async resume() {
     try {
       if (!this.context) {
@@ -85,8 +248,14 @@ export class AudioDirector {
         if (!C) return;
         this.context = new C();
         this.master = this.context.createGain();
-        this.master.gain.value = 0.8;
-        this.master.connect(this.context.destination);
+        this.master.gain.value = this.options.master;
+        if (this.debug && this.context.createAnalyser) {
+          this.analyser = this.context.createAnalyser();
+          this.analyser.fftSize = 512;
+          this.meterSamples = new Float32Array(this.analyser.fftSize);
+          this.master.connect(this.analyser);
+          this.analyser.connect(this.context.destination);
+        } else this.master.connect(this.context.destination);
         this.buses = {};
         for (const [name, gain] of Object.entries({
           combat: 1,
@@ -176,7 +345,20 @@ export class AudioDirector {
       }
       const incoming = { role, x, y, z, spatial: !!pos, strength: 1 };
       const utility = (q) =>
-        this.score(q.role, q.strength) -
+        this.score(
+          q.role,
+          q.strength *
+            (this.debug && q.spatial
+              ? spatialAt(
+                  profileForRole(q.role),
+                  this.observation,
+                  q.x,
+                  q.y,
+                  q.z,
+                  this.spatialScratch,
+                ).gain
+              : 1),
+        ) -
         4 * Math.log2(1 + (counts.get(this.spatialCell(q)) || 0));
       let lowest = Infinity;
       slot = -1;
@@ -213,6 +395,7 @@ export class AudioDirector {
       roleStats.queueEstimatedEnergyDropped =
         (roleStats.queueEstimatedEnergyDropped || 0) + energy;
       this.stats.dropped++;
+      this.stats.budgetDropped++;
       if (rejected) return;
     } else this.count++;
     Object.assign(this.queue[slot], {
@@ -265,11 +448,15 @@ export class AudioDirector {
     );
     const attenuation = spatial ? spatialResult.gain : 1,
       pan = spatial ? spatialResult.pan : 0;
-    if (spatial && attenuation <= (loop ? SPATIAL.enter - Number.EPSILON : 0))
-      return null;
     const effective = members
       ? this.memberSpatial(role, members)
       : { gain: strength * attenuation, pan };
+    if (
+      spatial &&
+      (this.debug ? effective.gain : attenuation) <=
+        (loop ? SPATIAL.enter - Number.EPSILON : 0)
+    )
+      return null;
     if (!this.reserveVoice(role, effective.gain, loop)) return null;
     const source = c.createBufferSource(),
       gain = c.createGain(),
@@ -421,6 +608,7 @@ export class AudioDirector {
       return true;
     }
     this.stats.dropped++;
+    this.stats.budgetDropped++;
     if (isCritical(role)) this.stats.protectedDropped++;
     return false;
   }
@@ -472,9 +660,9 @@ export class AudioDirector {
     o.ry = m[1];
     o.rz = m[2];
     o.aspect = camera.aspect || 1;
+    o.distance = Math.hypot(p.x - focus.x, p.y - focus.y, p.z - focus.z);
     o.halfHeight =
-      Math.hypot(p.x - focus.x, p.y - focus.y, p.z - focus.z) *
-      Math.tan((camera.getEffectiveFOV() * Math.PI) / 360);
+      o.distance * Math.tan((camera.getEffectiveFOV() * Math.PI) / 360);
     this.listener.x = o.x;
     this.listener.y = o.y;
     this.listener.z = o.z;
@@ -591,10 +779,16 @@ export class AudioDirector {
     if (candidates.length <= available) groups = candidates.map((q) => [q]);
     else {
       const representable = candidates.filter(
-        (q) => q.spatial && canRepresent(q.role),
+        (q) =>
+          this.options.oneshotRepresent && q.spatial && canRepresent(q.role),
       );
       const others = candidates
-        .filter((q) => !q.spatial || !canRepresent(q.role))
+        .filter(
+          (q) =>
+            !this.options.oneshotRepresent ||
+            !q.spatial ||
+            !canRepresent(q.role),
+        )
         .map((q) => [q]);
       groups = others.concat(
         clusterCandidates(
@@ -663,7 +857,10 @@ export class AudioDirector {
       stat.eligibleEnergy += energy;
       if (!v) {
         stat.dropped += group.length;
-        if (group.length > 1) this.stats.dropped += group.length - 1;
+        if (group.length > 1) {
+          this.stats.dropped += group.length - 1;
+          this.stats.budgetDropped += group.length - 1;
+        }
         continue;
       }
       stat.representedEnergy += energy;
@@ -678,6 +875,7 @@ export class AudioDirector {
     if (!this.context) return;
     if (useObservation) this.updateObservation(camera, focus);
     this.updateSpatial(this.context.currentTime);
+    if (this.debug) this.trimBudget();
     if (state.time < this.lastSample) {
       this.stopAll();
       this.rays.clear();
@@ -802,7 +1000,7 @@ export class AudioDirector {
       (g) => g.members.length > 1 && now - g.startedAt < 0.3,
     );
     const groups =
-      demand <= capacity && !holdClusters
+      !this.options.loopRepresent || (demand <= capacity && !holdClusters)
         ? candidates.map((c) => [c])
         : clusterCandidates(
             candidates,
