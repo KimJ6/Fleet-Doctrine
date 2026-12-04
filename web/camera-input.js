@@ -1,5 +1,5 @@
 import * as THREE from "three";
-export function createCameraInput({ camera, orbit, bounds }) {
+export function createCameraInput({ camera, orbit, bounds, onManualMove }) {
   const cameraKeys = new Set();
   const cameraKeyCodes = new Set([
     "KeyW",
@@ -43,9 +43,45 @@ export function createCameraInput({ camera, orbit, bounds }) {
   const max = new THREE.Vector3(bounds.max.x, bounds.max.y, bounds.max.z);
   const radius = max.clone().sub(min).length() * 0.5;
   const delta = new THREE.Vector3(),
-    previous = new THREE.Vector3();
+    previous = new THREE.Vector3(),
+    boundedTarget = new THREE.Vector3(),
+    panStart = new THREE.Vector3(),
+    alignTarget = new THREE.Vector3(),
+    spherical = new THREE.Spherical();
   let follow = null,
-    transition = null;
+    transition = null,
+    panPointer = null,
+    panMoved = false;
+  orbit.rotateSpeed = 0.7;
+  orbit.dampingFactor = 0.12;
+  function constrainTarget() {
+    boundedTarget.copy(orbit.target).clamp(min, max).sub(orbit.target);
+    orbit.target.add(boundedTarget);
+    camera.position.add(boundedTarget);
+  }
+  const element = orbit.domElement;
+  element.addEventListener("pointerdown", (event) => {
+    if (event.button !== 1) return;
+    panPointer = event.pointerId;
+    panMoved = false;
+    panStart.copy(orbit.target);
+  });
+  function checkPan() {
+    if (panPointer === null) return;
+    constrainTarget();
+    if (panMoved && panStart.distanceToSquared(orbit.target) > 1e-12) onManualMove();
+    panStart.copy(orbit.target);
+  }
+  element.addEventListener("pointermove", (event) => {
+    if (event.pointerId === panPointer) {
+      if (event.movementX || event.movementY) panMoved = true;
+      checkPan();
+    }
+  });
+  window.addEventListener("pointerup", (event) => {
+    if (event.pointerId === panPointer) { checkPan(); panPointer = null; }
+  });
+  element.addEventListener("pointercancel", () => { panPointer = null; });
   orbit.addEventListener("start", () => {
     transition = null;
   });
@@ -84,22 +120,16 @@ export function createCameraInput({ camera, orbit, bounds }) {
     const startSpherical = new THREE.Spherical().setFromVector3(
       camera.position.clone().sub(orbit.target),
     );
-    const endSpherical = new THREE.Spherical().setFromVector3(
-      new THREE.Vector3(1, 0.8, 1).normalize().multiplyScalar(distance),
-    );
-    const angle =
-      THREE.MathUtils.euclideanModulo(
-        endSpherical.theta - startSpherical.theta + Math.PI,
-        2 * Math.PI,
-      ) - Math.PI;
+    const endSpherical = startSpherical.clone();
+    endSpherical.radius = distance;
     transition = {
       elapsed: 0,
-      duration: 0.85,
+      duration: 0.4,
       startTarget: orbit.target.clone(),
       endTarget: target.clone(),
       startSpherical,
       endSpherical,
-      angle,
+      angle: 0,
     };
   }
   function stopFollowing() {
@@ -117,7 +147,7 @@ export function createCameraInput({ camera, orbit, bounds }) {
     );
     transition = {
       elapsed: 0,
-      duration: 0.85,
+      duration: 0.4,
       startTarget: orbit.target.clone(),
       endTarget: orbit.target.clone().add(shift),
       startSpherical,
@@ -139,14 +169,13 @@ export function createCameraInput({ camera, orbit, bounds }) {
         previous.copy(position);
       } else stopFollowing();
     }
-    if (transition && cameraKeys.size) transition = null;
     if (transition) {
       const t = transition;
       t.elapsed = Math.min(t.duration, t.elapsed + dt);
       const progress = t.elapsed / t.duration,
         ease = progress * progress * (3 - 2 * progress);
       orbit.target.lerpVectors(t.startTarget, t.endTarget, ease);
-      const spherical = new THREE.Spherical(
+      spherical.set(
         THREE.MathUtils.lerp(
           t.startSpherical.radius,
           t.endSpherical.radius,
@@ -159,6 +188,8 @@ export function createCameraInput({ camera, orbit, bounds }) {
       if (progress >= 1) transition = null;
     }
     orbit.update();
+    constrainTarget();
+    checkPan();
     moveCamera(dt);
     const distance = camera.position.distanceTo(orbit.target);
     if (distance > orbit.maxDistance)
@@ -170,8 +201,9 @@ export function createCameraInput({ camera, orbit, bounds }) {
   }
   updateLimit();
   function moveCamera(dt) {
-    camera.getWorldDirection(cameraForward);
-    cameraRight.setFromMatrixColumn(camera.matrix, 0).normalize();
+    const azimuth = orbit.getAzimuthalAngle();
+    cameraForward.set(-Math.sin(azimuth), 0, -Math.cos(azimuth));
+    cameraRight.set(Math.cos(azimuth), 0, -Math.sin(azimuth));
     cameraMove.set(0, 0, 0);
     if (cameraKeys.has("KeyW")) cameraMove.add(cameraForward);
     if (cameraKeys.has("KeyS")) cameraMove.sub(cameraForward);
@@ -184,14 +216,34 @@ export function createCameraInput({ camera, orbit, bounds }) {
         .normalize()
         .multiplyScalar(
           THREE.MathUtils.clamp(
-            camera.position.distanceTo(orbit.target) * 0.75,
-            20,
+            camera.position.distanceTo(orbit.target) * 0.65,
+            2,
             200,
           ) * dt,
         );
-      camera.position.add(cameraMove);
-      orbit.target.add(cameraMove);
+      boundedTarget.copy(orbit.target).add(cameraMove).clamp(min, max);
+      cameraMove.copy(boundedTarget).sub(orbit.target);
+      if (cameraMove.lengthSq() > 1e-12) {
+        onManualMove();
+        camera.position.add(cameraMove);
+        orbit.target.add(cameraMove);
+      }
     }
+  }
+  function align(direction) {
+    transition = null;
+    alignTarget.copy(orbit.target);
+    const distance = camera.position.distanceTo(orbit.target);
+    const damping = orbit.enableDamping;
+    orbit.enableDamping = false;
+    orbit.update();
+    orbit.enableDamping = damping;
+    orbit.target.copy(alignTarget);
+    camera.position.copy(orbit.target).addScaledVector(direction, distance);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(orbit.target);
+    orbit.update();
+    constrainTarget();
   }
   return {
     cameraKeys,
@@ -200,5 +252,6 @@ export function createCameraInput({ camera, orbit, bounds }) {
     stopFollowing,
     retargetFollowing,
     updateLimit,
+    align,
   };
 }

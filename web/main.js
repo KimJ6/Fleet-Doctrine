@@ -292,10 +292,12 @@ const {
   stopFollowing: stopCameraFollowing,
   retargetFollowing,
   updateLimit,
+  align: alignCameraDirection,
 } = createCameraInput({
   camera,
   orbit,
   bounds: MOVEMENT_BOUNDS,
+  onManualMove: () => stopFollowing(),
 });
 scene.add(new THREE.HemisphereLight(0xddeaff, 0x44536c, 2));
 const light = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -847,17 +849,11 @@ window.addEventListener("keydown", (event) => {
   selectFleet(fleet);
 });
 function alignCamera(plane) {
-  const target = selected ? selected.anchor : orbit.target;
-  const distance = Math.max(camera.position.distanceTo(orbit.target), 12);
   const direction = new THREE.Vector3(...planeDefinitions[plane].direction);
   // OrbitControls uses +Y up; a tiny offset avoids its polar singularity.
   if (plane === "XZ") direction.z = 0.001;
   direction.normalize();
-  orbit.target.copy(target);
-  camera.position.copy(target).addScaledVector(direction, distance);
-  camera.up.set(0, 1, 0);
-  camera.lookAt(orbit.target);
-  orbit.update();
+  alignCameraDirection(direction);
 }
 for (const button of document.querySelectorAll("[data-camera-plane]"))
   button.addEventListener("click", () => {
