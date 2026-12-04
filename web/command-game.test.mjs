@@ -244,6 +244,7 @@ try {
   });
   assert.equal(responses.length,2);
   assert(responses.every(response=>response.plan.integratedPlan));
+  assert(responses.every(response=>response.plan.integratedPlan.selection === "v1-legacy"));
   assert.deepEqual(responses[0].stamp,workerInput.stamp);
   assert.deepEqual(responses[1].stamp,responseInput.input.stamp);
   assert.equal(responses[1].plan.jumps?.length??0,0);
