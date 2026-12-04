@@ -134,6 +134,10 @@ if (new URLSearchParams(location.search).get("profile") === "1")
     wallMs: 0,
     cappedMs: 0,
     droppedStepMs: 0,
+    maxFrameMs: 0,
+    cappedFrames: 0,
+    droppedFrames: 0,
+    maxDroppedMs: 0,
   };
 // Explicit opt-in for the developer-only compound/sphere browser observation.
 const compoundTicks = Number(profileOptions.get("diagnosticTicks"));
@@ -182,7 +186,10 @@ if (
       return unit;
     });
     invalidateRoster(state, f);
-    f.anchor.set(index % 2 === 0 ? -15 : 15, 0, f.team === "ALLY" ? 30 : -30);
+    f.anchor.set(index % 2 === 0 ? -15 : 15, 0, f.team === "ALLY" ? 15 : -15);
+    // Rebuild the command corridor at the benchmark spawn, not the normal start location.
+    f.lineOperation = null;
+    setDestination(f, null);
     f.spacingLevels = { x: "tight", y: "tight", z: "tight" };
     f.size.copy(sizeForSpacing(f.ships.length, f.spacingLevels));
     setCombatPolicy(f, "LINE");
@@ -370,11 +377,11 @@ function updateZoneVisuals() {
           " 점령 " +
           Math.round(z.captureProgress * 100) +
           "%" +
-          (state.phase === "RUNNING" && !state.simulationPaused && z.captureActive
+          (state.phase === "RUNNING" &&
+          !state.simulationPaused &&
+          z.captureActive
             ? " · 남은 " +
-              Math.ceil(
-                (1 - z.captureProgress) * zoneCaptureSeconds(z),
-              ) +
+              Math.ceil((1 - z.captureProgress) * zoneCaptureSeconds(z)) +
               "초"
             : contested || state.simulationPaused
               ? " · 정지"
@@ -511,7 +518,25 @@ const pickRay = new THREE.Raycaster(),
   pickNdc = new THREE.Vector2(),
   pickPlane = new THREE.Plane(),
   pickWorld = new THREE.Vector3();
-const picker = createCommandPicker({ state, camera, scene, renderer, getDraft:()=>draft, getSelected:()=>selected, isMenuOpen:()=>isMenuOpen(), pickMarker, COMMAND_GRID, BATTLEFIELD, gridToWorld, worldToNearestGrid, insideBattlefield, pickRay, pickNdc, pickPlane, pickWorld });
+const picker = createCommandPicker({
+  state,
+  camera,
+  scene,
+  renderer,
+  getDraft: () => draft,
+  getSelected: () => selected,
+  isMenuOpen: () => isMenuOpen(),
+  pickMarker,
+  COMMAND_GRID,
+  BATTLEFIELD,
+  gridToWorld,
+  worldToNearestGrid,
+  insideBattlefield,
+  pickRay,
+  pickNdc,
+  pickPlane,
+  pickWorld,
+});
 const {
   startPicking,
   endPicking,
@@ -570,9 +595,19 @@ const tacticalGuides = createTacticalGuides({
   getSelected: () => selected,
   getCamera: () => activeCamera,
   getChosenShip: () => chosenShip,
-  getHoveredFleet: () => !draft && !isMenuOpen() && !pointerStart && !draggedShip && !draggedReserve ? hoveredFleetId : null,
+  getHoveredFleet: () =>
+    !draft && !isMenuOpen() && !pointerStart && !draggedShip && !draggedReserve
+      ? hoveredFleetId
+      : null,
   onFleetLabelHover: (id) => {
-    hoveredFleetId = !draft && !isMenuOpen() && !draggedShip && !draggedReserve && friendly.some((f) => f.id === id) ? id : null;
+    hoveredFleetId =
+      !draft &&
+      !isMenuOpen() &&
+      !draggedShip &&
+      !draggedReserve &&
+      friendly.some((f) => f.id === id)
+        ? id
+        : null;
   },
   onFleetLabel: (id, track) => {
     if (draft || draggedShip || draggedReserve) return;
@@ -720,11 +755,21 @@ function selectFleet(fleet) {
   drawMinimap();
 }
 function clearFleetSelection() {
-  if (!selected) { stopFollowing(); return; }
-  cancelFleetToggle(); closeMenu(); stopFollowing();
-  selected = null; chosenShip = null; fleetPanelOpen = false;
+  if (!selected) {
+    stopFollowing();
+    return;
+  }
+  cancelFleetToggle();
+  closeMenu();
+  stopFollowing();
+  selected = null;
+  chosenShip = null;
+  fleetPanelOpen = false;
   document.body.classList.remove("fleet-open");
-  tacticalGuides.invalidate(); setError(""); syncUI(); drawMinimap();
+  tacticalGuides.invalidate();
+  setError("");
+  syncUI();
+  drawMinimap();
 }
 function selectFleetFromField(fleet) {
   chosenShip = null;
@@ -754,8 +799,17 @@ window.addEventListener("keydown", (event) => {
   )
     return;
   if (event.code === "Space") {
-    if (isMenuOpen() || (target instanceof Element && target.closest("button,a,[role=button]") && !target.closest("#fleet-tabs, .ship, #viewport button[data-fleet-id]"))) return;
-    const ship = selected?.ships.find((item) => item.id === chosenShip && item.alive && item.fieldActive !== false);
+    if (
+      isMenuOpen() ||
+      (target instanceof Element &&
+        target.closest("button,a,[role=button]") &&
+        !target.closest("#fleet-tabs, .ship, #viewport button[data-fleet-id]"))
+    )
+      return;
+    const ship = selected?.ships.find(
+      (item) =>
+        item.id === chosenShip && item.alive && item.fieldActive !== false,
+    );
     if (ship) focusShip(ship);
     else if (selected) focusFleet(selected);
     event.preventDefault();
@@ -844,68 +898,481 @@ renderer.domElement.addEventListener("pointerdown", (event) => {
   };
 });
 renderer.domElement.addEventListener("pointermove", (event) => {
-  if(pointerStart && Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4) pointerStart.dragged=true;
+  if (
+    pointerStart &&
+    Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) >
+      4
+  )
+    pointerStart.dragged = true;
   picker.setPointer(event);
 });
-renderer.domElement.addEventListener("pointerleave", () => picker.clearPointer());
+renderer.domElement.addEventListener("pointerleave", () =>
+  picker.clearPointer(),
+);
 // A right-button gesture is resolved once, on release, independently of ship picking.
-let rightGesture = null, suppressSelectionUntil = 0, suppressContextUntil = 0, suppressBackUntil = 0;
-viewport.addEventListener('contextmenu', e => e.preventDefault());
-viewport.addEventListener('pointerdown', e => {
-  if(e.button !== 2) { if(rightGesture) rightGesture=null; return; }
-  if(isMenuOpen()){closeMenu();syncUI();rightGesture=null;e.preventDefault();return;}
-  rightGesture={id:e.pointerId,x:e.clientX,y:e.clientY,target:e.target,dragged:false};
-});
-viewport.addEventListener('pointermove', e => { if(rightGesture && Math.hypot(e.clientX-rightGesture.x,e.clientY-rightGesture.y)>4)rightGesture.dragged=true; });
-viewport.addEventListener('pointerup', e => {
-  if(e.button!==2||!rightGesture)return; const g=rightGesture;rightGesture=null;
-  if(g.id!==e.pointerId||g.dragged||Math.hypot(e.clientX-g.x,e.clientY-g.y)>4)return;
-  if(draft){commitPick(e);return;}
-  const label=g.target.closest?.('button[data-fleet-id]');
-  if(picker.isSelectedMarker(g.target) || (label && label.dataset.fleetId===selected?.id)){openMenu(e);return;}
-  if(label || g.target!==renderer.domElement)return;
-  const sample=picker.sampleXZ(e);if(sample)startPicking(sample.point);
-});
-viewport.addEventListener('pointercancel',()=>{rightGesture=null;});
-window.addEventListener('blur',()=>{rightGesture=null;pointerStart=null;picker.clearPointer();});
-window.addEventListener('pointerdown',e=>{if(e.button===4&&(draft||isMenuOpen())){e.preventDefault();suppressBackUntil=performance.now()+500;if(draft)endPicking();else {closeMenu();syncUI();}}},true);
-window.addEventListener('auxclick',e=>{if(e.button===4&&performance.now()<suppressBackUntil)e.preventDefault();},true);
-renderer.domElement.addEventListener('lostpointercapture',()=>{rightGesture=null;pointerStart=null;});
-$('fleet-tabs').addEventListener('contextmenu',e=>{e.preventDefault();if(performance.now()<suppressContextUntil)return;const tab=e.target.closest('[data-fleet-id]');if(!draft&&tab?.dataset.fleetId===selected?.id){if(isMenuOpen())closeMenu();else openMenu(e);}});
-// Dismiss an open menu without forwarding the same gesture to other controls.
-document.addEventListener('pointerdown',e=>{if(!isMenuOpen()||$('pick-panel').contains(e.target))return;closeMenu();syncUI();suppressContextUntil=performance.now()+500;e.preventDefault();e.stopImmediatePropagation();},true);
-// Screen-space limits are CSS pixels and deliberately independent of devicePixelRatio.
-const FLEET_PICK = Object.freeze({shipMargin:18,hullMargin:10,maxBoundaryDistance:48,ambiguityPixels:4,ambiguityDepth:.02,hoverInterval:1000/30});
-const selectionBox=new THREE.Box3(),selectionPoint=new THREE.Vector3(),selectionCenter=new THREE.Vector3();
-const selectionRoots=[],selectionHits=[],selectionShips=[],selectionGroups=new Map(),selectionBounds=new Map(),selectionCandidates=[],selectionCandidatePool=[],hullSorted=[],hullLower=[],hullUpper=[],hullResult=[],selectionMouse={x:0,y:0};
-let selectionRect=null;new ResizeObserver(()=>{selectionRect=null;}).observe(renderer.domElement);window.addEventListener("resize",()=>{selectionRect=null;});
-let lastSelectionClick=null,lastHoverTime=-Infinity;
-function pointRectDistance(x,y,r){return Math.hypot(Math.max(r.left-x,0,x-r.right),Math.max(r.top-y,0,y-r.bottom));}
-function segmentDistance(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,l=dx*dx+dy*dy,t=l?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/l)):0;return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);}
-function hullFor(points){hullSorted.length=0;hullSorted.push(...points);hullSorted.sort((a,b)=>a.x-b.x||a.y-b.y);hullLower.length=hullUpper.length=hullResult.length=0;const cross=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);if(hullSorted.length<2){hullResult.push(...hullSorted);return hullResult;}for(const p of hullSorted){while(hullLower.length>1&&cross(hullLower[hullLower.length-2],hullLower[hullLower.length-1],p)<=0)hullLower.pop();hullLower.push(p);}for(let i=hullSorted.length-1;i>=0;i--){const p=hullSorted[i];while(hullUpper.length>1&&cross(hullUpper[hullUpper.length-2],hullUpper[hullUpper.length-1],p)<=0)hullUpper.pop();hullUpper.push(p);}hullLower.pop();hullUpper.pop();hullResult.push(...hullLower,...hullUpper);return hullResult;}
-function hullDistance(point,hull){if(!hull.length)return Infinity;if(hull.length===1)return Math.hypot(point.x-hull[0].x,point.y-hull[0].y);let inside=hull.length>2,minimum=Infinity;for(let i=0;i<(hull.length===2?1:hull.length);i++){const a=hull[i],b=hull[(i+1)%hull.length];minimum=Math.min(minimum,segmentDistance(point,a,b));if((b.x-a.x)*(point.y-a.y)-(b.y-a.y)*(point.x-a.x)<0)inside=false;}return inside?0:minimum;}
-function resolveBattleSelection(event,measure=false){
-  const rect=measure||!selectionRect?(selectionRect=renderer.domElement.getBoundingClientRect()):selectionRect,x=event.clientX,y=event.clientY,roster=getRoster(state);if(!rect.width||!rect.height||x<rect.left||x>rect.right||y<rect.top||y>rect.bottom)return {kind:'blocked'};
-  selectionRoots.length=0;selectionShips.length=0;selectionCandidates.length=0;for(const [fleet,group] of selectionGroups){if(!state.fleets.includes(fleet))selectionGroups.delete(fleet);else group.length=0;}for(const id of selectionBounds.keys())if(!views.has(id))selectionBounds.delete(id);
-  for(const [id,view] of views){const ship=roster.liveShipById.get(id),fleet=ship&&roster.fleetById.get(ship.fleetId);if(!ship||!fleet||!view.visible||ship.jumpState)continue;
-    selectionBox.setFromObject(view);if(selectionBox.isEmpty())continue;selectionBox.getCenter(selectionCenter).project(camera);const depth=selectionCenter.z;let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity,clipped=false;
-    for(let mask=0;mask<8;mask++){selectionPoint.set(mask&1?selectionBox.max.x:selectionBox.min.x,mask&2?selectionBox.max.y:selectionBox.min.y,mask&4?selectionBox.max.z:selectionBox.min.z).project(camera);if(!Number.isFinite(selectionPoint.x)||!Number.isFinite(selectionPoint.y)||selectionPoint.z < -1||selectionPoint.z > 1){clipped=true;break;}const px=rect.left+(selectionPoint.x+1)*rect.width/2,py=rect.top+(1-selectionPoint.y)*rect.height/2;left=Math.min(left,px);right=Math.max(right,px);top=Math.min(top,py);bottom=Math.max(bottom,py);}
-    if(clipped){left=rect.left;right=rect.right;top=rect.top;bottom=rect.bottom;}
-    if(right<rect.left||left>rect.right||bottom<rect.top||top>rect.bottom)continue;
-    let projected=selectionBounds.get(id);if(!projected){projected={};selectionBounds.set(id,projected);}Object.assign(projected,{id,ship,fleet,view,left,right,top,bottom,clipped,x:rect.left+(selectionCenter.x+1)*rect.width/2,y:rect.top+(1-selectionCenter.y)*rect.height/2,depth});selectionShips.push(projected);
-    if(x>=left&&x<=right&&y>=top&&y<=bottom){view.userData.pickShipId=id;selectionRoots.push(view);}
+let rightGesture = null,
+  suppressSelectionUntil = 0,
+  suppressContextUntil = 0,
+  suppressBackUntil = 0;
+viewport.addEventListener("contextmenu", (e) => e.preventDefault());
+viewport.addEventListener("pointerdown", (e) => {
+  if (e.button !== 2) {
+    if (rightGesture) rightGesture = null;
+    return;
   }
-  pickNdc.set((x-rect.left)/rect.width*2-1,-(y-rect.top)/rect.height*2+1);pickRay.setFromCamera(pickNdc,camera);selectionHits.length=0;pickRay.intersectObjects(selectionRoots,true,selectionHits);
-  for(const hit of selectionHits){let node=hit.object,visible=true,id=null;while(node){if(!node.visible&&!node.userData.instanceHidden)visible=false;if(node.userData.pickShipId)id=node.userData.pickShipId;node=node.parent;}if(!visible||!id)continue;const ship=roster.liveShipById.get(id),fleet=ship&&roster.fleetById.get(ship.fleetId);if(!ship||!fleet||fleet.team!=='ALLY')return {kind:'blocked'};return {kind:'ship',fleet,ship};}
-  for(const projected of selectionShips){if(projected.clipped||projected.depth < -1||projected.depth > 1)continue;let group=selectionGroups.get(projected.fleet);if(!group)selectionGroups.set(projected.fleet,group=[]);group.push(projected);}
-  selectionMouse.x=x;selectionMouse.y=y;for(const [fleet,ships] of selectionGroups){if(!ships.length)continue;let nearest=Infinity,depth=Infinity;for(const ship of ships){const d=pointRectDistance(x,y,ship);if(d<nearest){nearest=d;depth=ship.depth;}}if(nearest>FLEET_PICK.maxBoundaryDistance)continue;const hull=hullFor(ships),distance=hullDistance(selectionMouse,hull);if(distance>FLEET_PICK.hullMargin&&nearest>FLEET_PICK.shipMargin)continue;const entry=selectionCandidatePool[selectionCandidates.length]??(selectionCandidatePool[selectionCandidates.length]={});Object.assign(entry,{fleet,nearest,depth});selectionCandidates.push(entry);}
-  selectionCandidates.sort((a,b)=>a.nearest-b.nearest||a.depth-b.depth);if(!selectionCandidates.length)return {kind:'empty'};const best=selectionCandidates[0],second=selectionCandidates[1];if(second&&Math.abs(best.nearest-second.nearest)<=FLEET_PICK.ambiguityPixels&&Math.abs(best.depth-second.depth)<=FLEET_PICK.ambiguityDepth)return {kind:'blocked'};return best.fleet.team==='ALLY'?{kind:'fleet',fleet:best.fleet}:{kind:'blocked'};
+  if (isMenuOpen()) {
+    closeMenu();
+    syncUI();
+    rightGesture = null;
+    e.preventDefault();
+    return;
+  }
+  rightGesture = {
+    id: e.pointerId,
+    x: e.clientX,
+    y: e.clientY,
+    target: e.target,
+    dragged: false,
+  };
+});
+viewport.addEventListener("pointermove", (e) => {
+  if (
+    rightGesture &&
+    Math.hypot(e.clientX - rightGesture.x, e.clientY - rightGesture.y) > 4
+  )
+    rightGesture.dragged = true;
+});
+viewport.addEventListener("pointerup", (e) => {
+  if (e.button !== 2 || !rightGesture) return;
+  const g = rightGesture;
+  rightGesture = null;
+  if (
+    g.id !== e.pointerId ||
+    g.dragged ||
+    Math.hypot(e.clientX - g.x, e.clientY - g.y) > 4
+  )
+    return;
+  if (draft) {
+    commitPick(e);
+    return;
+  }
+  const label = g.target.closest?.("button[data-fleet-id]");
+  if (
+    picker.isSelectedMarker(g.target) ||
+    (label && label.dataset.fleetId === selected?.id)
+  ) {
+    openMenu(e);
+    return;
+  }
+  if (label || g.target !== renderer.domElement) return;
+  const sample = picker.sampleXZ(e);
+  if (sample) startPicking(sample.point);
+});
+viewport.addEventListener("pointercancel", () => {
+  rightGesture = null;
+});
+window.addEventListener("blur", () => {
+  rightGesture = null;
+  pointerStart = null;
+  picker.clearPointer();
+});
+window.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (e.button === 4 && (draft || isMenuOpen())) {
+      e.preventDefault();
+      suppressBackUntil = performance.now() + 500;
+      if (draft) endPicking();
+      else {
+        closeMenu();
+        syncUI();
+      }
+    }
+  },
+  true,
+);
+window.addEventListener(
+  "auxclick",
+  (e) => {
+    if (e.button === 4 && performance.now() < suppressBackUntil)
+      e.preventDefault();
+  },
+  true,
+);
+renderer.domElement.addEventListener("lostpointercapture", () => {
+  rightGesture = null;
+  pointerStart = null;
+});
+$("fleet-tabs").addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  if (performance.now() < suppressContextUntil) return;
+  const tab = e.target.closest("[data-fleet-id]");
+  if (!draft && tab?.dataset.fleetId === selected?.id) {
+    if (isMenuOpen()) closeMenu();
+    else openMenu(e);
+  }
+});
+// Dismiss an open menu without forwarding the same gesture to other controls.
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (!isMenuOpen() || $("pick-panel").contains(e.target)) return;
+    closeMenu();
+    syncUI();
+    suppressContextUntil = performance.now() + 500;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  },
+  true,
+);
+// Screen-space limits are CSS pixels and deliberately independent of devicePixelRatio.
+const FLEET_PICK = Object.freeze({
+  shipMargin: 18,
+  hullMargin: 10,
+  maxBoundaryDistance: 48,
+  ambiguityPixels: 4,
+  ambiguityDepth: 0.02,
+  hoverInterval: 1000 / 30,
+});
+const selectionBox = new THREE.Box3(),
+  selectionPoint = new THREE.Vector3(),
+  selectionCenter = new THREE.Vector3();
+const selectionRoots = [],
+  selectionHits = [],
+  selectionShips = [],
+  selectionGroups = new Map(),
+  selectionBounds = new Map(),
+  selectionCandidates = [],
+  selectionCandidatePool = [],
+  hullSorted = [],
+  hullLower = [],
+  hullUpper = [],
+  hullResult = [],
+  selectionMouse = { x: 0, y: 0 };
+let selectionRect = null;
+new ResizeObserver(() => {
+  selectionRect = null;
+}).observe(renderer.domElement);
+window.addEventListener("resize", () => {
+  selectionRect = null;
+});
+let lastSelectionClick = null,
+  lastHoverTime = -Infinity;
+function pointRectDistance(x, y, r) {
+  return Math.hypot(
+    Math.max(r.left - x, 0, x - r.right),
+    Math.max(r.top - y, 0, y - r.bottom),
+  );
 }
-function applyBattleSelection(result){if(result.kind==='ship'){fleetPanelOpen=true;document.body.classList.add('fleet-open');selectFleet(result.fleet);chosenShip=result.ship.id;refreshShips();updateShipSelection();state.lastRosterRefresh=-Infinity;updatePanel(performance.now());shipCards.get(result.ship.id)?.scrollIntoView({block:'nearest'});}else if(result.kind==='fleet')selectFleetFromField(result.fleet);else if(result.kind==='empty')clearFleetSelection();}
-renderer.domElement.addEventListener('pointermove',event=>{if(draft||isMenuOpen()||pointerStart||draggedShip||draggedReserve){hoveredFleetId=null;return;}const now=performance.now();if(now-lastHoverTime<FLEET_PICK.hoverInterval)return;lastHoverTime=now;const result=resolveBattleSelection(event);hoveredFleetId=result.kind==='ship'||result.kind==='fleet'?result.fleet.id:null;});
-renderer.domElement.addEventListener('pointerenter',()=>{selectionRect=null;});renderer.domElement.addEventListener('pointerleave',()=>{hoveredFleetId=null;});
-renderer.domElement.addEventListener('pointerup',event=>{if(event.button!==0||!pointerStart||pointerStart.id!==event.pointerId||pointerStart.dragged||Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>4){pointerStart=null;lastSelectionClick=null;return;}pointerStart=null;if(draft){lastSelectionClick=null;suppressSelectionUntil=performance.now()+500;endPicking();return;}if(isMenuOpen())return;const result=resolveBattleSelection(event,true);lastSelectionClick={result,x:event.clientX,y:event.clientY};applyBattleSelection(result);});
-renderer.domElement.addEventListener('dblclick',event=>{if(draft||isMenuOpen()||performance.now()<suppressSelectionUntil||event.button!==0||!lastSelectionClick||Math.hypot(event.clientX-lastSelectionClick.x,event.clientY-lastSelectionClick.y)>4)return;const result=lastSelectionClick.result;if(result.kind==='ship')focusShip(result.ship);else if(result.kind==='fleet')focusFleet(result.fleet);});
+function segmentDistance(p, a, b) {
+  const dx = b.x - a.x,
+    dy = b.y - a.y,
+    l = dx * dx + dy * dy,
+    t = l
+      ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l))
+      : 0;
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+function hullFor(points) {
+  hullSorted.length = 0;
+  hullSorted.push(...points);
+  hullSorted.sort((a, b) => a.x - b.x || a.y - b.y);
+  hullLower.length = hullUpper.length = hullResult.length = 0;
+  const cross = (a, b, c) =>
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  if (hullSorted.length < 2) {
+    hullResult.push(...hullSorted);
+    return hullResult;
+  }
+  for (const p of hullSorted) {
+    while (
+      hullLower.length > 1 &&
+      cross(
+        hullLower[hullLower.length - 2],
+        hullLower[hullLower.length - 1],
+        p,
+      ) <= 0
+    )
+      hullLower.pop();
+    hullLower.push(p);
+  }
+  for (let i = hullSorted.length - 1; i >= 0; i--) {
+    const p = hullSorted[i];
+    while (
+      hullUpper.length > 1 &&
+      cross(
+        hullUpper[hullUpper.length - 2],
+        hullUpper[hullUpper.length - 1],
+        p,
+      ) <= 0
+    )
+      hullUpper.pop();
+    hullUpper.push(p);
+  }
+  hullLower.pop();
+  hullUpper.pop();
+  hullResult.push(...hullLower, ...hullUpper);
+  return hullResult;
+}
+function hullDistance(point, hull) {
+  if (!hull.length) return Infinity;
+  if (hull.length === 1)
+    return Math.hypot(point.x - hull[0].x, point.y - hull[0].y);
+  let inside = hull.length > 2,
+    minimum = Infinity;
+  for (let i = 0; i < (hull.length === 2 ? 1 : hull.length); i++) {
+    const a = hull[i],
+      b = hull[(i + 1) % hull.length];
+    minimum = Math.min(minimum, segmentDistance(point, a, b));
+    if ((b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x) < 0)
+      inside = false;
+  }
+  return inside ? 0 : minimum;
+}
+function resolveBattleSelection(event, measure = false) {
+  const rect =
+      measure || !selectionRect
+        ? (selectionRect = renderer.domElement.getBoundingClientRect())
+        : selectionRect,
+    x = event.clientX,
+    y = event.clientY,
+    roster = getRoster(state);
+  if (
+    !rect.width ||
+    !rect.height ||
+    x < rect.left ||
+    x > rect.right ||
+    y < rect.top ||
+    y > rect.bottom
+  )
+    return { kind: "blocked" };
+  selectionRoots.length = 0;
+  selectionShips.length = 0;
+  selectionCandidates.length = 0;
+  for (const [fleet, group] of selectionGroups) {
+    if (!state.fleets.includes(fleet)) selectionGroups.delete(fleet);
+    else group.length = 0;
+  }
+  for (const id of selectionBounds.keys())
+    if (!views.has(id)) selectionBounds.delete(id);
+  for (const [id, view] of views) {
+    const ship = roster.liveShipById.get(id),
+      fleet = ship && roster.fleetById.get(ship.fleetId);
+    if (!ship || !fleet || !view.visible || ship.jumpState) continue;
+    selectionBox.setFromObject(view);
+    if (selectionBox.isEmpty()) continue;
+    selectionBox.getCenter(selectionCenter).project(camera);
+    const depth = selectionCenter.z;
+    let left = Infinity,
+      right = -Infinity,
+      top = Infinity,
+      bottom = -Infinity,
+      clipped = false;
+    for (let mask = 0; mask < 8; mask++) {
+      selectionPoint
+        .set(
+          mask & 1 ? selectionBox.max.x : selectionBox.min.x,
+          mask & 2 ? selectionBox.max.y : selectionBox.min.y,
+          mask & 4 ? selectionBox.max.z : selectionBox.min.z,
+        )
+        .project(camera);
+      if (
+        !Number.isFinite(selectionPoint.x) ||
+        !Number.isFinite(selectionPoint.y) ||
+        selectionPoint.z < -1 ||
+        selectionPoint.z > 1
+      ) {
+        clipped = true;
+        break;
+      }
+      const px = rect.left + ((selectionPoint.x + 1) * rect.width) / 2,
+        py = rect.top + ((1 - selectionPoint.y) * rect.height) / 2;
+      left = Math.min(left, px);
+      right = Math.max(right, px);
+      top = Math.min(top, py);
+      bottom = Math.max(bottom, py);
+    }
+    if (clipped) {
+      left = rect.left;
+      right = rect.right;
+      top = rect.top;
+      bottom = rect.bottom;
+    }
+    if (
+      right < rect.left ||
+      left > rect.right ||
+      bottom < rect.top ||
+      top > rect.bottom
+    )
+      continue;
+    let projected = selectionBounds.get(id);
+    if (!projected) {
+      projected = {};
+      selectionBounds.set(id, projected);
+    }
+    Object.assign(projected, {
+      id,
+      ship,
+      fleet,
+      view,
+      left,
+      right,
+      top,
+      bottom,
+      clipped,
+      x: rect.left + ((selectionCenter.x + 1) * rect.width) / 2,
+      y: rect.top + ((1 - selectionCenter.y) * rect.height) / 2,
+      depth,
+    });
+    selectionShips.push(projected);
+    if (x >= left && x <= right && y >= top && y <= bottom) {
+      view.userData.pickShipId = id;
+      selectionRoots.push(view);
+    }
+  }
+  pickNdc.set(
+    ((x - rect.left) / rect.width) * 2 - 1,
+    (-(y - rect.top) / rect.height) * 2 + 1,
+  );
+  pickRay.setFromCamera(pickNdc, camera);
+  selectionHits.length = 0;
+  pickRay.intersectObjects(selectionRoots, true, selectionHits);
+  for (const hit of selectionHits) {
+    let node = hit.object,
+      visible = true,
+      id = null;
+    while (node) {
+      if (!node.visible && !node.userData.instanceHidden) visible = false;
+      if (node.userData.pickShipId) id = node.userData.pickShipId;
+      node = node.parent;
+    }
+    if (!visible || !id) continue;
+    const ship = roster.liveShipById.get(id),
+      fleet = ship && roster.fleetById.get(ship.fleetId);
+    if (!ship || !fleet || fleet.team !== "ALLY") return { kind: "blocked" };
+    return { kind: "ship", fleet, ship };
+  }
+  for (const projected of selectionShips) {
+    if (projected.clipped || projected.depth < -1 || projected.depth > 1)
+      continue;
+    let group = selectionGroups.get(projected.fleet);
+    if (!group) selectionGroups.set(projected.fleet, (group = []));
+    group.push(projected);
+  }
+  selectionMouse.x = x;
+  selectionMouse.y = y;
+  for (const [fleet, ships] of selectionGroups) {
+    if (!ships.length) continue;
+    let nearest = Infinity,
+      depth = Infinity;
+    for (const ship of ships) {
+      const d = pointRectDistance(x, y, ship);
+      if (d < nearest) {
+        nearest = d;
+        depth = ship.depth;
+      }
+    }
+    if (nearest > FLEET_PICK.maxBoundaryDistance) continue;
+    const hull = hullFor(ships),
+      distance = hullDistance(selectionMouse, hull);
+    if (distance > FLEET_PICK.hullMargin && nearest > FLEET_PICK.shipMargin)
+      continue;
+    const entry =
+      selectionCandidatePool[selectionCandidates.length] ??
+      (selectionCandidatePool[selectionCandidates.length] = {});
+    Object.assign(entry, { fleet, nearest, depth });
+    selectionCandidates.push(entry);
+  }
+  selectionCandidates.sort(
+    (a, b) => a.nearest - b.nearest || a.depth - b.depth,
+  );
+  if (!selectionCandidates.length) return { kind: "empty" };
+  const best = selectionCandidates[0],
+    second = selectionCandidates[1];
+  if (
+    second &&
+    Math.abs(best.nearest - second.nearest) <= FLEET_PICK.ambiguityPixels &&
+    Math.abs(best.depth - second.depth) <= FLEET_PICK.ambiguityDepth
+  )
+    return { kind: "blocked" };
+  return best.fleet.team === "ALLY"
+    ? { kind: "fleet", fleet: best.fleet }
+    : { kind: "blocked" };
+}
+function applyBattleSelection(result) {
+  if (result.kind === "ship") {
+    fleetPanelOpen = true;
+    document.body.classList.add("fleet-open");
+    selectFleet(result.fleet);
+    chosenShip = result.ship.id;
+    refreshShips();
+    updateShipSelection();
+    state.lastRosterRefresh = -Infinity;
+    updatePanel(performance.now());
+    shipCards.get(result.ship.id)?.scrollIntoView({ block: "nearest" });
+  } else if (result.kind === "fleet") selectFleetFromField(result.fleet);
+  else if (result.kind === "empty") clearFleetSelection();
+}
+renderer.domElement.addEventListener("pointermove", (event) => {
+  if (draft || isMenuOpen() || pointerStart || draggedShip || draggedReserve) {
+    hoveredFleetId = null;
+    return;
+  }
+  const now = performance.now();
+  if (now - lastHoverTime < FLEET_PICK.hoverInterval) return;
+  lastHoverTime = now;
+  const result = resolveBattleSelection(event);
+  hoveredFleetId =
+    result.kind === "ship" || result.kind === "fleet" ? result.fleet.id : null;
+});
+renderer.domElement.addEventListener("pointerenter", () => {
+  selectionRect = null;
+});
+renderer.domElement.addEventListener("pointerleave", () => {
+  hoveredFleetId = null;
+});
+renderer.domElement.addEventListener("pointerup", (event) => {
+  if (
+    event.button !== 0 ||
+    !pointerStart ||
+    pointerStart.id !== event.pointerId ||
+    pointerStart.dragged ||
+    Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) >
+      4
+  ) {
+    pointerStart = null;
+    lastSelectionClick = null;
+    return;
+  }
+  pointerStart = null;
+  if (draft) {
+    lastSelectionClick = null;
+    suppressSelectionUntil = performance.now() + 500;
+    endPicking();
+    return;
+  }
+  if (isMenuOpen()) return;
+  const result = resolveBattleSelection(event, true);
+  lastSelectionClick = { result, x: event.clientX, y: event.clientY };
+  applyBattleSelection(result);
+});
+renderer.domElement.addEventListener("dblclick", (event) => {
+  if (
+    draft ||
+    isMenuOpen() ||
+    performance.now() < suppressSelectionUntil ||
+    event.button !== 0 ||
+    !lastSelectionClick ||
+    Math.hypot(
+      event.clientX - lastSelectionClick.x,
+      event.clientY - lastSelectionClick.y,
+    ) > 4
+  )
+    return;
+  const result = lastSelectionClick.result;
+  if (result.kind === "ship") focusShip(result.ship);
+  else if (result.kind === "fleet") focusFleet(result.fleet);
+});
 renderer.domElement.addEventListener("pointercancel", () => {
   pointerStart = null;
 });
@@ -1145,7 +1612,8 @@ function syncUI() {
   refreshFleetTabs();
 
   $("start").disabled =
-    !prep || state.aiPlanningLock ||
+    !prep ||
+    state.aiPlanningLock ||
     editing ||
     !prepareUnitView ||
     !state.assetsAvailable ||
@@ -1158,16 +1626,38 @@ function syncUI() {
       : !state.assetsAvailable
         ? "사용 가능한 함선 모델을 확인하세요."
         : "";
-  const reason = state.aiPlanningLock ? "적 지휘 계획 중" : state.result ? "전투가 종료되었습니다." : editing ? "" : balanceError ? "밸런스 데이터: " + balanceError : initialization.phase === "ERROR" ? "초기화 오류: " + initialization.error : !prepareUnitView ? "함선 모델을 불러오는 중입니다." : !state.assetsAvailable ? "사용 가능한 함선 모델을 확인하세요." : "";
+  const reason = state.aiPlanningLock
+    ? "적 지휘 계획 중"
+    : state.result
+      ? "전투가 종료되었습니다."
+      : editing
+        ? ""
+        : balanceError
+          ? "밸런스 데이터: " + balanceError
+          : initialization.phase === "ERROR"
+            ? "초기화 오류: " + initialization.error
+            : !prepareUnitView
+              ? "함선 모델을 불러오는 중입니다."
+              : !state.assetsAvailable
+                ? "사용 가능한 함선 모델을 확인하세요."
+                : "";
   $("start-reason").textContent = reason;
   $("start-reason").hidden = !reason;
   $("start").hidden = state.phase === "RUNNING";
   $("start").textContent = state.time === 0 ? "전투 시작" : "다음 전투";
   $("battle-playback").hidden = state.phase !== "RUNNING";
   $("battle-pause").textContent = state.simulationPaused ? "재생" : "일시정지";
-  $("battle-pause").setAttribute("aria-label", state.simulationPaused ? "전투 재생" : "전투 일시정지");
+  $("battle-pause").setAttribute(
+    "aria-label",
+    state.simulationPaused ? "전투 재생" : "전투 일시정지",
+  );
   for (const button of document.querySelectorAll("[data-battle-speed]"))
-    button.setAttribute("aria-pressed", String(Number(button.dataset.battleSpeed) === (state.simulationSpeed ?? 1)));
+    button.setAttribute(
+      "aria-pressed",
+      String(
+        Number(button.dataset.battleSpeed) === (state.simulationSpeed ?? 1),
+      ),
+    );
   if (fleetPanelOpen && !editing) {
     refreshInputs();
     refreshShips();
@@ -1202,54 +1692,117 @@ for (const button of document.querySelectorAll("[data-battle-speed]"))
     state.simulationSpeed = speed;
     syncUI();
   });
-let aiWorker = null, aiRequestId = 0, aiWorkerGeneration = 0;
+let aiWorker = null,
+  aiRequestId = 0,
+  aiWorkerGeneration = 0;
 function requestEnemyPlan(input, memory, options) {
   return new Promise((resolve, reject) => {
-    const stats = state.aiWorkerDiagnostics ??= {requests:0,errors:0,timeouts:0,rejected:0,generations:0};
+    const stats = (state.aiWorkerDiagnostics ??= {
+      requests: 0,
+      errors: 0,
+      timeouts: 0,
+      rejected: 0,
+      generations: 0,
+    });
     stats.requests++;
     try {
-      if (!aiWorker) { aiWorker = new Worker(new URL("./enemy-ai-worker.js", import.meta.url), {type:"module"}); aiWorkerGeneration++; stats.generations++; }
-      const worker = aiWorker, requestId = ++aiRequestId, sentAt = performance.now();
+      if (!aiWorker) {
+        aiWorker = new Worker(
+          new URL("./enemy-ai-worker.js", import.meta.url),
+          { type: "module" },
+        );
+        aiWorkerGeneration++;
+        stats.generations++;
+      }
+      const worker = aiWorker,
+        requestId = ++aiRequestId,
+        sentAt = performance.now();
       let done = false;
       const finish = (error, plan) => {
         if (done) return;
-        done = true; clearTimeout(timer);
+        done = true;
+        clearTimeout(timer);
         worker.removeEventListener("message", onMessage);
         worker.removeEventListener("error", onError);
         worker.removeEventListener("messageerror", onError);
-        if (error) { stats.errors++; if(String(error).includes("시간 초과"))stats.timeouts++; if(String(error).includes("불일치"))stats.rejected++; worker.terminate(); if (aiWorker === worker) aiWorker = null; reject(error); }
-        else resolve(plan);
+        if (error) {
+          stats.errors++;
+          if (String(error).includes("시간 초과")) stats.timeouts++;
+          if (String(error).includes("불일치")) stats.rejected++;
+          worker.terminate();
+          if (aiWorker === worker) aiWorker = null;
+          reject(error);
+        } else resolve(plan);
       };
-      const onMessage = ({data}) => {
+      const onMessage = ({ data }) => {
         if (data?.requestId !== requestId) return;
-        if (data.version !== 1 || JSON.stringify(data.stamp) !== JSON.stringify(input.stamp))
+        if (
+          data.version !== 1 ||
+          JSON.stringify(data.stamp) !== JSON.stringify(input.stamp)
+        )
           return finish(Error("AI 응답 식별 정보 불일치"));
         if (data.type === "READY") {
-          try { worker.postMessage({type:"PLAN", version:1, requestId, stamp:input.stamp,
-            observation:input.b0, memory, options}); } catch (error) { finish(error); }
+          try {
+            worker.postMessage({
+              type: "PLAN",
+              version: 1,
+              requestId,
+              stamp: input.stamp,
+              observation: input.b0,
+              memory,
+              options,
+            });
+          } catch (error) {
+            finish(error);
+          }
           return;
         }
-        if (data.type !== "RESULT") return finish(Error(data.error ?? "AI 계산 오류"));
-        if (data.plan) data.plan.workerDiagnostics = {computeMs:data.computeMs,
-          roundTripMs:performance.now()-sentAt, requestId, generation:aiWorkerGeneration,
-          pass:input.stamp.pass, payloadBytesEstimate:input.stamp.observationSignature.length+input.stamp.rulesSignature.length, counters:{...stats}};
+        if (data.type !== "RESULT")
+          return finish(Error(data.error ?? "AI 계산 오류"));
+        if (data.plan)
+          data.plan.workerDiagnostics = {
+            computeMs: data.computeMs,
+            roundTripMs: performance.now() - sentAt,
+            requestId,
+            generation: aiWorkerGeneration,
+            pass: input.stamp.pass,
+            payloadBytesEstimate:
+              input.stamp.observationSignature.length +
+              input.stamp.rulesSignature.length,
+            counters: { ...stats },
+          };
         finish(null, data.plan);
       };
-      const onError = event => finish(Error(event.message || "AI Worker 오류"));
+      const onError = (event) =>
+        finish(Error(event.message || "AI Worker 오류"));
       const timer = setTimeout(() => finish(Error("AI 계획 시간 초과")), 60000);
       worker.addEventListener("message", onMessage);
       worker.addEventListener("error", onError);
       worker.addEventListener("messageerror", onError);
       try {
-        worker.postMessage({type:"INIT", version:1, requestId, stamp:input.stamp});
-      } catch (error) { finish(error); }
-    } catch (error) { stats.errors++; reject(error); }
+        worker.postMessage({
+          type: "INIT",
+          version: 1,
+          requestId,
+          stamp: input.stamp,
+        });
+      } catch (error) {
+        finish(error);
+      }
+    } catch (error) {
+      stats.errors++;
+      reject(error);
+    }
   });
 }
-window.addEventListener("pagehide", () => { aiWorker?.terminate(); aiWorker = null; });
+window.addEventListener("pagehide", () => {
+  aiWorker?.terminate();
+  aiWorker = null;
+});
 $("start").addEventListener("click", async () => {
   if (
-    state.phase !== "PREPARATION" || state.aiPlanningLock ||
+    state.phase !== "PREPARATION" ||
+    state.aiPlanningLock ||
     draft ||
     !prepareUnitView ||
     balanceError
@@ -1267,87 +1820,115 @@ $("start").addEventListener("click", async () => {
     ) {
       removeEmptyFleet(fleet);
       if (selected === fleet) {
-        selected = null; chosenShip = null; fleetPanelOpen = false;
+        selected = null;
+        chosenShip = null;
+        fleetPanelOpen = false;
         document.body.classList.remove("fleet-open");
       }
     }
   state.aiPlanningLock = true;
   syncUI();
   try {
-  const turn = state.turnId + 1;
-  if (state.aiPlanningSession?.turn !== turn) {
-    const pre = await prepareEnemyAI(state, {revealOnly:true, requestPlan:requestEnemyPlan});
-    if (!pre || state.phase !== "PREPARATION") return;
-    const declarations = state.fleets.filter(f => f.jump?.phase === "DECLARED" && f.jump.turnId === turn);
-    if (declarations.length) {
-      for (const f of declarations) f.jump.publicLocked = true;
-      state.publicJumpNotices = declarations.map(f => ({fleetId:f.id, team:f.team,
-        destination:{x:f.jump.destination.x, y:f.jump.destination.y, z:f.jump.destination.z}, policy:f.jump.policy, turn}));
-      setError("도약 목적지가 공개되었습니다. 대응 명령을 확인한 후 전투를 시작하세요.");
-      return;
-    }
-    await prepareEnemyAI(state, {requestPlan:requestEnemyPlan, reusePlan:pre.prePlan});
-  } else {
-    await prepareEnemyAI(state, {requestPlan:requestEnemyPlan});
-  }
-  if (state.phase !== "PREPARATION" || state.enemyAiMemory?.lastPreparedTurnId !== turn) return;
-  const aiCommitStarted = performance.now();
-  const session = state.aiPlanningSession;
-  const result = session.deploymentResult ?? deployReserves(state, prepareUnitView);
-  if (!session.deploymentResult) {
-    session.deploymentResult = result;
-    finalizeEnemyAI(state, result);
-  }
-  friendly.splice(
-    0,
-    friendly.length,
-    ...state.fleets.filter((f) => f.team === "ALLY"),
-  );
-  checkRecovery(state);
-  if (!state.result)
-    start(state, (ship) => {
-      const view = views.get(ship.id),
-        rig = rigs.get(ship.id);
-      if (view) scene.remove(view);
-      rig?.safety?.dispose();
-      views.delete(ship.id);
-      rigs.delete(ship.id);
-      if (chosenShip === ship.id) {
-        chosenShip = null;
-        $("ship-details").hidden = true;
+    const turn = state.turnId + 1;
+    if (state.aiPlanningSession?.turn !== turn) {
+      const pre = await prepareEnemyAI(state, {
+        revealOnly: true,
+        requestPlan: requestEnemyPlan,
+      });
+      if (!pre || state.phase !== "PREPARATION") return;
+      const declarations = state.fleets.filter(
+        (f) => f.jump?.phase === "DECLARED" && f.jump.turnId === turn,
+      );
+      if (declarations.length) {
+        for (const f of declarations) f.jump.publicLocked = true;
+        state.publicJumpNotices = declarations.map((f) => ({
+          fleetId: f.id,
+          team: f.team,
+          destination: {
+            x: f.jump.destination.x,
+            y: f.jump.destination.y,
+            z: f.jump.destination.z,
+          },
+          policy: f.jump.policy,
+          turn,
+        }));
+        setError(
+          "도약 목적지가 공개되었습니다. 대응 명령을 확인한 후 전투를 시작하세요.",
+        );
+        return;
       }
-      if (followedShip === ship) stopFollowing();
-    });
-  if (state.phase === "RUNNING" || state.result) {
-    state.enemyAiMemory.lastCommittedTurnId = turn;
-    state.aiPlanningSession.phase = "COMMITTED";
-    state.enemyAiMemory.lastDecision.mainCommitMs += performance.now()-aiCommitStarted;
-    if (state.profile) console.info("AI committed", state.enemyAiMemory.lastDecision);
-  }
-  const failed = state.reserves.filter(
-      (r) => r.status === "ASSIGNED" && r.reason,
-    ),
-    stale = [
-      ...new Set(
-        [...rigs.values()]
-          .filter((r) => r.analysisStatus === "stale")
-          .map((r) => r.shipType),
+      await prepareEnemyAI(state, {
+        requestPlan: requestEnemyPlan,
+        reusePlan: pre.prePlan,
+      });
+    } else {
+      await prepareEnemyAI(state, { requestPlan: requestEnemyPlan });
+    }
+    if (
+      state.phase !== "PREPARATION" ||
+      state.enemyAiMemory?.lastPreparedTurnId !== turn
+    )
+      return;
+    const aiCommitStarted = performance.now();
+    const session = state.aiPlanningSession;
+    const result =
+      session.deploymentResult ?? deployReserves(state, prepareUnitView);
+    if (!session.deploymentResult) {
+      session.deploymentResult = result;
+      finalizeEnemyAI(state, result);
+    }
+    friendly.splice(
+      0,
+      friendly.length,
+      ...state.fleets.filter((f) => f.team === "ALLY"),
+    );
+    checkRecovery(state);
+    if (!state.result)
+      start(state, (ship) => {
+        const view = views.get(ship.id),
+          rig = rigs.get(ship.id);
+        if (view) scene.remove(view);
+        rig?.safety?.dispose();
+        views.delete(ship.id);
+        rigs.delete(ship.id);
+        if (chosenShip === ship.id) {
+          chosenShip = null;
+          $("ship-details").hidden = true;
+        }
+        if (followedShip === ship) stopFollowing();
+      });
+    if (state.phase === "RUNNING" || state.result) {
+      state.enemyAiMemory.lastCommittedTurnId = turn;
+      state.aiPlanningSession.phase = "COMMITTED";
+      state.enemyAiMemory.lastDecision.mainCommitMs +=
+        performance.now() - aiCommitStarted;
+      if (state.profile)
+        console.info("AI committed", state.enemyAiMemory.lastDecision);
+    }
+    const failed = state.reserves.filter(
+        (r) => r.status === "ASSIGNED" && r.reason,
       ),
-    ];
-  setError(
-    result.failures?.length
-      ? "일부 증원 투입 대기: " + [...new Set(result.failures)].join("；")
-      : failed.length
-        ? "일부 증원 투입 대기: " + failed.map((r) => r.reason).join("；")
-        : [...rigs.values()].some((r) => !r.safe)
-          ? "포구가 없는 무장의 사격이 보류되었습니다."
-          : stale.length
-            ? "사전 분석 갱신 필요: " +
-              stale.join(", ") +
-              " · 현재 형상으로 검사합니다."
-            : "",
-  );
-  syncUI();
+      stale = [
+        ...new Set(
+          [...rigs.values()]
+            .filter((r) => r.analysisStatus === "stale")
+            .map((r) => r.shipType),
+        ),
+      ];
+    setError(
+      result.failures?.length
+        ? "일부 증원 투입 대기: " + [...new Set(result.failures)].join("；")
+        : failed.length
+          ? "일부 증원 투입 대기: " + failed.map((r) => r.reason).join("；")
+          : [...rigs.values()].some((r) => !r.safe)
+            ? "포구가 없는 무장의 사격이 보류되었습니다."
+            : stale.length
+              ? "사전 분석 갱신 필요: " +
+                stale.join(", ") +
+                " · 현재 형상으로 검사합니다."
+              : "",
+    );
+    syncUI();
   } catch (error) {
     console.error("적 지휘 준비 오류", error);
     setError("적 지휘 준비 실패: " + error.message);
@@ -1407,47 +1988,127 @@ const audio = new AudioDirector(
 function createAudioDebugPanel(director) {
   const panel = document.createElement("details");
   panel.className = "tool";
-  panel.innerHTML = '<summary>개발용 음향 비교 검수</summary><div style="display:grid;gap:5px;font-size:12px"><label>비교 프리셋 <select data-preset><option value="baseline">Baseline</option><option value="focus">Focus Only</option><option value="range">Focus + Range</option><option value="zoom25">Zoom 25%</option><option value="zoom50">Zoom 50%</option><option value="zoom75">Zoom 75%</option><option value="current" selected>Current</option></select></label><label><input type="checkbox" data-key="distance"> 관찰 중심 거리 감쇠</label><label><input type="checkbox" data-key="zoom"> 줌 감쇠</label><label>줌 감쇠 강도 <input type="range" data-key="zoomStrength" min="0" max="100" step="1"><output data-value="zoomStrength"></output></label><label><input type="checkbox" data-key="range"> 줌 기반 청취 범위 확장</label><label><input type="checkbox" data-key="pan"> 좌우 공간 음향</label><label><input type="checkbox" data-key="oneshotRepresent"> 일회성 대표 음향</label><label><input type="checkbox" data-key="loopRepresent"> 지속음 대표 음향</label><label>물리 재생 예산 <select data-key="budget"><option>64</option><option>96</option><option>128</option></select></label><label>Master Gain <input type="range" data-key="master" min="0" max="100" step="1"><output data-value="master"></output></label><button type="button" data-reset>기본값 복원</button><pre data-stats style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:11px system-ui" aria-live="off"></pre></div>';
+  panel.innerHTML =
+    '<summary>개발용 음향 비교 검수</summary><div style="display:grid;gap:5px;font-size:12px"><label>비교 프리셋 <select data-preset><option value="baseline">Baseline</option><option value="focus">Focus Only</option><option value="range">Focus + Range</option><option value="zoom25">Zoom 25%</option><option value="zoom50">Zoom 50%</option><option value="zoom75">Zoom 75%</option><option value="current" selected>Current</option></select></label><label><input type="checkbox" data-key="distance"> 관찰 중심 거리 감쇠</label><label><input type="checkbox" data-key="zoom"> 줌 감쇠</label><label>줌 감쇠 강도 <input type="range" data-key="zoomStrength" min="0" max="100" step="1"><output data-value="zoomStrength"></output></label><label><input type="checkbox" data-key="range"> 줌 기반 청취 범위 확장</label><label><input type="checkbox" data-key="pan"> 좌우 공간 음향</label><label><input type="checkbox" data-key="oneshotRepresent"> 일회성 대표 음향</label><label><input type="checkbox" data-key="loopRepresent"> 지속음 대표 음향</label><label>물리 재생 예산 <select data-key="budget"><option>64</option><option>96</option><option>128</option></select></label><label>Master Gain <input type="range" data-key="master" min="0" max="100" step="1"><output data-value="master"></output></label><button type="button" data-reset>기본값 복원</button><pre data-stats style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:11px system-ui" aria-live="off"></pre></div>';
   $("camera-panel").append(panel);
   const presets = {
-    baseline:{distance:false,zoom:false,range:false}, focus:{distance:true,zoom:false,range:false},
-    range:{distance:true,zoom:false,range:true}, zoom25:{distance:true,zoom:true,zoomStrength:.25,range:true},
-    zoom50:{distance:true,zoom:true,zoomStrength:.5,range:true}, zoom75:{distance:true,zoom:true,zoomStrength:.75,range:true},
-    current:{distance:true,zoom:true,zoomStrength:1,range:true},
+    baseline: { distance: false, zoom: false, range: false },
+    focus: { distance: true, zoom: false, range: false },
+    range: { distance: true, zoom: false, range: true },
+    zoom25: { distance: true, zoom: true, zoomStrength: 0.25, range: true },
+    zoom50: { distance: true, zoom: true, zoomStrength: 0.5, range: true },
+    zoom75: { distance: true, zoom: true, zoomStrength: 0.75, range: true },
+    current: { distance: true, zoom: true, zoomStrength: 1, range: true },
   };
   const controls = [...panel.querySelectorAll("[data-key]")];
   function refresh() {
     for (const input of controls) {
-      const key=input.dataset.key, value=key==="budget" ? director.budget.limit : director.options[key];
-      if(input.type==="checkbox")input.checked=value;
-      else input.value=(key==="zoomStrength" || key==="master") ? Math.round(value*100) : value;
-      const output=panel.querySelector('[data-value="'+key+'"]');
-      if(output)output.textContent=key==="master" ? value.toFixed(2) : Math.round(value*100)+"%";
+      const key = input.dataset.key,
+        value =
+          key === "budget" ? director.budget.limit : director.options[key];
+      if (input.type === "checkbox") input.checked = value;
+      else
+        input.value =
+          key === "zoomStrength" || key === "master"
+            ? Math.round(value * 100)
+            : value;
+      const output = panel.querySelector('[data-value="' + key + '"]');
+      if (output)
+        output.textContent =
+          key === "master" ? value.toFixed(2) : Math.round(value * 100) + "%";
     }
   }
-  for(const input of controls) {
-    const apply=()=>{const key=input.dataset.key, value=input.type==="checkbox" ? input.checked : (key==="zoomStrength"||key==="master" ? Number(input.value)/100 : Number(input.value)); director.setOptions({[key]:value});refresh();};
-    input.addEventListener(input.type==="range" ? "input" : "change",apply);
+  for (const input of controls) {
+    const apply = () => {
+      const key = input.dataset.key,
+        value =
+          input.type === "checkbox"
+            ? input.checked
+            : key === "zoomStrength" || key === "master"
+              ? Number(input.value) / 100
+              : Number(input.value);
+      director.setOptions({ [key]: value });
+      refresh();
+    };
+    input.addEventListener(input.type === "range" ? "input" : "change", apply);
   }
-  panel.querySelector("[data-preset]").addEventListener("change", e=>{director.setOptions(presets[e.target.value]);refresh();});
-  panel.querySelector("[data-reset]").addEventListener("click",()=>{director.resetOptions();panel.querySelector("[data-preset]").value="current";refresh();});
-  const history=[];
-  setInterval(()=>{
-    if(!panel.open)return;
-    const now=performance.now(), d=director.diagnostics(), stats=d.stats;
-    while(history.length && history[0].now<now-5000)history.shift();
-    history.push({now,requested:stats.requested,represented:stats.representedInput,silent:stats.silent,dropped:stats.budgetDropped});
-    const first=history[0], o=director.observation, cfg=director.options;
-    const range=cfg.range ? Math.max(1,Math.min(4,o.halfHeight/16)) : 1;
-    panel.querySelector("[data-stats]").textContent=
-      "관찰 반높이 "+o.halfHeight.toFixed(1)+" · 카메라 거리 "+o.distance.toFixed(1)+" · 청취 범위 ×"+range.toFixed(2)+
-      "\n거리 "+(cfg.distance?"ON":"OFF")+" · 줌 "+(cfg.zoom?"ON":"OFF")+" "+Math.round(cfg.zoomStrength*100)+"%"+
-      "\n소스 "+d.active+" / "+d.budget+(d.transitioning?" (예산 축소 정리 중)":"")+" · 일회 "+d.oneShot+" · 지속 "+d.loops+
-      "\n직접 "+d.direct+" · 대표 "+d.represented+" · 페이드 "+d.fading+
-      "\n최근 최대 5초 요청 "+(stats.requested-first.requested)+" · 대표 사건 "+(stats.representedInput-first.represented)+" · 공간 무음 "+(stats.silent-first.silent)+" · 예산 제외 "+(stats.budgetDropped-first.dropped)+
-      "\n누적 요청 "+stats.requested+" · 대표 사건 "+stats.representedInput+" · 공간 무음 "+stats.silent+" · 예산 제외 "+stats.budgetDropped+
-      "\nMaster 샘플 peak "+(d.peak===null?"—":d.peak.toFixed(3))+" · RMS "+(d.rms===null?"—":d.rms.toFixed(3));
-  },500);
+  panel.querySelector("[data-preset]").addEventListener("change", (e) => {
+    director.setOptions(presets[e.target.value]);
+    refresh();
+  });
+  panel.querySelector("[data-reset]").addEventListener("click", () => {
+    director.resetOptions();
+    panel.querySelector("[data-preset]").value = "current";
+    refresh();
+  });
+  const history = [];
+  setInterval(() => {
+    if (!panel.open) return;
+    const now = performance.now(),
+      d = director.diagnostics(),
+      stats = d.stats;
+    while (history.length && history[0].now < now - 5000) history.shift();
+    history.push({
+      now,
+      requested: stats.requested,
+      represented: stats.representedInput,
+      silent: stats.silent,
+      dropped: stats.budgetDropped,
+    });
+    const first = history[0],
+      o = director.observation,
+      cfg = director.options;
+    const range = cfg.range ? Math.max(1, Math.min(4, o.halfHeight / 16)) : 1;
+    panel.querySelector("[data-stats]").textContent =
+      "관찰 반높이 " +
+      o.halfHeight.toFixed(1) +
+      " · 카메라 거리 " +
+      o.distance.toFixed(1) +
+      " · 청취 범위 ×" +
+      range.toFixed(2) +
+      "\n거리 " +
+      (cfg.distance ? "ON" : "OFF") +
+      " · 줌 " +
+      (cfg.zoom ? "ON" : "OFF") +
+      " " +
+      Math.round(cfg.zoomStrength * 100) +
+      "%" +
+      "\n소스 " +
+      d.active +
+      " / " +
+      d.budget +
+      (d.transitioning ? " (예산 축소 정리 중)" : "") +
+      " · 일회 " +
+      d.oneShot +
+      " · 지속 " +
+      d.loops +
+      "\n직접 " +
+      d.direct +
+      " · 대표 " +
+      d.represented +
+      " · 페이드 " +
+      d.fading +
+      "\n최근 최대 5초 요청 " +
+      (stats.requested - first.requested) +
+      " · 대표 사건 " +
+      (stats.representedInput - first.represented) +
+      " · 공간 무음 " +
+      (stats.silent - first.silent) +
+      " · 예산 제외 " +
+      (stats.budgetDropped - first.dropped) +
+      "\n누적 요청 " +
+      stats.requested +
+      " · 대표 사건 " +
+      stats.representedInput +
+      " · 공간 무음 " +
+      stats.silent +
+      " · 예산 제외 " +
+      stats.budgetDropped +
+      "\nMaster 샘플 peak " +
+      (d.peak === null ? "—" : d.peak.toFixed(3)) +
+      " · RMS " +
+      (d.rms === null ? "—" : d.rms.toFixed(3));
+  }, 500);
   refresh();
 }
 if (audioDebug) createAudioDebugPanel(audio);
@@ -1538,6 +2199,8 @@ renderer.setAnimationLoop((ms) => {
     const p = state.profile;
     p.wallMs += rawElapsed * 1000;
     p.cappedMs += (rawElapsed - elapsed) * 1000;
+    p.maxFrameMs = Math.max(p.maxFrameMs, rawElapsed * 1000);
+    if (rawElapsed > elapsed) p.cappedFrames++;
     p.frameIntervals.push(rawElapsed * 1000);
     if (p.frameIntervals.length > 10000) p.frameIntervals.shift();
     if ((p.frames + 1) % 60 === 0) {
@@ -1578,7 +2241,15 @@ renderer.setAnimationLoop((ms) => {
       steps++;
     }
     if (steps === CONFIG.maxSteps && acc >= CONFIG.dt) {
-      if (state.profile) state.profile.droppedStepMs += acc * 1000;
+      if (state.profile) {
+        const droppedMs = acc * 1000;
+        state.profile.droppedStepMs += droppedMs;
+        state.profile.droppedFrames++;
+        state.profile.maxDroppedMs = Math.max(
+          state.profile.maxDroppedMs,
+          droppedMs,
+        );
+      }
       acc = 0;
     }
   } else acc = 0;
@@ -1639,7 +2310,7 @@ renderer.setAnimationLoop((ms) => {
   }
   updateJumpFollow();
   updateCamera(elapsed);
-  if (picker.update() === 'invalid') endPicking();
+  if (picker.update() === "invalid") endPicking();
   tacticalGuides.updateShipGuides();
   activeCamera.updateMatrixWorld();
   try {
@@ -1655,7 +2326,9 @@ renderer.setAnimationLoop((ms) => {
   }
   tacticalGuides.updateFleetLabels();
   updateZoneVisuals();
-  if (state.profile) $("zoom-debug").textContent = "카메라 거리 " + camera.position.distanceTo(orbit.target).toFixed(1);
+  if (state.profile)
+    $("zoom-debug").textContent =
+      "카메라 거리 " + camera.position.distanceTo(orbit.target).toFixed(1);
   const renderStart = state.profile && measuredFrame ? performance.now() : null;
   const gpuStarted =
     state.profile && measuredFrame && gpuProfile?.begin(state.profile.frames);
@@ -1665,12 +2338,14 @@ renderer.setAnimationLoop((ms) => {
   if (state.profile && measuredFrame) {
     state.profile.drawCalls = renderer.info.render.calls;
     state.profile.textures = renderer.info.memory.textures;
-  }
-  if (ms - (state.lastMapRefresh ?? 0) >= 100) {
-    state.lastMapRefresh = ms;
-    drawMinimap();
+    state.profile.geometries = renderer.info.memory.geometries;
+    state.profile.heapBytes = performance.memory?.usedJSHeapSize;
   }
   if (renderStart !== null)
     state.profile.ms.renderSubmit =
       (state.profile.ms.renderSubmit || 0) + performance.now() - renderStart;
+  if (ms - (state.lastMapRefresh ?? 0) >= 100) {
+    state.lastMapRefresh = ms;
+    drawMinimap();
+  }
 });

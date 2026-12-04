@@ -46,6 +46,9 @@ export function synchronizeBroadsideProposals(weapons, proposals) {
 }
 
 export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
+  const candidateOrder = new WeakMap(),
+    weaponOrder = new WeakMap(),
+    planPhases = new WeakMap();
   // Weapon state belongs to the ship; the rig remains the adapter for visual and safety checks.
   function teamForShip(state, ship) {
     return state.fleets.find((f) => f.id === ship.fleetId)?.team;
@@ -58,21 +61,32 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
     preparations.length = 0;
     for (const ship of ships) {
       const preparationRig = rigs.get(ship.id);
-      if (preparationRig) for (const w of preparationRig.weapons) {
-        const pending = w.combatState.rayPreparations;
-        if (!pending) continue;
-        for (const [index, prep] of pending) {
-          if (prep.firedAt != null) {
-            if (state.time - prep.firedAt >= 0.08) pending.delete(index);
-            else preparations.push(prep);
-          } else if (!ship.alive || ship.fieldActive === false || ship.jumpState === "CHARGING" || !preparationRig.safe || w.combatState.cooldown > 0 || !w.target || !w.target.alive || w.target.id !== prep.targetId || tick - prep.lastTick > 1) {
-            pending.delete(index);
-          } else {
-            prep.lastTick = tick;
-            preparations.push(prep);
+      if (preparationRig)
+        for (const w of preparationRig.weapons) {
+          const pending = w.combatState.rayPreparations;
+          if (!pending) continue;
+          for (const [index, prep] of pending) {
+            if (prep.firedAt != null) {
+              if (state.time - prep.firedAt >= 0.08) pending.delete(index);
+              else preparations.push(prep);
+            } else if (
+              !ship.alive ||
+              ship.fieldActive === false ||
+              ship.jumpState === "CHARGING" ||
+              !preparationRig.safe ||
+              w.combatState.cooldown > 0 ||
+              !w.target ||
+              !w.target.alive ||
+              w.target.id !== prep.targetId ||
+              tick - prep.lastTick > 1
+            ) {
+              pending.delete(index);
+            } else {
+              prep.lastTick = tick;
+              preparations.push(prep);
+            }
           }
         }
-      }
       if (ship.jumpState === "CHARGING") continue;
       const rig = rigs.get(ship.id);
       if (!rig?.safe) continue;
@@ -226,10 +240,15 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
     const fireTick = tick % 12 === 0;
     const planDue = (ship) => {
       if (ship.weaponLastPlanTick === undefined) return true;
-      let hash = 0;
-      for (let i = 0; i < ship.id.length; i++)
-        hash = (Math.imul(hash, 31) + ship.id.charCodeAt(i)) >>> 0;
-      return tick % 12 === hash % 12;
+      let phase = planPhases.get(ship);
+      if (phase === undefined) {
+        let hash = 0;
+        for (let i = 0; i < ship.id.length; i++)
+          hash = (Math.imul(hash, 31) + ship.id.charCodeAt(i)) >>> 0;
+        phase = hash % 12;
+        planPhases.set(ship, phase);
+      }
+      return tick % 12 === phase;
     };
     const planningFleets = new Set();
     for (const ship of ships)
@@ -259,10 +278,12 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
           .filter((s) => teamByFleet.get(s.fleetId) !== fleet.team);
       }
       // Share a deterministic fallback order across the fleet.
-      fleetCandidates.set(
-        fleet.id,
-        [...candidates].sort((a, b) => a.id.localeCompare(b.id)),
-      );
+      let ordered = candidateOrder.get(candidates);
+      if (!ordered) {
+        ordered = [...candidates].sort((a, b) => a.id.localeCompare(b.id));
+        candidateOrder.set(candidates, ordered);
+      }
+      fleetCandidates.set(fleet.id, ordered);
       assignments.set(fleet.id, new Map());
     }
     for (const ship of ships) {
@@ -340,9 +361,14 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
         const returning =
           !nearest.length && state.time - ship.weaponEnemyFreeSince >= 5;
         const loads = assignments.get(ship.fleetId);
-        for (const w of [...rig.weapons].sort((a, b) =>
-          a.combatState.id.localeCompare(b.combatState.id),
-        )) {
+        let orderedWeapons = weaponOrder.get(rig.weapons);
+        if (!orderedWeapons) {
+          orderedWeapons = [...rig.weapons].sort((a, b) =>
+            a.combatState.id.localeCompare(b.combatState.id),
+          );
+          weaponOrder.set(rig.weapons, orderedWeapons);
+        }
+        for (const w of orderedWeapons) {
           const data = w.combatState;
           if (data.activeRays?.size) continue;
           if (!w.muzzleChains.length) {
@@ -659,8 +685,19 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
               const pending = (w.combatState.rayPreparations ??= new Map());
               preparation = pending.get(muzzleIndex);
               if (!preparation) {
-                const readyTick = tick + Math.max(12, Math.ceil(0.30 / (12 * CONFIG.dt)) * 12);
-                preparation = { ship, weapon: w, muzzleIndex, targetId: w.target.id, startTime: state.time, readyTick, duration: (readyTick - tick) * CONFIG.dt, lastTick: tick, firedAt: null };
+                const readyTick =
+                  tick + Math.max(12, Math.ceil(0.3 / (12 * CONFIG.dt)) * 12);
+                preparation = {
+                  ship,
+                  weapon: w,
+                  muzzleIndex,
+                  targetId: w.target.id,
+                  startTime: state.time,
+                  readyTick,
+                  duration: (readyTick - tick) * CONFIG.dt,
+                  lastTick: tick,
+                  firedAt: null,
+                };
                 pending.set(muzzleIndex, preparation);
                 preparations.push(preparation);
                 continue;
@@ -706,12 +743,14 @@ export function createBattleCombat({ rigs, balance, approximateMoveBatch }) {
                 ? w.balance.intervalTicks * CONFIG.dt
                 : undefined,
               validate,
-              onResolved: preparation ? (_hit, status) => {
-                if (status !== "hit") {
-                  preparation.cancelled = true;
-                  w.combatState.rayPreparations?.delete(muzzleIndex);
-                }
-              } : undefined,
+              onResolved: preparation
+                ? (_hit, status) => {
+                    if (status !== "hit") {
+                      preparation.cancelled = true;
+                      w.combatState.rayPreparations?.delete(muzzleIndex);
+                    }
+                  }
+                : undefined,
               onHit: isRay
                 ? (hit) => {
                     if (preparation) preparation.firedAt = state.time;

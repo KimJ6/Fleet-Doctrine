@@ -48,7 +48,17 @@ export function createShipInstances(scene, views) {
   }
   function add(id, view) {
     const entries = [];
+    let canDetach =
+      view.parent === scene && scene.matrixWorld.equals(new THREE.Matrix4());
     view.traverse((node) => {
+      if (
+        node.isSkinnedMesh ||
+        node.isLine ||
+        node.isPoints ||
+        node.isSprite ||
+        (node.isMesh && (Array.isArray(node.material) || !node.visible))
+      )
+        canDetach = false;
       if (!node.isMesh || Array.isArray(node.material) || !node.visible) return;
       const batch = batchFor(node);
       const slot = batch.free.length ? batch.free.pop() : batch.count++;
@@ -67,6 +77,8 @@ export function createShipInstances(scene, views) {
       node.userData.instanceHidden = true;
       node.visible = false;
     });
+    // Fully instanced models are logical picking/rig trees, not render roots.
+    if (canDetach) scene.remove(view);
     ships.set(id, { view, entries });
   }
   function remove(ship) {

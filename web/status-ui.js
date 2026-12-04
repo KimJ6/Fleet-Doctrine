@@ -15,7 +15,15 @@ export function hasPublicJumpDestination(fleet) {
     jump.destination &&
     !jump.returnOnly &&
     jump.result !== "RETURNED" &&
-    ["DECLARED", "CHARGING", "DEPARTURE_PENDING", "IN_TRANSIT", "ARRIVAL_PENDING", "ARRIVING", "ACTIVATION_PENDING"].includes(jump.phase)
+    [
+      "DECLARED",
+      "CHARGING",
+      "DEPARTURE_PENDING",
+      "IN_TRANSIT",
+      "ARRIVAL_PENDING",
+      "ARRIVING",
+      "ACTIVATION_PENDING",
+    ].includes(jump.phase)
   );
 }
 export const tacticNames = Object.freeze({
@@ -28,7 +36,8 @@ export const tacticHelp = Object.freeze({
   COLUMN: "경로를 추종하며 차단 시 대치합니다.",
   LINE: "작전 경로 주변에서 자율 요격하고 전면 교전합니다.",
   BREAKTHROUGH: "전방 적 진형을 돌파합니다.",
-  POINT_DEFENSE: "현재 목적지를 방어합니다. 목적지가 없으면 현재 위치를 방어합니다.",
+  POINT_DEFENSE:
+    "현재 목적지를 방어합니다. 목적지가 없으면 현재 위치를 방어합니다.",
 });
 export const formatWorld = (p) =>
   "(" +
@@ -342,7 +351,10 @@ export function createStatusUI({
               : "적군 승리") +
           (state.resultReason === "HOME_CAPTURE" ? " · 시작 거점 점령" : "")
         : state.phase === "RUNNING"
-          ? state.turnId + (state.simulationPaused ? "턴 · 일시정지 · " : "턴 · 전투 중 · ") + state.remaining.toFixed(1) + "초"
+          ? state.turnId +
+            (state.simulationPaused ? "턴 · 일시정지 · " : "턴 · 전투 중 · ") +
+            state.remaining.toFixed(1) +
+            "초"
           : draft
             ? "위치 지정 중"
             : state.time === 0
@@ -364,11 +376,19 @@ export function createStatusUI({
           " 함대 · " +
           fleetActivity(f, state) +
           (hasPublicJumpDestination(f)
-            ? " · 도약 목적지 " + formatWorld(f.jump.destination) +
-              " · " + (f.jump.turnId + 1) + "턴 출현 예정 5초 / 전투 활성화 예정 7.6초" +
-              " · 위치 보정: 함대 전체 각 축 ±" + (2 * COMMAND_GRID.displaySpacing) +
-              ", 개별 함선 각 축 ±" + (2 * COMMAND_GRID.displaySpacing) + "/±" +
-              (3 * COMMAND_GRID.displaySpacing) + "/±" + (4 * COMMAND_GRID.displaySpacing)
+            ? " · 도약 목적지 " +
+              formatWorld(f.jump.destination) +
+              " · " +
+              (f.jump.turnId + 1) +
+              "턴 출현 예정 5초 / 전투 활성화 예정 7.6초" +
+              " · 위치 보정: 함대 전체 각 축 ±" +
+              2 * COMMAND_GRID.displaySpacing +
+              ", 개별 함선 각 축 ±" +
+              2 * COMMAND_GRID.displaySpacing +
+              "/±" +
+              3 * COMMAND_GRID.displaySpacing +
+              "/±" +
+              4 * COMMAND_GRID.displaySpacing
             : ""),
       )
       .join("\n");
@@ -378,7 +398,11 @@ export function createStatusUI({
     const e = selected?.encounter;
     if (selected && state.profile && $("debug-menu").open) {
       const p = state.profile,
-        frame = p?.frameSummary;
+        frame = p?.frameSummary,
+        ai = state.enemyAiMemory?.lastDecision,
+        worker = ai?.plan?.workerDiagnostics,
+        ms = (value) =>
+          Number.isFinite(value) ? value.toFixed(1) : "unavailable";
       const metrics = p
         ? " · PROFILE background=" +
           p.spaceBackground?.resolution +
@@ -388,6 +412,22 @@ export function createStatusUI({
           p.drawCalls +
           " textures=" +
           p.textures +
+          " geometries=" +
+          p.geometries +
+          " heap-MiB=" +
+          (Number.isFinite(p.heapBytes)
+            ? (p.heapBytes / 1048576).toFixed(1)
+            : "unavailable") +
+          " ai-worker/roundtrip/snapshot/commit=" +
+          [
+            worker?.computeMs,
+            worker?.roundTripMs,
+            ai?.snapshotMs,
+            ai?.mainCommitMs,
+          ]
+            .map(ms)
+            .join("/") +
+          "ms" +
           " gpu-p95=" +
           (p.gpuP95 === undefined
             ? "unavailable"
@@ -404,6 +444,14 @@ export function createStatusUI({
           p.cappedMs.toFixed(1) +
           "ms dropped=" +
           p.droppedStepMs.toFixed(1) +
+          "ms drop-count=" +
+          p.droppedFrames +
+          " max-drop=" +
+          p.maxDroppedMs.toFixed(1) +
+          "ms capped-count=" +
+          p.cappedFrames +
+          " max-frame=" +
+          p.maxFrameMs.toFixed(1) +
           "ms" +
           (frame
             ? " frame-p50/p95/p99=" +

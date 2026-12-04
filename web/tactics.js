@@ -549,14 +549,33 @@ export function createTactics({
       if (!gone && scan) {
         let nearestSq = Infinity;
         const weaponRange = getBalance()?.maxRange ?? CONFIG.weaponRange,
-          searchRadius = weaponRange + 10,
-          searchBox = own.box.clone().expandByScalar(searchRadius);
-        const candidates = movementIndex
-          .query(searchBox.min, searchBox.max)
-          .filter(
-            (candidate) =>
-              candidate.alive && candidate.fleetId === enemyFleet.id,
-          );
+          searchRadius = weaponRange + 10;
+        // The enemy fleet is already known. Scan its live ships directly
+        // instead of querying every spatial cell in a large fleet-sized box.
+        const cell = movementIndex.cellSize,
+          lo = own.box.min,
+          hi = own.box.max,
+          minX = Math.floor((lo.x - searchRadius) / cell),
+          maxX = Math.floor((hi.x + searchRadius) / cell),
+          minY = Math.floor((lo.y - searchRadius) / cell),
+          maxY = Math.floor((hi.y + searchRadius) / cell),
+          minZ = Math.floor((lo.z - searchRadius) / cell),
+          maxZ = Math.floor((hi.z + searchRadius) / cell),
+          candidates = [];
+        for (const candidate of enemyFleet.ships) {
+          if (!candidate.alive || candidate.fieldActive === false) continue;
+          const p = candidate.position,
+            r = candidate.collisionRadius ?? movementIndex.radius;
+          if (
+            Math.floor((p.x + r) / cell) >= minX &&
+            Math.floor((p.x - r) / cell) <= maxX &&
+            Math.floor((p.y + r) / cell) >= minY &&
+            Math.floor((p.y - r) / cell) <= maxY &&
+            Math.floor((p.z + r) / cell) >= minZ &&
+            Math.floor((p.z - r) / cell) <= maxZ
+          )
+            candidates.push(candidate);
+        }
         scanPairs: for (const ship of f.ships)
           if (ship.alive)
             for (const candidate of candidates) {
@@ -934,6 +953,7 @@ export function createTactics({
       f.columnMode = "TRAVEL";
     }
   }
+  const lineSafetyFleetCache = new WeakMap();
   function updateSafety(state, index, snapshot, dt) {
     const teams = state.roster.teamByFleet;
     const scan =
@@ -964,6 +984,59 @@ export function createTactics({
         f.safetyStop = true;
         continue;
       }
+      // Query the index once per fleet and scan; each ship then selects the
+      // same intersecting spatial cells it would have queried on its own.
+      const safetyTick = Math.round(state.time / CONFIG.dt);
+      let shared = lineSafetyFleetCache.get(f);
+      if (
+        !shared ||
+        scan ||
+        safetyTick < shared.tick ||
+        safetyTick - shared.tick >= ENCOUNTER_CONFIG.scanTicks ||
+        shared.rosterVersion !== index.rosterVersion
+      ) {
+        const radius =
+          SAFETY_SEARCH +
+          2 *
+            (index.columnMaxSpeed ?? CONFIG.shipSpeed) *
+            ENCOUNTER_CONFIG.scanTicks *
+            CONFIG.dt;
+        const box = new THREE.Box3().makeEmpty();
+        for (const s of f.ships)
+          if (s.alive && s.fieldActive !== false && snapshot.has(s.id))
+            box.expandByPoint(snapshot.get(s.id));
+        const candidates = box.isEmpty()
+          ? []
+          : index.query(
+              box.min.clone().addScalar(-radius),
+              box.max.clone().addScalar(radius),
+            );
+        const n = index.cellSize;
+        const records = [];
+        for (const enemy of candidates) {
+          if (teams.get(enemy.fleetId) === f.team) continue;
+          const p = snapshot.get(enemy.id);
+          if (!p) continue;
+          const r = enemy.collisionRadius ?? index.radius;
+          records.push({
+            enemy,
+            minX: Math.floor((p.x - r) / n),
+            maxX: Math.floor((p.x + r) / n),
+            minY: Math.floor((p.y - r) / n),
+            maxY: Math.floor((p.y + r) / n),
+            minZ: Math.floor((p.z - r) / n),
+            maxZ: Math.floor((p.z + r) / n),
+          });
+        }
+        shared = {
+          radius,
+          records,
+          tick: safetyTick,
+          rosterVersion: index.rosterVersion,
+          generation: (shared?.generation ?? 0) + 1,
+        };
+        lineSafetyFleetCache.set(f, shared);
+      }
       const separation = 24;
       const target = f.encounter.active ? f.encounter.target : f.destination,
         dir = target ? target.clone().sub(f.anchor) : vec();
@@ -973,19 +1046,34 @@ export function createTactics({
       for (const ship of f.ships) {
         if (!ship.alive || ship.fieldActive === false || !snapshot.has(ship.id))
           continue;
+        const origin = snapshot.get(ship.id);
         if (
           !ship.safetyCandidates ||
-          ship.safetyRosterVersion !== index.rosterVersion ||
-          scan
+          ship.safetyFleetGeneration !== shared.generation ||
+          ship.safetyRosterVersion !== index.rosterVersion
         ) {
-          ship.safetyCandidates = index.near(
-            snapshot.get(ship.id),
-            SAFETY_SEARCH +
-              2 *
-                (index.columnMaxSpeed ?? CONFIG.shipSpeed) *
-                ENCOUNTER_CONFIG.scanTicks *
-                CONFIG.dt,
-          );
+          const n = index.cellSize,
+            r = shared.radius,
+            minX = Math.floor((origin.x - r) / n),
+            maxX = Math.floor((origin.x + r) / n),
+            minY = Math.floor((origin.y - r) / n),
+            maxY = Math.floor((origin.y + r) / n),
+            minZ = Math.floor((origin.z - r) / n),
+            maxZ = Math.floor((origin.z + r) / n);
+          const list = ship.safetyCandidates ?? [];
+          list.length = 0;
+          for (const item of shared.records)
+            if (
+              item.maxX >= minX &&
+              item.minX <= maxX &&
+              item.maxY >= minY &&
+              item.minY <= maxY &&
+              item.maxZ >= minZ &&
+              item.minZ <= maxZ
+            )
+              list.push(item.enemy);
+          ship.safetyCandidates = list;
+          ship.safetyFleetGeneration = shared.generation;
           ship.safetyRosterVersion = index.rosterVersion;
         }
         for (const enemy of ship.safetyCandidates) {
