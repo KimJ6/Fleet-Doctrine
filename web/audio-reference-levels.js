@@ -20,7 +20,7 @@ export const AUDIO_REFERENCE_RMS = Object.freeze({
   ray_loop: 0.1465243,
   ray_shield_contact: 0.0249331,
   ray_hull_contact: 0.0305341,
-  jump_depart: 0.1856212,
+  jump_depart: 0.2367454,
   jump_arrive: 0.161692,
   fleet_alert: 0.2809997,
   mechanical_yaw_01: 0.0232705,

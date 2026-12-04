@@ -19,7 +19,8 @@ export const AUDIO_PROFILES = {
   heavyHit: profile(10, 60, [1, 0.9, 0.6, 0.15, 0]),
   lightHit: profile(8, 40, [1, 0.8, 0.4, 0.05, 0]),
   contact: profile(8, 35, [1, 0.75, 0.3, 0, 0]),
-  engine: profile(8, 32, [1, 0.75, 0.3, 0, 0]),
+  engine: profile(12, 50, [1, 0.95, 0.75, 0.4, 0.15]),
+  engineLegacy: profile(8, 32, [1, 0.75, 0.3, 0, 0]),
   mechanical: profile(6, 20, [1, 0.5, 0.1, 0, 0]),
 };
 export const AUDIO_SPATIAL_TIMING = Object.freeze({
@@ -66,6 +67,11 @@ export function updateProfiles(halfHeight) {
   }
 }
 export function spatialAt(profile, observation, x, y, z, out) {
+  if (
+    profile === AUDIO_PROFILES.engine &&
+    observation.audioOptions?.legacyEngineSpatial
+  )
+    profile = AUDIO_PROFILES.engineLegacy;
   if (!profile) {
     out.gain = 1;
     out.pan = 0;

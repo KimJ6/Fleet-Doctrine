@@ -14,9 +14,11 @@ export function priorityFor(role, fallback = 50) {
   if (role === "ray_start" || role === "ray_end") return 70;
   if (role.startsWith("ray_") && role.endsWith("contact")) return 44;
   if (role.startsWith("bolt_"))
-    return [37, 49, 61, 73][Number(role.slice(-2)) - 1] ?? fallback;
-  if (role.startsWith("hull_hit_") || role.startsWith("shield_hit_"))
+    return [48, 54, 64, 74][Number(role.slice(-2)) - 1] ?? fallback;
+  if (role.startsWith("hull_hit_"))
     return [42, 46, 54, 58][Number(role.slice(-2)) - 1] ?? fallback;
+  if (role.startsWith("shield_hit_"))
+    return [37, 41, 49, 53][Number(role.slice(-2)) - 1] ?? fallback;
   if (role.startsWith("engine_")) return 20;
   if (role.startsWith("mechanical_")) return 10;
   return fallback;

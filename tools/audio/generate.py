@@ -58,5 +58,10 @@ for name in ('jump_depart','jump_arrive'): make(name,1.2,'explosion',3,bus='jump
 make('fleet_alert',3,'alarm',bus='alert',priority=100,ui=True)
 for axis in ('yaw','pitch'):
     for i in range(1,5): make(f'mechanical_{axis}_0{i}',.24+.06*i,'mechanical',i,bus='mechanical',priority=10)
-(OUT/'manifest.json').write_text(json.dumps(roles,indent=2)+'\n',encoding='utf-8')
+manifest_path = OUT/'manifest.json'
+existing = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else {}
+if any(path.startswith('production/') for role in existing.values() for path in role.get('files', [])):
+    print('Preserved the installed production manifest and its game mix settings.')
+else:
+    manifest_path.write_text(json.dumps(roles,indent=2)+'\n',encoding='utf-8')
 print(f'Generated {len(roles)} mono PCM16 WAV files in {OUT}')

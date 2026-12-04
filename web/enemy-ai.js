@@ -1,6 +1,7 @@
 // Enemy planning uses copied public observations and never mutates the simulation.
 import { captureStep, zoneCaptureSeconds, repairRates, incomeBreakdown } from "./scoring.js";
 import { previewFormationOffsets } from "./formation.js";
+import { fleetLifecycle } from "./roster.js";
 export const AI_CONFIG = Object.freeze({
   horizon: 90,
   dt: 1,
@@ -214,7 +215,10 @@ export function collectObservation(
       jump,
       locked: !!jump,
       draft: own && !!f.emptyDraft,
+      lifecycle: own ? fleetLifecycle(state, f) : null,
       policy: own ? f.tactics.policy : null,
+      defensePoint: own && f.encounter?.active && f.encounter.defensePoint ? point(f.encounter.defensePoint) : own && toWorld && f.tactics?.defenseAnchor ? point(toWorld(f.tactics.defenseAnchor)) : null,
+      encounter: own && f.encounter?.active ? {active:true,policy:f.encounter.policy,enemyId:f.encounter.enemyId,lineEngaged:!!f.encounter.lineEngaged,breakthroughPhase:f.encounter.breakthrough?.phase??null,breakthroughExit:f.encounter.breakthrough?.exit?point(f.encounter.breakthrough.exit):null} : null,
       move: own && f.destinationIndex ? point(f.destination) : null,
       patrol:
         own && toWorld && f.movement?.policy === "PATROL"
@@ -450,7 +454,7 @@ export function analyzeBattlefield(obs, meter = null, stage = "generation") {
   const profileCount=Object.keys(obs.profiles).length;
   // Fleet summaries repeatedly scan each zone's per-ship records; graph and
   // income summaries scan zones again. Charge their bounded aggregate first.
-  charge(zoneCount*(fleetCount*shipCount+zoneCount*zoneCount+zoneCount)+shipCount+fleetCount+profileCount*Math.max(1,Math.ceil(Math.log2(profileCount+1))));
+  charge(zoneCount*(shipCount+fleetCount+zoneCount*zoneCount+zoneCount)+shipCount+fleetCount+profileCount*Math.max(1,Math.ceil(Math.log2(profileCount+1))));
   const teams = ["ENEMY", "ALLY"], factor = obs.ruleSnapshot?.navigation?.fleetCruiseFactor ?? 0.8;
   const turnSeconds = obs.ruleSnapshot?.clock?.turnSeconds ?? AI_CONFIG.horizon / 3;
   const byTeam = Object.fromEntries(teams.map(team => [team, obs.fleets.filter(f => f.team === team && !f.draft && f.ships.some(s => s.active && s.hp > 0))]));
@@ -462,15 +466,27 @@ export function analyzeBattlefield(obs, meter = null, stage = "generation") {
   const graph = obs.zones.flatMap((z, i) => obs.zones.slice(i + 1).map(other => ({ a: z.id, b: other.id, distance: boxDistance(z, other), eta: vRef ? boxDistance(z, other) / vRef : null })));
   const zones = obs.zones.map(z => {
     const records = [];
-    for (const team of teams) for (const f of byTeam[team]) for (const s of f.ships) {
+    for (const team of teams) for (const f of byTeam[team]) {
+      if (!f.position) continue;
+      const fleetTarget=nearestBoxPoint(f.position,z), fleetEta=travelETA(f,fleetTarget,factor);
+      const fleetDistance=dist(f.position,fleetTarget), cruise=speed(f,fleetTarget,factor);
+      charge(1+4*f.ships.length);
+      for (const s of f.ships) {
       if (!s.active || s.hp <= 0) continue;
-      charge(1+4*f.ships.length); const target = nearestBoxPoint(s.position, z), already = inside(s.position, z);
-      const localFleet = { ...f, position: s.position };
-      const etaPresence = already ? 0 : travelETA(localFleet, target, factor);
+      charge(1); const target = nearestBoxPoint(s.position, z), already = inside(s.position, z);
+      const etaPresence = already ? 0 : Number.isFinite(fleetEta) && cruise>0 ? Math.max(0,fleetEta+(dist(s.position,target)-fleetDistance)/cruise) : Infinity;
       records.push({ shipId: s.id, fleetId: f.id, team, etaPresence, etaCapture: s.charging ? Infinity : etaPresence, etaFire: null, charging: !!s.charging, ship: s, target });
+      }
     }
-    for (const r of records) {
-      charge(records.length*(1+(r.ship.profile?.mounts?.length??0))); const opponents = records.filter(o => o.team !== r.team && Number.isFinite(o.etaPresence));
+    // Detailed contact screening is meaningful only within the operational horizon.
+    // Keep all records for reachability and fleet summaries.
+    const horizon = 2 * turnSeconds;
+    const groups=new Map();
+    for(const r of records)if(r.etaPresence<=horizon){const key=`${r.team}:${r.fleetId}:${r.ship.type}`;const previous=groups.get(key);if(!previous||r.etaPresence<previous.etaPresence)groups.set(key,r);}
+    const localRecords = [...groups.values()];
+    for (const r of localRecords) {
+      const opponents = localRecords.filter(o => o.team !== r.team);
+      charge(localRecords.length + opponents.length*(r.ship.profile?.mounts?.length??0));
       if (r.charging || !opponents.length) continue;
       const shooter = { ...r.ship, position: r.etaPresence ? r.target : r.ship.position };
       const feasible = opponents.filter(o => {
@@ -507,7 +523,9 @@ export function analyzeBattlefield(obs, meter = null, stage = "generation") {
     const incomeRate = inc?.total == null ? null : inc.total / (obs.ruleSnapshot?.clock?.scoreIntervalSec ?? 1);
     return [team, { cash: obs.scores[team], income: inc ?? null, incomeRate, economicWinETA: incomeRate > 0 ? Math.max(0, obs.rules.victory - obs.scores[team]) / incomeRate : Infinity, owned: team === "ENEMY" ? obs.ownAssetIds.length : null, observedLowerBound: new Set(ships.map(s => s.id)).size, maxOwned: obs.rules.maxOwned, active: ships.length, ready: ships.filter(s => !s.charging).length, fleets: byTeam[team].map(f => f.id) }];
   }));
-  const fleetSummaries = obs.fleets.map(f => ({ id: f.id, team: f.team, active: f.ships.filter(s => s.active && s.hp > 0).length, ready: f.ships.filter(s => s.active && s.hp > 0 && !s.charging).length, shipIds: f.ships.map(s => s.id), hp: f.ships.reduce((n,s) => n + (s.hp ?? 0),0), shield: f.ships.reduce((n,s) => n + (s.shield ?? 0),0), maxRange: Math.max(0, ...f.ships.flatMap(s => (s.profile?.mounts ?? []).map(m => m.range))), policy: f.policy, draft: f.draft, locked: f.locked, targetETAs: Object.fromEntries(zones.map(z => [z.id, Math.min(Infinity, ...z.records.filter(r => r.fleetId === f.id).map(r => r.etaPresence))])) }));
+  const fleetETAs=new Map();
+  for(const z of zones) for(const r of z.records) {if(!fleetETAs.has(r.fleetId))fleetETAs.set(r.fleetId,{});const eta=fleetETAs.get(r.fleetId);eta[z.id]=Math.min(eta[z.id]??Infinity,r.etaPresence);}
+  const fleetSummaries = obs.fleets.map(f => ({ id: f.id, team: f.team, active: f.ships.filter(s => s.active && s.hp > 0).length, ready: f.ships.filter(s => s.active && s.hp > 0 && !s.charging).length, shipIds: f.ships.map(s => s.id), hp: f.ships.reduce((n,s) => n + (s.hp ?? 0),0), shield: f.ships.reduce((n,s) => n + (s.shield ?? 0),0), maxRange: Math.max(0, ...f.ships.flatMap(s => (s.profile?.mounts ?? []).map(m => m.range))), policy: f.policy, draft: f.draft, locked: f.locked, targetETAs: Object.fromEntries(zones.map(z => [z.id, fleetETAs.get(f.id)?.[z.id]??Infinity])) }));
   return { zones, graph, fleetSummaries, dimensions: obs.bounds ? Object.fromEntries(["x", "y", "z"].map(k => [k, obs.bounds.max[k] - obs.bounds.min[k]])) : null, dHome, vRef, mapTravelTurns: dHome != null && vRef ? dHome / (vRef * turnSeconds) : null, summaries, uncertainties: ["ETA assumes unobstructed approach and approximate steering", ...(obs.unknown ?? [])] };
 }
 
@@ -518,14 +536,19 @@ export function localForceAt(zone, time, scenario = "BASE") {
     const opponents = chosen[team === "ENEMY" ? "ALLY" : "ENEMY"];
     let D = 0, E = 0;
     for (const r of chosen[team]) {
-      E += r.ship.hp + (r.charging ? 0 : r.ship.shield);
+      E += (r.ship.hp + (r.charging ? 0 : r.ship.shield)) * (r.weight??1);
       if (r.charging || !opponents.length) continue;
       const shooter = { ...r.ship, position: r.etaPresence ? (r.target ?? r.ship.position) : r.ship.position };
-      const target = opponents.map(o => ({ ...o.ship, position: o.etaPresence ? (o.target ?? o.ship.position) : o.ship.position })).sort((a,b) => (a.hp + a.shield) - (b.hp + b.shield) || dist(shooter.position,a.position) - dist(shooter.position,b.position) || a.id.localeCompare(b.id))[0];
+      let target = null;
+      for (const o of opponents) {
+        const candidate = { ...o.ship, position: o.etaPresence ? (o.target ?? o.ship.position) : o.ship.position };
+        if (!target || (candidate.hp + candidate.shield) - (target.hp + target.shield) < 0 ||
+            ((candidate.hp + candidate.shield) === (target.hp + target.shield) && (dist(shooter.position,candidate.position) - dist(shooter.position,target.position) || candidate.id.localeCompare(target.id)) < 0)) target = candidate;
+      }
       for (const mount of r.ship.profile?.mounts ?? []) {
         if (dist(muzzleOrigin(shooter, mount), target.position) > mount.range) continue;
         const risk = scenario === "RISK", u = risk ? (team === "ENEMY" ? AI_CONFIG.riskOwn : AI_CONFIG.riskOther) : AI_CONFIG.baseU;
-        D += mount.dps * aimFraction(mount, shooter, target, risk) * u;
+        D += mount.dps * aimFraction(mount, shooter, target, risk) * u * (r.weight??1);
       }
     }
     force[team] = { D, E, ids: chosen[team].map(r => r.shipId), captureIds: chosen[team].filter(r => r.etaCapture <= time).map(r => r.shipId) };
@@ -539,10 +562,10 @@ export function localForceAt(zone, time, scenario = "BASE") {
 export function estimateEngagement(zone, start, duration, turnSeconds, scenario = "BASE", meter = null, stage = "generation") {
   if (!Number.isFinite(start) || !Number.isFinite(duration) || duration < 0 || !(turnSeconds > 0)) return { status: "UNRESOLVED", reason: "invalid or unreachable time window" };
   const limit = Math.min(duration, 2 * turnSeconds), interval = Math.min(5, turnSeconds / 6);
-  const local = { ...zone, records: zone.records.map(r => ({ ...r, ship: { ...r.ship } })) };
+    const local = { ...zone, records: zone.records.filter(r => r.etaPresence <= start + limit).map(r => ({ ...r, ship: { ...r.ship } })) };
   for (let elapsed = 0; elapsed < limit;) {
     const t = start + elapsed, dt = Math.min(interval, limit - elapsed);
-    if(meter){const n=local.records.length, mounts=local.records.reduce((sum,r)=>sum+(r.ship.profile?.mounts?.length??0),0);chargeWork(meter,stage,n*(n+1)*Math.max(1,Math.ceil(Math.log2(n+1)))+mounts*n);}
+    if(meter){const n=local.records.length, mounts=local.records.reduce((sum,r)=>sum+(r.ship.profile?.mounts?.length??0),0);chargeWork(meter,stage,n*(n+1)+mounts*n);}
     const force = localForceAt(local, t, scenario);
     const damage = { ENEMY: force.ALLY.D * dt, ALLY: force.ENEMY.D * dt };
     // Damage is computed for both teams from the same pre-step state.
@@ -567,17 +590,24 @@ export function buildStrategicNeeds(obs, analysis, meter = null, stage = "genera
   if(meter){const f=obs.fleets.length,z=analysis.zones.length,n=obs.fleets.reduce((sum,fleet)=>sum+fleet.ships.length,0),p=Object.keys(obs.profiles).length;chargeWork(meter,stage,f*z*(n+1)+z*p*Math.max(1,Math.ceil(Math.log2(p+1))));}
   const operations = analysis.zones.map(z => {
     const kind = z.type === "HOME" ? (z.affinity === "ENEMY" ? "DEFEND" : "HOME_ASSAULT") : z.owner === "ENEMY" ? "DEFEND" : z.safe ? "SAFE_EXPAND" : "CONTEST";
-    const at = Number.isFinite(z.deadline) ? z.deadline : z.ownEta;
-    if(meter){const n=z.records.length,mounts=z.records.reduce((sum,r)=>sum+(r.ship.profile?.mounts?.length??0),0);chargeWork(meter,stage,2*(n*(n+1)*Math.max(1,Math.ceil(Math.log2(n+1)))+mounts*n));}
-    const base = localForceAt(z, at, "BASE"), risk = localForceAt(z, at, "RISK");
+    const at = Math.min(Number.isFinite(z.deadline) ? z.deadline : z.ownEta, 2 * (obs.ruleSnapshot?.clock?.turnSeconds ?? AI_CONFIG.horizon / 3));
+    const grouped=new Map();
+    for(const r of z.records)if(r.etaPresence<=at){const key=`${r.team}:${r.fleetId}:${r.ship.type}:${r.charging}`;const g=grouped.get(key);if(g)g.weight++;else grouped.set(key,{...r,weight:1});}
+    const screeningZone={...z,records:[...grouped.values()]};
+    if(meter){const n=screeningZone.records.length,mounts=screeningZone.records.reduce((sum,r)=>sum+(r.ship.profile?.mounts?.length??0),0);chargeWork(meter,stage,2*(z.records.length+n*(n+1)+mounts*n));}
+    const base = localForceAt(screeningZone, at, "BASE"), risk = localForceAt(screeningZone, at, "RISK");
+    // Reachability is not an order: identify friendly fleets already committed
+    // to this zone separately from potential participants in a new candidate.
+    const committed=new Set(obs.fleets.filter(f=>f.team==="ENEMY"&&f.position&&(!f.move||inside(f.move,z)||inside(f.position,z))).map(f=>f.id));
+    const participants={reachable:[...new Set(z.records.filter(r=>r.etaPresence<=at).map(r=>r.fleetId))],committed:[...new Set(z.records.filter(r=>r.team==="ENEMY"&&r.etaPresence<=at&&committed.has(r.fleetId)).map(r=>r.fleetId))]};
     const reference = Object.values(obs.profiles).filter(p => p.hp > 0 && p.price > 0).sort((a,b) => a.price - b.price)[0];
     const refD = (reference?.mounts ?? []).reduce((n,m) => n + m.dps, 0) * AI_CONFIG.baseU, refE = (reference?.hp ?? 0) + (reference?.shield ?? 0);
     const A = base.ENEMY, B = base.ALLY, target = B.D * B.E;
     let missing = 0;
     if (target > A.D * A.E && refD > 0 && refE > 0) missing = Math.max(0, Math.ceil((-(A.D * refE + A.E * refD) + Math.sqrt((A.D * refE + A.E * refD) ** 2 - 4 * refD * refE * (A.D * A.E - target))) / (2 * refD * refE)));
     const timeWindow = Number.isFinite(z.conditionalCaptureFinish.ENEMY) && Number.isFinite(z.ownEta) ? Math.max(0, z.conditionalCaptureFinish.ENEMY - z.ownEta) : Infinity;
-    const screening = Number.isFinite(z.ownEta) ? estimateEngagement(z, z.ownEta, timeWindow, obs.ruleSnapshot?.clock?.turnSeconds ?? AI_CONFIG.horizon / 3,"BASE",meter,stage) : { status: "UNRESOLVED", reason: "no reachable fleet" };
-    return { id: `${kind}:${z.id}`, kind, targetId: z.id, deadline: z.deadline, minimumPresence: 1, eligibleFleetIds: [...new Set(z.records.filter(r => r.team === "ENEMY" && Number.isFinite(r.etaPresence)).map(r => r.fleetId))], localForce: { BASE: base, RISK: risk }, screening, missingEstimate: missing, economicDelta: z.economicDelta.ENEMY, expectedCompletion: z.conditionalCaptureFinish.ENEMY, uncertainty: ["force and arrival estimates are conditional", "engagement outcome requires forecast"] };
+    const screening = Number.isFinite(z.ownEta) ? estimateEngagement(screeningZone, z.ownEta, timeWindow, obs.ruleSnapshot?.clock?.turnSeconds ?? AI_CONFIG.horizon / 3,"BASE",meter,stage) : { status: "UNRESOLVED", reason: "no reachable fleet" };
+    return { id: `${kind}:${z.id}`, kind, targetId: z.id, deadline: z.deadline, minimumPresence: 1, eligibleFleetIds: [...new Set(z.records.filter(r => r.team === "ENEMY" && Number.isFinite(r.etaPresence)).map(r => r.fleetId))], participants, localForce: { BASE: base, RISK: risk }, screening, missingEstimate: missing, economicDelta: z.economicDelta.ENEMY, expectedCompletion: z.conditionalCaptureFinish.ENEMY, uncertainty: ["force and arrival estimates are conditional", "engagement outcome requires forecast"] };
   });
   const enemyLower = analysis.summaries.ALLY.observedLowerBound;
   if (!analysis.summaries.ENEMY.active) operations.push({ id: "REBUILD", kind: "REBUILD", targetId: null, minimumPresence: obs.ruleSnapshot?.economy?.minNewFleetSize ?? null, eligibleFleetIds: [], uncertainty: ["actual draft capacity, funds and deployment must be checked"] });
@@ -776,6 +806,20 @@ function friendlyBlocks(shooter, target, ships, start = shooter.position) {
       return true;
   }
   return false;
+}
+// Conservative AABB broad phase: every friendly sphere touching a shot
+// segment is included; the existing exact sphere check remains authoritative.
+function buildFriendlyShotIndex(ships, meter, stage) {
+  const size=40, cells=new Map(), radius=Math.max(1.1,...ships.map(s=>s.profile?.radius??1.1));
+  for(const s of ships){const p=s.position,key=`${s.team}:${Math.floor(p.x/size)}:${Math.floor(p.y/size)}:${Math.floor(p.z/size)}`;if(!cells.has(key))cells.set(key,[]);cells.get(key).push(s);}
+  chargeWork(meter,stage,ships.length);
+  return (team,a,b)=>{
+    const lo=["x","y","z"].map(k=>Math.floor((Math.min(a[k],b[k])-radius)/size));
+    const hi=["x","y","z"].map(k=>Math.floor((Math.max(a[k],b[k])+radius)/size));
+    const result=[];
+    for(let x=lo[0];x<=hi[0];x++)for(let y=lo[1];y<=hi[1];y++)for(let z=lo[2];z<=hi[2];z++){const bucket=cells.get(`${team}:${x}:${y}:${z}`)??[];chargeWork(meter,stage,1+bucket.length);result.push(...bucket);}
+    return result;
+  };
 }
 function assets(ships) {
   let total = 0;
@@ -1900,13 +1944,12 @@ export function createIntegratedCandidates(obs, basePlan, meter = null) {
   const countDps = p => p.mounts.reduce((s,m) => s + m.dps,0);
   const roles = ["expand", "attack", "defend", "support", "rebuild"];
   const roleProfiles = Object.fromEntries(roles.map(role => {
-    charge(profiles.length * (profiles.length+3*Math.ceil(Math.log2(profiles.length+1))));
+    charge(profiles.length * (1+3*Math.ceil(Math.log2(profiles.length+1))));
     const ranked = profiles.map(p => ({ id:p.id, price:p.price, speed:p.speed, dps:countDps(p), ehp:p.hp+p.shield, radius:p.radius, role }));
     const metrics = role === "expand" || role === "rebuild" ? [x => x.price, x => -x.speed, x => -(x.dps+x.ehp/30)] : [x => x.price, x => -(x.dps+x.ehp/30), x => -x.speed];
-    const pareto = ranked.filter(a => !ranked.some(b => b !== a && metrics.every(m => m(b) <= m(a)) && metrics.some(m => m(b) < m(a))));
     const chosen = [];
     for (const metric of metrics) {
-      const p = pareto.slice().sort((a,b) => metric(a)-metric(b) || a.price-b.price || a.id.localeCompare(b.id))[0];
+      const p = ranked.reduce((best,item)=>!best||metric(item)<metric(best)||(metric(item)===metric(best)&&(item.price-best.price||item.id.localeCompare(best.id))<0)?item:best,null);
       if (p && !chosen.some(x => x.id === p.id)) chosen.push(p);
     }
     return [role, { assessed: ranked, representatives: chosen }];
@@ -1914,9 +1957,11 @@ export function createIntegratedCandidates(obs, basePlan, meter = null) {
   const bundles = [];
   const bundleKeys = new Set();
   const bucketCounts = new Map();
+  const demandCounts = new Map(), modeCounts=new Map(), demandLimit=Math.max(4,Math.floor(96/Math.max(1,demands.length)));
   function addBundle(mode, targetFleetRef, demand, types, reserveIds = []) {
     charge(1 + types.length + reserveIds.length*(1+free.length));
-    if (bundles.length >= 96 || (mode === "draft" && !draft && !canCreateDraft)) return;
+    const modeKey=`${demand?.id}:${mode}`;
+    if (bundles.length >= 96 || (demandCounts.get(demand?.id)??0)>=demandLimit || (modeCounts.get(modeKey)??0)>=Math.ceil(demandLimit/2) || (mode === "draft" && !draft && !canCreateDraft)) return;
     const bucket = `${demand?.id}:${mode}:${targetFleetRef}`;
     if ((bucketCounts.get(bucket) ?? 0) >= 4) return;
     const bundleKey = JSON.stringify([mode,targetFleetRef,demand?.id,types,reserveIds]);
@@ -1944,10 +1989,23 @@ export function createIntegratedCandidates(obs, basePlan, meter = null) {
     }
     const bundle = { bundleId:`${mode}:${targetFleetRef}:${bundles.length}`, mode, targetFleetRef, reserveIds, assignedExistingIds: mode === "draft" ? [...existingIds] : [], purchaseLines, estimatedCost:total, intendedOperationId:demand?.id ?? null, placementStatus:preview ? "UNKNOWN" : "UNKNOWN_NO_PLACEMENT", placementPreview:preview, failureFallback:"KEEP" };
     bundles.push(bundle);
+    demandCounts.set(demand?.id,(demandCounts.get(demand?.id)??0)+1);
+    modeCounts.set(modeKey,(modeCounts.get(modeKey)??0)+1);
   }
   for (const demand of demands) {
     const role = demand.kind === "SAFE_EXPAND" ? "expand" : demand.kind === "DEFEND" ? "defend" : demand.kind === "REPAIR" ? "support" : "attack";
-    const representatives = roleProfiles[role].representatives;
+    const zone=zoneById.get(demand.targetId), from=home?.center??zone?.center;
+    const enemyForce=demand.localForce?.BASE?.ALLY, ownForce=demand.localForce?.BASE?.ENEMY;
+    const value=p=>{
+      const travel=from&&zone?dist(from,zone.center)/Math.max(.01,p.speed):0;
+      const dps=countDps(p), range=Math.max(0,...p.mounts.map(m=>m.range)), ehp=p.hp+p.shield;
+      const combat=(dps*(1+range/100)+ehp/30)/p.price;
+      const response=Number.isFinite(demand.deadline)?1/(1+Math.max(0,travel-demand.deadline)/30):1;
+      const need=1+Math.max(0,(enemyForce?.D??0)-(ownForce?.D??0))/Math.max(1,enemyForce?.D??0);
+      return role==="expand" ? (1+(demand.economicDelta??0))/(p.price*(1+travel/30)) : role==="support" ? combat*response/(1+travel/30) : combat*response*need;
+    };
+    charge(profiles.length*Math.max(1,Math.ceil(Math.log2(profiles.length+1))));
+    const representatives=profiles.slice().sort((a,b)=>value(b)-value(a)||a.price-b.price||a.id.localeCompare(b.id)).slice(0,3);
     for (const p of representatives) {
       const compatible = free.filter(r=>r.type === p.id), missing = Math.max(1, demand.missingEstimate ?? 0),
         maximum = Math.min(freeSlots + compatible.length, compatible.length + Math.floor(cash / p.price)),
@@ -1977,13 +2035,38 @@ export function createIntegratedCandidates(obs, basePlan, meter = null) {
     }));
     return { ...baselineOrders, [fleet]: { kind:demand.kind, target, policy, zone:z.id } };
   }
+  // Build one complete independent expansion plan before beam combinations.
+  if (available.length >= 2) {
+    const options=[];
+    for(const d of demands.filter(d=>d.kind==="SAFE_EXPAND"||d.kind==="CONTEST")) {
+      const z=basePlan.battlefield?.zones.find(z=>z.id===d.targetId);if(!z)continue;
+      for(const f of available) {
+        const eta=fleetSummarizedETA(z,f.id), finish=eta+z.remaining.ENEMY;
+        if(!Number.isFinite(finish))continue;
+        const competitive=Number.isFinite(z.enemyEta)?Math.max(-2,Math.min(2,(z.enemyEta-finish)/turnSeconds)):2;
+        const value=(z.economicDelta.ENEMY??0)/(1+finish/turnSeconds)+competitive;
+        options.push({d,f,finish,value});
+      }
+    }
+    charge(options.length*Math.max(1,Math.ceil(Math.log2(options.length+1))));
+    options.sort((a,b)=>b.value-a.value||a.finish-b.finish||a.f.id.localeCompare(b.f.id)||a.d.targetId.localeCompare(b.d.targetId));
+    const fleetIds=new Set(),targets=new Set(), operations=[], orders={...baselineOrders};
+    for(const choice of options) {
+      if(fleetIds.has(choice.f.id)||targets.has(choice.d.targetId))continue;
+      const order=demandOrders(choice.d,choice.f.id,"COLUMN");if(!order)continue;
+      orders[choice.f.id]=order[choice.f.id];fleetIds.add(choice.f.id);targets.add(choice.d.targetId);
+      operations.push({operationId:choice.d.id,fleetRefs:[choice.f.id],targetId:choice.d.targetId,deadline:choice.d.deadline});
+    }
+    if(operations.length>=2)addPlan([],orders,operations,["INDEPENDENT_EXPAND"]);
+  }
   for (const demand of demands) {
     const eligible = available.filter(f=>demand.eligibleFleetIds?.includes(f.id));
     for (const f of eligible.slice(0,3)) for (const policy of demand.kind === "DEFEND" ? ["POINT_DEFENSE", "LINE"] : ["COLUMN", "LINE", "BREAKTHROUGH"]) {
       const orders = demandOrders(demand,f.id,policy); if (orders) addPlan([],orders,[{operationId:demand.id, fleetRefs:[f.id], targetId:demand.targetId, deadline:demand.deadline}], ["OPERATION",policy]);
     }
     if (eligible.length >= 2) {
-      const pair = eligible.slice(0,2), orders = demandOrders(demand,pair[0].id,"LINE");
+      const z=basePlan.battlefield?.zones.find(z=>z.id===demand.targetId);
+      const pair = eligible.slice().sort((a,b)=>(z?fleetSummarizedETA(z,a.id)-fleetSummarizedETA(z,b.id):0)||a.id.localeCompare(b.id)).slice(0,2), orders = demandOrders(demand,pair[0].id,"LINE");
       if (orders) { orders[pair[1].id] = { ...orders[pair[0].id], kind:"SUPPORT" }; addPlan([],orders,[{operationId:demand.id, fleetRefs:pair.map(f=>f.id), targetId:demand.targetId, deadline:demand.deadline}], ["JOINT"]); }
     }
   }
@@ -1991,13 +2074,9 @@ export function createIntegratedCandidates(obs, basePlan, meter = null) {
     const [a,b] = available;
     if (baselineOrders[a.id] && baselineOrders[b.id]) addPlan([], { ...baselineOrders, [a.id]: baselineOrders[b.id], [b.id]: baselineOrders[a.id] }, [], ["ORDER_EXCHANGE"]);
   }
-  const diverseBundles = [];
-  const groupCounts = new Map();
-  for (const b of bundles) {
-    const group = `${b.intendedOperationId}:${b.mode}:${b.targetFleetRef}`;
-    const count = groupCounts.get(group) ?? 0;
-    if (count < 3) { diverseBundles.push(b); groupCounts.set(group, count + 1); }
-  }
+  const diverseBundles = [], bundleGroups = new Map();
+  for (const b of bundles) {const group=`${b.intendedOperationId}:${b.mode}:${b.targetFleetRef}`;if(!bundleGroups.has(group))bundleGroups.set(group,[]);if(bundleGroups.get(group).length<3)bundleGroups.get(group).push(b);}
+  while(bundleGroups.size) for(const [key,group] of bundleGroups) {diverseBundles.push(group.shift());if(!group.length)bundleGroups.delete(key);}
   for (const b of diverseBundles.slice(0,48)) {
     const demand = demands.find(d=>d.id === b.intendedOperationId), orders = demand ? demandOrders(demand,b.targetFleetRef,"COLUMN") : baselineOrders;
     addPlan([b],orders ?? baselineOrders,demand ? [{operationId:demand.id,fleetRefs:[b.targetFleetRef],targetId:demand.targetId,deadline:demand.deadline}] : [],[b.purchaseLines.length === 0 ? "DEPLOY_EXISTING" : b.mode === "draft" ? (available.length ? "EXPAND" : "REBUILD") : "REINFORCE"]);
@@ -2282,6 +2361,7 @@ function chargeWork(meter, stage, count = 1) {
   if (stage !== "generation" && meter.pairUsed + count > meter.pairLimit) throw Error("WORK_BUDGET:" + stage);
   meter.used[stage] += count;
   if (stage !== "generation") meter.pairUsed += count;
+  if(meter.workPhase){meter.workBreakdown??={};meter.workBreakdown[meter.workPhase]=(meter.workBreakdown[meter.workPhase]??0)+count;}
 }
 // Search bookkeeping is outside an individual BASE/RISK pair, but still
 // belongs to the same deterministic stage limit and its reserved work.
@@ -2339,8 +2419,9 @@ function createForecastState(obs, meter = null, stage = "coarse") {
 function setForecastOrders(state, orders) {
   for (const fleet of state.fleets) {
     const order = orders[fleet.id];
-    if (order && order.kind !== "KEEP" && !fleet.locked) { fleet.goal = order.target ? {...order.target} : null; fleet.policy = order.policy ?? fleet.policy; }
+    if (order && order.kind !== "KEEP" && !fleet.locked) { fleet.goal = order.target ? {...order.target} : null; fleet.policy = order.policy ?? fleet.policy; fleet.patrol=order.kind==="PATROL"&&order.patrol?.length ? order.patrol.map(point) : null; fleet.patrolIndex=order.patrolIndex??0; fleet.encounter=null; }
     else if (fleet.goal === undefined) fleet.goal = fleet.move ? {...fleet.move} : null;
+    if(fleet.policy==="POINT_DEFENSE"&&fleet.defensePoint)fleet.goal={...fleet.defensePoint};
   }
 }
 function applyForecastAutomaticDeployments(state, obs, meter, stage) {
@@ -2415,6 +2496,7 @@ export function futurePolicy(state, team, obs, scenario, meter, stage, remaining
   chargeWork(meter,stage,Math.max(1,2*profiles.length*Math.ceil(Math.log2(profiles.length+1))));
   const cheapest=profiles.slice().sort((a,b)=>a.price-b.price||a.id.localeCompare(b.id))[0];
   const strongest=profiles.slice().sort((a,b)=>((b.hp+b.shield)/b.price+(b.mounts??[]).reduce((n,m)=>n+m.dps,0)/b.price)-((a.hp+a.shield)/a.price+(a.mounts??[]).reduce((n,m)=>n+m.dps,0)/a.price)||a.id.localeCompare(b.id))[0];
+  const fast=profiles.slice().sort((a,b)=>(b.speed/b.price)-(a.speed/a.price)||a.id.localeCompare(b.id))[0];
   const enemies=state.fleets.filter(f=>f.team!==team && f.position && state.ships.some(s=>s.fleetId===f.id&&s.active&&s.hp>0));
   const expansion=state.zones.filter(z=>z.type!=="HOME"&&z.owner!==team), home=state.zones.find(z=>z.type==="HOME"&&z.affinity===team);
   const opponentHome=state.zones.find(z=>z.type==="HOME"&&z.affinity!==team);
@@ -2423,7 +2505,7 @@ export function futurePolicy(state, team, obs, scenario, meter, stage, remaining
     return arrivals.length ? Math.max(m,Math.min(...arrivals)+captureSeconds(z,obs.rules,team)) : m;
   },0);
   const W=Math.min(remaining,3*T,Math.max(2*T,longestObjective));
-  function representative(mode,p) {
+  function representative(mode,p,growth=1) {
     const orders={}, used=new Set(), timeline=[]; let gain=0, danger=0, assetChange=0, avoidsLoss=false, directWin=false;
     for(const f of fleets) {
       const targets=mode==="DEFEND" ? state.zones.filter(z=>z.owner===team&&enemies.some(e=>dist(e.position,z.center)<T*(p?.speed??1))) : [...expansion.filter(z=>!used.has(z.id)),...(opponentHome&&!used.has(opponentHome.id)?[opponentHome]:[])];
@@ -2461,8 +2543,9 @@ export function futurePolicy(state, team, obs, scenario, meter, stage, remaining
     chargeWork(meter,stage,state.fleets.length+state.ships.length);
     const ownPower=state.ships.filter(s=>s.team===team&&s.active&&s.hp>0&&localFleets.has(s.fleetId)).reduce((n,s)=>n+s.hp+s.shield,0);
     const hostilePower=state.ships.filter(s=>s.team!==team&&s.active&&s.hp>0&&localFleets.has(s.fleetId)).reduce((n,s)=>n+s.hp+s.shield,0);
-    const gap=mode==="DEFEND"?Math.max(0,hostilePower-ownPower):0;
-    const requested=fleets.length?Math.max(1,Math.ceil(gap/Math.max(1,(p?.hp??0)+(p?.shield??0)))):Math.max(0,obs.ruleSnapshot.economy.minNewFleetSize-pending);
+    const gap=Math.max(0,hostilePower-ownPower);
+    const operationNeed=mode==="EXPAND"&&expansion.length>fleets.length ? Math.min(2,expansion.length-fleets.length) : 0;
+    const requested=fleets.length?Math.max(1,Math.ceil(gap/Math.max(1,(p?.hp??0)+(p?.shield??0))),operationNeed)*growth:Math.max(0,obs.ruleSnapshot.economy.minNewFleetSize-pending);
     const capacity=spare.length+Math.min(Math.max(0,free),p?Math.floor(state.cash[team]/p.price):0);
     const required=fleets.length?Math.min(requested,capacity):requested;
     const reserveIds=spare.slice(0,required).map(s=>s.id);
@@ -2473,12 +2556,12 @@ export function futurePolicy(state, team, obs, scenario, meter, stage, remaining
     if(mode==="DEFEND"&&buy&&count>0&&fleets.length>1&&free>=2*count&&state.cash[team]>=2*cost&&enemies.some(e=>dist(e.position,fleets[1].position)<=T*p.speed)) {
       buys.push({type:p.id,count,cost,reserveIds:[],targetFleetId:fleets[1].id});
     }
-    if(mode==="EXPAND"&&buy&&fleets.length&&!existingDraft&&home&&expansion.length) {
+    if(mode==="EXPAND"&&buy&&fleets.length&&home&&expansion.length) {
       chargeWork(meter,stage,expansion.length*Math.max(1,Math.ceil(Math.log2(expansion.length+1))));
-      const size=obs.ruleSnapshot.economy.minNewFleetSize, draftCost=size*p.price;
+      const size=Math.max(0,obs.ruleSnapshot.economy.minNewFleetSize-pending), remainingSpare=spare.filter(s=>!reserveIds.includes(s.id)).slice(0,size), draftCount=size-remainingSpare.length, draftCost=draftCount*p.price;
       const z=expansion.filter(z=>!used.has(z.id)).sort((a,b)=>dist(home.center,a.center)-dist(home.center,b.center)||a.id.localeCompare(b.id))[0];
-      if(z && free>=count+size && state.cash[team]>=cost+draftCost) {
-        buys.push({type:p.id,count:size,cost:draftCost,reserveIds:[],targetFleetId:null,createDraft:true,target:{...z.center}});
+      if(z && free>=count+draftCount && state.cash[team]>=cost+draftCost) {
+        buys.push({type:p.id,count:draftCount,cost:draftCost,reserveIds:remainingSpare.map(s=>s.id),targetFleetId:existingDraft?.id??null,createDraft:!existingDraft,target:{...z.center}});
         const finish=dist(home.center,z.center)/Math.max(.01,p.speed*obs.ruleSnapshot.navigation.fleetCruiseFactor)+captureSeconds(z,obs.rules,team);
         if(finish<=W && enemies.every(e=>dist(e.position,z.center)/Math.max(.01,p.speed)>finish)) {
           used.add(z.id); timeline.push({time:finish,zone:z.id,kind:"CAPTURE"});
@@ -2493,18 +2576,27 @@ export function futurePolicy(state, team, obs, scenario, meter, stage, remaining
     }
     chargeWork(meter,stage,buys.reduce((n,b)=>n+(b.reserveIds?.length??0),0)*state.ships.length+fleets.length*enemies.length);
     // One exposure per actual ship: simultaneous coarse contact losses, not a second forecast.
-    const exposed=new Set();
+    const exposed=new Set(), committed=new Set();
     for(const f of fleets) {
-      const goal=orders[f.id]?.target;if(!goal)continue;
+      const goal=orders[f.id]?.target;if(!goal||committed.has(f.id))continue;
       chargeWork(meter,stage,enemies.length*Math.max(1,Math.ceil(Math.log2(enemies.length+1))));
       const opponent=enemies.filter(e=>!exposed.has(e.id)).sort((a,b)=>dist(a.position,goal)-dist(b.position,goal)||a.id.localeCompare(b.id))[0];
       if(!opponent)continue;
-      const own=state.ships.filter(s=>s.fleetId===f.id&&s.active&&s.hp>0), other=state.ships.filter(s=>s.fleetId===opponent.id&&s.active&&s.hp>0);
+      const friendlyGroup=fleets.filter(g=>!committed.has(g.id)&&orders[g.id]?.target&&dist(orders[g.id].target,goal)<=obs.ruleSnapshot.formation.spacing);
+      const hostileGroup=enemies.filter(g=>!exposed.has(g.id)&&dist(g.position,goal)<=W*Math.max(.01,p?.speed??1));
+      const friendlyIds=new Set(friendlyGroup.map(g=>g.id)),hostileIds=new Set(hostileGroup.map(g=>g.id));
+      const own=state.ships.filter(s=>friendlyIds.has(s.fleetId)&&s.active&&s.hp>0), other=state.ships.filter(s=>hostileIds.has(s.fleetId)&&s.active&&s.hp>0);
       chargeWork(meter,stage,own.length+other.length+enemies.length);
       const contact=Math.max(0,W-Math.max(dist(f.position,goal),dist(opponent.position,goal))/Math.max(.01,p?.speed??1));
       if(contact<=0)continue;
-      exposed.add(opponent.id);
+      for(const g of friendlyGroup)committed.add(g.id);for(const g of hostileGroup)exposed.add(g.id);
       const dps=ships=>ships.reduce((n,s)=>n+(s.profile?.mounts??[]).reduce((v,m)=>v+(m.dps??0),0),0);
+      const availableDuration=s=>{const fleet=state.fleets.find(g=>g.id===s.fleetId);return Math.max(0,W-(fleet?.position?dist(fleet.position,goal)/Math.max(.01,s.profile?.speed??p?.speed??1):W));};
+      const effective=(ships,targets)=>ships.reduce((sum,s)=>{
+        const target=targets.find(t=>t.position&&s.position);if(!target)return sum;
+        const fire=(s.profile?.mounts??[]).reduce((n,m)=>n+(m.dps??0)*aimFraction(m,s,target,scenario==="RISK"),0);
+        return sum+fire*Math.min(contact,availableDuration(s));
+      },0);
       const loss=(ships,damage)=>{let value=0;const casualties=[];for(const s of ships){
         const shield=s.charging?0:s.shield, ehp=s.hp+shield;if(ehp<=0)continue;
         const hit=Math.min(ehp,damage),shieldHit=Math.min(shield,hit),hp=Math.max(0,s.hp-(hit-shieldHit));
@@ -2514,12 +2606,12 @@ export function futurePolicy(state, team, obs, scenario, meter, stage, remaining
       }return {value,casualties};};
       const factor=scenario==="RISK"?(team==="ENEMY"?AI_CONFIG.riskOwn:AI_CONFIG.riskOther):AI_CONFIG.baseU;
       const opposingFactor=scenario==="RISK"?(team==="ENEMY"?AI_CONFIG.riskOther:AI_CONFIG.riskOwn):AI_CONFIG.baseU;
-      const purchased=buys.filter(b=>b.targetFleetId===f.id).reduce((n,b)=>{
+      const purchased=buys.filter(b=>friendlyIds.has(b.targetFleetId)).reduce((n,b)=>{
         const join=home?dist(home.center,f.position)/Math.max(.01,p.speed):0;
         const reserveDps=(b.reserveIds??[]).reduce((sum,id)=>sum+(state.ships.find(s=>s.id===id)?.profile?.mounts??[]).reduce((v,m)=>v+m.dps,0),0);
         return n+(b.count*(p.mounts??[]).reduce((v,m)=>v+m.dps,0)+reserveDps)*Math.max(0,contact-join);
       },0);
-      const ownLoss=loss(own,dps(other)*contact*opposingFactor), enemyLoss=loss(other,(dps(own)*contact+purchased)*factor);
+      const ownLoss=loss(own,effective(other,own)*opposingFactor), enemyLoss=loss(other,(effective(own,other)+purchased)*factor);
       timeline.push({time:W,zone:"",kind:"CONTACT_LOSS",ownLoss:ownLoss.value,enemyLoss:enemyLoss.value,ownCasualties:ownLoss.casualties,enemyCasualties:enemyLoss.casualties});
       const targetZone=state.zones.find(z=>z.id===orders[f.id]?.zone);
       const ownHealth=own.reduce((n,s)=>n+s.hp+(s.charging?0:s.shield),0), enemyHealth=other.reduce((n,s)=>n+s.hp+(s.charging?0:s.shield),0);
@@ -2596,7 +2688,7 @@ export function futurePolicy(state, team, obs, scenario, meter, stage, remaining
     const score=cashDelta+AI_CONFIG.assetWeight*assetDelta;
     return {orders,buy,buys,scenario,score,mode,window:W,timeline,policyEstimate:{cashDelta,assetDelta,risk:danger,utility:score,terminal},avoidsLoss,directWin,predictedLoss:terminal?.winner===otherTeam,uncertainty:["representative nonrecursive policy"]};
   }
-  const candidates=[representative("SAVE",cheapest),representative("EXPAND",cheapest),representative("DEFEND",strongest??cheapest)];
+  const candidates=[representative("SAVE",cheapest),representative("EXPAND",fast??cheapest),representative("EXPAND",fast??cheapest,2),representative("DEFEND",strongest??cheapest)];
   candidates.sort((a,b)=>Number(a.predictedLoss)-Number(b.predictedLoss)||Number(b.avoidsLoss)-Number(a.avoidsLoss)||Number(b.directWin)-Number(a.directWin)||b.score-a.score||(a.buy?.cost??0)-(b.buy?.cost??0)||a.mode.localeCompare(b.mode));
   return {...candidates[0],alternatives:candidates.map(c=>({mode:c.mode,score:c.score,cost:c.buy?.cost??0}))};
 }
@@ -2649,11 +2741,12 @@ function applyFuturePolicy(state, obs, team, intent, turnIndex, meter, stage) {
   }
 }
 export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
+  meter.workPhase="initialization";
   const stage = resolution === "DETAIL" ? "detail" : "coarse", rules=obs.rules, clock=obs.ruleSnapshot?.clock;
   if (!clock || !(clock.turnSeconds>0) || !(clock.scoreIntervalSec>0)) throw Error("invalid forecast clock");
   const state=createForecastState(obs,meter,stage), T=clock.turnSeconds, factor=obs.ruleSnapshot.navigation.fleetCruiseFactor,
     maxCapture=Math.max(...obs.zones.flatMap(z=>[captureSeconds(z,rules,"ALLY"),captureSeconds(z,rules,"ENEMY")])),
-    battlefield=analyzeBattlefield(obs,meter,stage), travelTurns=battlefield.mapTravelTurns ?? 0,
+    battlefield=meter.commonBattlefield ?? analyzeBattlefield(obs,meter,stage), travelTurns=battlefield.mapTravelTurns ?? 0,
     K=clamp(Math.ceil(travelTurns+maxCapture/T+2),4,8), H=K*T, detailEnd=3*T;
   const candidateZones=buildForecastZoneIndex(state.zones,meter,stage);
   if (!(state.nextScore>0)) state.nextScore=clock.scoreIntervalSec;
@@ -2662,7 +2755,8 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
   applyForecastInvestments(state,obs,plan,scenario,0,meter,stage);
   setForecastOrders(state,plan.orders ?? {});
   // Opponent initial intents depend on the common observation, never on this candidate.
-  const opposing=futurePolicy(createForecastState(obs,meter,stage),"ALLY",obs,scenario,meter,stage);
+  const opposing=meter.commonOpposing?.[scenario] ?? futurePolicy(createForecastState(obs,meter,stage),"ALLY",obs,scenario,meter,stage);
+  if(meter.commonOpposing)meter.commonOpposing[scenario]=opposing;
   setForecastOrders(state,opposing.orders);
   const jumpEvents=(plan.jumps ?? []).map(j=>({fleetId:j.fleetRef ?? j.fleetId,team:"ENEMY",destination:j.targetGrid ?? j.target,depart:obs.ruleSnapshot.jump.departure*clock.fixedDt,arrive:T+obs.ruleSnapshot.jump.active*clock.fixedDt,phase:"CHARGING"}));
   for (const notice of obs.publicJumpNotices ?? []) if(!jumpEvents.some(j=>j.fleetId===notice.fleetId)) jumpEvents.push({fleetId:notice.fleetId,team:notice.team,destination:notice.destination,depart:obs.ruleSnapshot.jump.departure*clock.fixedDt,arrive:T+obs.ruleSnapshot.jump.active*clock.fixedDt,phase:"CHARGING"});
@@ -2674,19 +2768,50 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
   const boundaries=new Set([H,...Array.from({length:K},(_,i)=>(i+1)*T),...jumpEvents.flatMap(j=>[j.depart,j.arrive])]);
   let shots=[], nextFireRefresh=0;
   while(state.time < H-1e-9 && !state.terminal) {
+    meter.workPhase="event_boundaries";
     meter.steps++;
     // Bound the event-boundary search, ship-to-fleet lookups and each
     // jump's member scan before any per-tick iteration takes place.
-    chargeWork(meter,stage,boundaries.size+state.ships.length*(1+state.fleets.length+jumpEvents.length)+jumpEvents.length*state.fleets.length);
+    chargeWork(meter,stage,boundaries.size+state.ships.length*(1+jumpEvents.length)+state.fleets.length+jumpEvents.length*state.fleets.length);
+    const fleetIndex=new Map(state.fleets.map(f=>[f.id,f]));
     const turnIndex=Math.floor((state.time+1e-7)/T), maxStep=resolution === "DETAIL" && state.time<detailEnd ? Math.min(1,T/30) : Math.min(5,T/6);
-    let dt=Math.min(maxStep,H-state.time,state.nextScore-state.time);
+    // Score ticks can be batched while zone ownership, occupancy and victory
+    // are guaranteed not to change before the next physical event.
+    const live=state.ships.filter(s=>s.active&&s.hp>0&&s.position);
+    const initialOccupants=new Map();
+    for(const s of live)for(const z of candidateZones(s.position))if(inside(s.position,z)){if(!initialOccupants.has(z.id))initialOccupants.set(z.id,[]);initialOccupants.get(z.id).push(s);}
+    let captureDeadline=Infinity;
+    if(resolution==="COARSE")for(const z of state.zones){
+      const insideZone=initialOccupants.get(z.id)??[], present={ALLY:false,ENEMY:false}, contributes={ALLY:false,ENEMY:false};
+      for(const s of insideZone){present[s.team]=true;if(!s.charging)contributes[s.team]=true;}
+      const alone=present.ALLY&&!present.ENEMY?"ALLY":present.ENEMY&&!present.ALLY?"ENEMY":null;
+      if(!alone||alone===z.owner||!contributes[alone])continue;
+      const remaining=(z.captureFaction===alone?1-z.progress:1)*captureSeconds(z,rules,alone);
+      captureDeadline=Math.min(captureDeadline,remaining);
+    }
+    // A loss during the interval can change contest or income before a tick.
+    const combatGroups=new Map();
+    for(const s of live){const key=`${s.team}:${s.fleetId}`;let g=combatGroups.get(key);if(!g){g={team:s.team,center:s.position,radius:0,range:0,speed:0,dps:0};combatGroups.set(key,g);}g.radius=Math.max(g.radius,dist(g.center,s.position));g.range=Math.max(g.range,...(s.profile?.mounts??[]).map(m=>m.range));g.speed=Math.max(g.speed,s.profile?.speed??0);if(!s.charging)g.dps+=(s.profile?.mounts??[]).reduce((n,m)=>n+Math.max(0,m.dps??0),0);}
+    const combatBounds=[...combatGroups.values()];
+    if(resolution==="COARSE")chargeWork(meter,stage,live.length+combatBounds.length*combatBounds.length);
+    const noCombat=combatBounds.every(a=>combatBounds.every(b=>a.team===b.team||dist(a.center,b.center)>a.radius+b.radius+Math.max(a.range,b.range)+maxStep*(a.speed+b.speed)));
+    chargeWork(meter,stage,live.length*combatBounds.length);
+    const lethalDeadline=noCombat?Infinity:Math.min(...live.map(s=>{
+      const incoming=combatBounds.reduce((n,g)=>n+(g.team!==s.team&&dist(s.position,g.center)<=g.radius+g.range+maxStep*(g.speed+(s.profile?.speed??0))?g.dps:0),0);
+      return (s.hp+(s.charging?0:s.shield))/Math.max(1e-9,incoming);
+    }));
+    const maxTicks=Math.ceil(maxStep/clock.scoreIntervalSec);
+    const maxIncome=(rules.zoneIncome*state.zones.length+rules.homeBase+(rules.owned+rules.peak)*state.zones.length)*maxTicks;
+    const safeEvent=Math.min(captureDeadline,lethalDeadline);
+    const canBatch=resolution==="COARSE"&&safeEvent>clock.scoreIntervalSec&&live.every(s=>s.joinAt==null)&&["ENEMY","ALLY"].every(team=>state.cash[team]+maxIncome<rules.victory);
+    let dt=Math.min(maxStep,H-state.time,canBatch?safeEvent:state.nextScore-state.time);
     for(const b of boundaries) if(b>state.time+1e-8) dt=Math.min(dt,b-state.time);
     // Split known eligibility and approximate entry/exit boundaries before advancing.
     for(const s of state.ships) {
       if(!s.active||s.hp<=0||!s.position)continue;
       if(Number.isFinite(s.lastHit)) { const remaining=rules.repair-(obs.time+state.time-s.lastHit);if(remaining>1e-8)dt=Math.min(dt,remaining); }
       if(s.joinAt!=null&&s.joinAt>state.time+1e-8)dt=Math.min(dt,s.joinAt-state.time);
-      const f=state.fleets.find(f=>f.id===s.fleetId);
+      const f=fleetIndex.get(s.fleetId);
       if(!f?.goal||f.locked||f.forecastBlocked)continue;
       const direction={x:f.goal.x-f.position.x,y:f.goal.y-f.position.y,z:f.goal.z-f.position.z}, route=Math.hypot(direction.x,direction.y,direction.z), maxSpeed=(s.profile?.speed??0)*factor;
       if(!(route>1e-8&&maxSpeed>0))continue;
@@ -2702,6 +2827,13 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
       }
     }
     if (!(dt>1e-9)) dt=Math.min(clock.fixedDt,H-state.time);
+    // Settle ticks strictly before the physical event against the pre-event
+    // occupancy. The tick at the boundary is settled after the event below.
+    if(canBatch)while(state.nextScore<state.time+dt-1e-7){
+      const scoreZones=state.zones.map(z=>{const occupants=initialOccupants.get(z.id)??[];return {...z,incomeBlocked:!!z.owner&&occupants.some(s=>s.team!==z.owner)};});
+      for(const team of ["ENEMY","ALLY"]){const owned=scoreZones.filter(z=>z.type!=="HOME"&&z.owner===team).length,amount=income(scoreZones,team,state.peaks[team],rules),disabled=state.disabled[team].has(turnIndex);state.cash[team]=Math.round((state.cash[team]+amount-(disabled?rules.homeBase+rules.owned*owned+rules.peak*state.peaks[team]:0))*100)/100;}
+      state.nextScore+=clock.scoreIntervalSec;
+    }
     chargeWork(meter,stage,state.ships.length+state.fleets.length+state.zones.length);
     for(const j of jumpEvents) {
       const members=state.ships.filter(s=>s.fleetId===j.fleetId && s.hp>0);
@@ -2719,35 +2851,52 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
         }
       }
     }
+    meter.workPhase="movement";
     chargeWork(meter,stage,state.ships.length*2);
     const intervalStart=new Map(state.ships.filter(s=>s.active&&s.position).map(s=>[s.id,{...s.position}])), shipsByFleet=new Map();
     for(const s of state.ships){if(!shipsByFleet.has(s.fleetId))shipsByFleet.set(s.fleetId,[]);shipsByFleet.get(s.fleetId).push(s);}
     for(const f of state.fleets) {
       if(!f.position || f.locked) continue;
-      const members=(shipsByFleet.get(f.id)??[]).filter(s=>s.active && s.hp>0 && !s.charging && s.position);
-      if(!members.length)continue;
-      if(!f.goal) {
-        for(const s of members) if(s.joinAt != null) {
-          const gap=dist(s.position,f.position), move=Math.min(gap,(s.profile?.speed??0)*factor*dt);
-          if(gap>obs.ruleSnapshot.formation.spacing){s.position.x+=(f.position.x-s.position.x)*move/gap;s.position.y+=(f.position.y-s.position.y)*move/gap;s.position.z+=(f.position.z-s.position.z)*move/gap;}else s.joinAt=null;
-        }
-        continue;
+      const activeMembers=(shipsByFleet.get(f.id)??[]).filter(s=>s.active && s.hp>0 && !s.charging && s.position);
+      for(const s of activeMembers) if(s.joinAt != null) {
+        const gap=dist(s.position,f.position), move=Math.min(gap,(s.profile?.speed??0)*factor*dt);
+        if(gap>obs.ruleSnapshot.formation.spacing){s.position.x+=(f.position.x-s.position.x)*move/gap;s.position.y+=(f.position.y-s.position.y)*move/gap;s.position.z+=(f.position.z-s.position.z)*move/gap;orientForTravel(s,f.position.x-s.position.x,f.position.y-s.position.y,f.position.z-s.position.z,dt);}else s.joinAt=null;
       }
+      const members=activeMembers.filter(s=>s.joinAt==null);
+      if(!members.length)continue;
+      if(!f.goal) continue;
       chargeWork(meter,stage,state.ships.length+state.fleets.length*Math.max(1,Math.ceil(Math.log2(state.fleets.length+1))));
       const proxy={...f,ships:members}, enemy=state.fleets.filter(other=>other.team!==f.team&&other.position&&(shipsByFleet.get(other.id)??[]).some(s=>s.active&&s.hp>0)).sort((a,b)=>dist(a.position,f.position)-dist(b.position,f.position))[0];
       const gap=enemy?dist(f.position,enemy.position):Infinity, encounter=obs.ruleSnapshot.encounter, stop=obs.ruleSnapshot.columnStop;
+      if(f.policy==="BREAKTHROUGH"&&!f.encounter&&enemy&&gap>1e-6&&gap<=encounter.enter) {
+        const forward={x:(enemy.position.x-f.position.x)/gap,y:(enemy.position.y-f.position.y)/gap,z:(enemy.position.z-f.position.z)/gap}, bounds=obs.ruleSnapshot.map.movementBounds;
+        const enemyMembers=(shipsByFleet.get(enemy.id)??[]).filter(s=>s.active&&s.hp>0&&s.position), extent=Math.max(obs.ruleSnapshot.formation.spacing,...enemyMembers.map(s=>dist(s.position,enemy.position)+(s.profile?.radius??1.1)));
+        const exit=Object.fromEntries(["x","y","z"].map(k=>[k,clamp(enemy.position[k]+forward[k]*(extent+obs.ruleSnapshot.formation.spacing),bounds.min[k],bounds.max[k])]));
+        f.encounter={active:true,policy:"BREAKTHROUGH",enemyId:enemy.id,breakthroughPhase:"FORMATION",breakthroughExit:exit};f.forecastFormationTime=0;
+      }
       let goal=f.goal;
+      let formingBreakthrough=false;
+      if(f.policy==="BREAKTHROUGH" && f.encounter?.breakthroughExit && f.encounter.breakthroughPhase==="FORMATION") {
+        formingBreakthrough=true;goal=f.encounter.breakthroughExit;
+        f.forecastFormationTime=(f.forecastFormationTime??0)+dt;
+        if(f.forecastFormationTime>=1)f.encounter.breakthroughPhase="CHARGE";
+      }
+      if(f.policy==="BREAKTHROUGH" && f.encounter?.breakthroughExit && ["CHARGE","TRANSIT"].includes(f.encounter.breakthroughPhase)) {
+        if(dist(f.position,f.encounter.breakthroughExit)<=obs.ruleSnapshot.formation.spacing/2) f.encounter=null;
+        else goal=f.encounter.breakthroughExit;
+      }
       if(f.policy==="LINE" && enemy && gap<=encounter.enter)goal=enemy.position;
       const d=dist(f.position,goal), v=d>0?speed(proxy,goal,factor):0;
       if(!(d>1e-6 && v>0 && Number.isFinite(v)))continue;
       const ahead=enemy&&((enemy.position.x-f.position.x)*(goal.x-f.position.x)+(enemy.position.y-f.position.y)*(goal.y-f.position.y)+(enemy.position.z-f.position.z)*(goal.z-f.position.z)>0);
-      const blocked=(f.policy==="COLUMN"&&ahead&&gap<=stop.distance)||(f.policy==="LINE"&&enemy&&gap<=encounter.minRange)||(f.policy==="POINT_DEFENSE"&&d<=obs.ruleSnapshot.formation.spacing);
+      const blocked=formingBreakthrough||(f.policy==="COLUMN"&&ahead&&gap<=stop.distance)||(f.policy==="LINE"&&enemy&&gap<=encounter.minRange)||(f.policy==="POINT_DEFENSE"&&d<=obs.ruleSnapshot.formation.spacing);
       f.forecastBlocked=!!blocked;
       const acc=factor*Math.min(...members.map(s=>s.profile?.maneuver?.forward_acceleration??1)), brake=Math.min(...members.map(s=>s.profile?.maneuver?.normal_brake_deceleration??s.profile?.maneuver?.brake_deceleration??1));
       const desired=blocked?0:Math.min(v,Math.sqrt(Math.max(0,2*brake*d))), previousSpeed=f.forecastSpeed??0;
       f.forecastSpeed=clamp(desired,Math.max(0,previousSpeed-brake*dt),previousSpeed+acc*dt);
       const amount=Math.min(d,(previousSpeed+f.forecastSpeed)*0.5*dt), delta={x:(goal.x-f.position.x)*amount/d,y:(goal.y-f.position.y)*amount/d,z:(goal.z-f.position.z)*amount/d};
       f.position.x+=delta.x;f.position.y+=delta.y;f.position.z+=delta.z;
+      if(f.patrol?.length>1 && dist(f.position,f.goal)<=obs.ruleSnapshot.formation.spacing/2) {f.patrolIndex=((f.patrolIndex??0)+1)%f.patrol.length;f.goal={...f.patrol[f.patrolIndex]};}
       const detailedFormation=resolution==="DETAIL"&&state.time<detailEnd;
       if(detailedFormation) {
         const formationKey=`${f.policy}:${members.map(s=>s.id).join(",")}`;
@@ -2758,11 +2907,6 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
         }
       }
       for(const s of members) {
-        if(s.joinAt != null) {
-          const gap=dist(s.position,f.position), move=Math.min(gap,(s.profile?.speed ?? 0)*factor*dt);
-          if(gap>obs.ruleSnapshot.formation.spacing){s.position.x+=(f.position.x-s.position.x)*move/gap;s.position.y+=(f.position.y-s.position.y)*move/gap;s.position.z+=(f.position.z-s.position.z)*move/gap;orientForTravel(s,f.position.x-s.position.x,f.position.y-s.position.y,f.position.z-s.position.z,dt);continue;}
-          s.joinAt=null;
-        }
         if(amount>0)orientForTravel(s,delta.x,delta.y,delta.z,dt);
         s.position.x+=delta.x;s.position.y+=delta.y;s.position.z+=delta.z;
         const offset=detailedFormation&&f.forecastOffsets?.[s.id];
@@ -2777,9 +2921,11 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
         }
       }
     }
+    meter.workPhase="combat";
     const active=state.ships.filter(s=>s.active && s.hp>0 && s.position), damage=new Map();
     if(state.time+1e-8>=nextFireRefresh) {
     shots=[];
+    const friendlyCandidates=buildFriendlyShotIndex(active,meter,stage);
     const aggregate = resolution === "COARSE" || state.time >= detailEnd;
     if(aggregate) {
       const groups=new Map();
@@ -2794,13 +2940,19 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
         const extent=Math.max(0,...group.map(s=>dist(s.position,lead.position)));
         chargeWork(meter,stage,active.length*Math.max(1,Math.ceil(Math.log2(active.length+1)))+group.length);
         const targets=active.filter(e=>e.team!==lead.team&&dist(lead.position,e.position)<=maxRange+extent).sort((a,b)=>(a.hp+a.shield)-(b.hp+b.shield)||dist(lead.position,a.position)-dist(lead.position,b.position)||a.id.localeCompare(b.id)).slice(0,3);
-        for(const m of lead.profile.mounts) for(const target of targets) {
+        for(const m of lead.profile.mounts) {
+         const assigned=new Set();
+         for(const target of targets) {
           chargeWork(meter,stage,active.length+group.length);
-          const origin=muzzleOrigin(lead,m),arc=aimFraction(m,lead,target,scenario==="RISK");
-          if(!arc||dist(origin,target.position)>m.range+extent||selfHullBlocks(lead,origin,target)||friendlyBlocks(lead,target,active,origin))continue;
+          if(dist(lead.position,target.position)>m.range+extent)continue;
           const u=scenario==="RISK"?(lead.team==="ENEMY"?AI_CONFIG.riskOwn:AI_CONFIG.riskOther):AI_CONFIG.baseU;
-          for(const s of group) if(dist(muzzleOrigin(s,m),target.position)<=m.range && aimFraction(m,s,target,scenario==="RISK"))shots.push({shooter:s,target,mount:m,dps:m.dps*arc*u});
-          break;
+          chargeWork(meter,stage,group.length);
+          for(const s of group) {
+            const origin=muzzleOrigin(s,m),arc=aimFraction(m,s,target,scenario==="RISK");
+            if(!assigned.has(s.id)&&arc&&dist(origin,target.position)<=m.range&&!selfHullBlocks(s,origin,target)&&!friendlyBlocks(s,target,friendlyCandidates(s.team,origin,target.position),origin)){shots.push({shooter:s,target,mount:m,dps:m.dps*arc*u});assigned.add(s.id);}
+          }
+          if(assigned.size===group.length)break;
+         }
         }
       }
     } else {
@@ -2810,9 +2962,9 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
       chargeWork(meter,stage,active.length*Math.max(1,Math.ceil(Math.log2(active.length+1))));
       const targets=active.filter(e=>e.team!==s.team && dist(s.position,e.position)<=maxRange).sort((a,b)=>(a.hp+a.shield)-(b.hp+b.shield)||dist(s.position,a.position)-dist(s.position,b.position)||a.id.localeCompare(b.id)).slice(0,3);
       for(const m of s.profile.mounts) for(const target of targets) {
-        chargeWork(meter,stage,1+active.length);
+        chargeWork(meter,stage,1);
         const origin=muzzleOrigin(s,m), arc=aimFraction(m,s,target,scenario==="RISK");
-        if(!arc || dist(origin,target.position)>m.range || selfHullBlocks(s,origin,target) || friendlyBlocks(s,target,active,origin))continue;
+        if(!arc || dist(origin,target.position)>m.range || selfHullBlocks(s,origin,target) || friendlyBlocks(s,target,friendlyCandidates(s.team,origin,target.position),origin))continue;
         const u=scenario==="RISK"?(s.team==="ENEMY"?AI_CONFIG.riskOwn:AI_CONFIG.riskOther):AI_CONFIG.baseU;
         shots.push({shooter:s,target,mount:m,dps:m.dps*arc*u});break;
       }
@@ -2827,6 +2979,7 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
       damage.set(target.id,(damage.get(target.id)??0)+dps*dt);
     }
     for(const s of active) { let hit=damage.get(s.id)??0; if(!hit)continue; s.lastHit=obs.time+state.time; if(!s.charging){const shield=Math.min(s.shield,hit);s.shield-=shield;hit-=shield;}s.hp=Math.max(0,s.hp-hit);if(s.hp<=0)nextFireRefresh=Math.min(nextFireRefresh,state.time+dt); }
+    meter.workPhase="capture_repair";
     const zoneOccupants=new Map();
     for(const s of active) if(s.hp>0) for(const z of candidateZones(intervalStart.get(s.id)??s.position)) {
       chargeWork(meter,stage,1);
@@ -2851,14 +3004,14 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
     for(const team of ["ENEMY","ALLY"]) state.peaks[team]=Math.max(state.peaks[team],state.zones.filter(z=>z.type!=="HOME"&&z.owner===team).length);
     state.time+=dt;
     if(homeResult) state.terminal={result:homeResult,at:state.time,reason:"HOME",confidence:"UNCERTAIN"};
-    if(!state.terminal && state.time+1e-7>=state.nextScore) {
+    while(!state.terminal && state.time+1e-7>=state.nextScore) {
       for(const team of ["ENEMY","ALLY"]) {
         const amount=income(state.zones,team,state.peaks[team],rules), owned=state.zones.filter(z=>z.type!=="HOME"&&z.owner===team).length;
         const disabled=state.disabled[team].has(turnIndex);
         state.cash[team]=Math.round((state.cash[team]+amount-(disabled?rules.homeBase+rules.owned*owned+rules.peak*state.peaks[team]:0))*100)/100;
       }
       state.nextScore+=clock.scoreIntervalSec;
-      if(state.cash.ENEMY>=rules.victory || state.cash.ALLY>=rules.victory) state.terminal={result:state.cash.ENEMY===state.cash.ALLY?"DRAW":state.cash.ENEMY>state.cash.ALLY?"ENEMY":"ALLY",at:state.time,reason:"SCORE",confidence:"DIRECT"};
+      if(state.cash.ENEMY>=rules.victory || state.cash.ALLY>=rules.victory) state.terminal={result:state.cash.ENEMY===state.cash.ALLY?"DRAW":state.cash.ENEMY>state.cash.ALLY?"ENEMY":"ALLY",at:state.nextScore-clock.scoreIntervalSec,reason:"SCORE",confidence:"DIRECT"};
     }
     const boundary=Math.round(state.time/T);
     if(state.terminal || (boundary>0 && Math.abs(state.time-boundary*T)<1e-7)) {
@@ -2870,6 +3023,7 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
       if(!state.terminal && state.time<H-1e-7) {
         const deploymentObs={...obs,zones:state.zones,fleets:state.fleets.map(f=>({...f,ships:state.ships.filter(s=>s.fleetId===f.id)}))};
         applyForecastAutomaticDeployments(state,deploymentObs,meter,stage);
+        meter.workPhase="future_policy";
         const intents=["ENEMY","ALLY"].map(team=>[team,futurePolicy(state,team,obs,scenario,meter,stage,H-state.time)]);
         for(const [team,intent] of intents)applyFuturePolicy(state,obs,team,intent,boundary,meter,stage);
       }
@@ -2878,12 +3032,16 @@ export function forecastIntegrated(obs, plan, scenario, resolution, meter) {
   const nonHome=state.zones.filter(z=>z.type!=="HOME").length, cheapest=Math.min(...Object.values(obs.profiles).map(p=>p.price).filter(v=>v>0));
   const rmax=(rules.zoneIncome*nonHome+rules.homeBase+(rules.owned+rules.peak)*nonHome)/clock.scoreIntervalSec;
   const cap=Math.min(rules.victory,Math.max(obs.ruleSnapshot.economy.minNewFleetSize*cheapest,T*rmax));
+  meter.workPhase="residual";
+  const residualMembers=new Map();
+  for(const s of state.ships)if(s.active&&s.hp>0){if(!residualMembers.has(s.fleetId))residualMembers.set(s.fleetId,[]);residualMembers.get(s.fleetId).push(s);}
+  chargeWork(meter,stage,state.ships.length);
   const stableIncome=team=>{
-    chargeWork(meter,stage,state.ships.length*(1+state.fleets.length)+state.zones.length*state.fleets.length*(state.ships.length+1));
-    const opponents=state.fleets.filter(f=>f.team!==team&&f.position&&state.ships.some(s=>s.fleetId===f.id&&s.active&&s.hp>0));
+    chargeWork(meter,stage,state.fleets.length+state.zones.length);
+    const opponents=state.fleets.filter(f=>f.team!==team&&f.position&&residualMembers.has(f.id));
     const zones=state.zones.map(z=>{
       if(z.type==="HOME"||z.owner!==team)return z;
-      const threatened=opponents.some(f=>{const ships=state.ships.filter(s=>s.fleetId===f.id&&s.active&&s.hp>0);return travelETA({...f,ships},z.center,factor)<=T;});
+      const threatened=opponents.some(f=>{const ships=residualMembers.get(f.id);chargeWork(meter,stage,1+ships.length*4);return travelETA({...f,ships},z.center,factor)<=T;});
       return {...z,incomeBlocked:z.incomeBlocked||threatened};
     });
     return income(zones,team,state.peaks[team],rules)/clock.scoreIntervalSec;
@@ -2937,6 +3095,65 @@ export function evaluateIntegrated(obs, plan, resolution, meter, memory={}) {
     return assessment;
   } catch(error) { if(!String(error).includes("WORK_BUDGET:")) throw error;meter.incomplete.push({key:plan.canonicalKey,resolution,reason:String(error),pairWork:meter.pairUsed,stageWork:meter.used[stage]});return null; }
 }
+// A bounded emergency policy shared by budget exhaustion and Worker failure.
+// It uses only the observation and leaves final legality to the authority.
+export function emergencyPlanningFallback(obs, commands = {}, allowInvestment = true, allowOperations = true) {
+  const orders = {...commands};
+  const fleets = obs.fleets.filter(f=>f.team==="ENEMY"&&!f.draft&&!f.locked&&f.position&&f.ships.some(s=>s.active&&s.hp>0));
+  const opponents = obs.fleets.filter(f=>f.team==="ALLY"&&f.position&&f.ships.some(s=>s.active&&s.hp>0));
+  const home = obs.zones.find(z=>z.type==="HOME"&&z.affinity==="ENEMY");
+  const available = fleets.filter(f=>orders[f.id]?.kind!=="KEEP");
+  const used = new Set();
+  if (allowOperations && home?.captureFaction === "ALLY" && fleets.length) {
+    const ranked=fleets.slice().sort((a,b)=>travelETA(a,home.center)-travelETA(b,home.center)||a.id.localeCompare(b.id));
+    const deadline=(1-(home.progress??0))*captureSeconds(home,obs.rules,"ALLY");
+    if(travelETA(ranked[0],home.center)<=deadline) { const f=ranked[0]; orders[f.id]={kind:"CONTEST",target:{...home.center},policy:"COLUMN",zone:home.id}; used.add(f.id); }
+  }
+  if (allowOperations && !(obs.unknown??[]).includes("opponent field snapshot unavailable")) {
+    const claimed=new Set();
+    for(const f of available) {
+      if(used.has(f.id))continue;
+      const choices=obs.zones.filter(z=>z.type!=="HOME"&&z.owner!=="ENEMY"&&!claimed.has(z.id)).map(z=>{
+        const arrival=travelETA(f,z.center), rival=Math.min(Infinity,...opponents.map(e=>travelETA(e,z.center)));
+        return {z,arrival,rival,finish:arrival+captureSeconds(z,obs.rules,"ENEMY")*(z.captureFaction==="ENEMY"?1-z.progress:1)};
+      }).filter(x=>Number.isFinite(x.finish)&&x.finish+5<x.rival).sort((a,b)=>a.finish-b.finish||a.z.id.localeCompare(b.z.id));
+      if(choices.length){const z=choices[0].z;orders[f.id]={kind:"CAPTURE",target:{...z.center},policy:"COLUMN",zone:z.id};claimed.add(z.id);}
+    }
+  }
+  const investments=[];
+  if (allowInvestment) {
+    const draft=obs.fleets.find(f=>f.team==="ENEMY"&&f.draft&&!f.locked);
+    const hasDraft=obs.fleets.some(f=>f.team==="ENEMY"&&f.draft);
+    const free=(obs.reserves??[]).filter(r=>r.status==="OWNED"&&obs.profiles[r.type]);
+    const assigned=[...(obs.reserves??[]).filter(r=>r.status==="ASSIGNED"&&r.fleetId===draft?.id),...(obs.staged??[]).filter(s=>s.fleetId===draft?.id)];
+    const existing=new Set(assigned.map(r=>r.id)), min=obs.ruleSnapshot?.economy?.minNewFleetSize??4;
+    const need=Math.max(0,min-existing.size), rebuild=!obs.fleets.some(f=>f.team==="ENEMY" && (f.lifecycle==="ACTIVE" || (!f.draft && f.ships.some(s=>s.hp>0))));
+    const threatened=home?.captureFaction==="ALLY";
+    // Save remains the default when there is no urgent defensive or rebuilding need.
+    if (rebuild && (draft||!hasDraft) && home) {
+      const reserveIds=free.slice(0,need).map(r=>r.id), remaining=need-reserveIds.length;
+      const profiles=Object.values(obs.profiles).filter(p=>p.price>0&&p.speed>0).sort((a,b)=>a.price-b.price||a.id.localeCompare(b.id));
+      const p=profiles[0], slots=Math.max(0,obs.rules.maxOwned-(obs.ownAssetIds??[]).length);
+      if ((remaining===0||p) && remaining<=slots && remaining*(p?.price??0)<=obs.scores.ENEMY && (need>0 || draft)) {
+        const purchaseLines=Array.from({length:remaining},(_,i)=>({virtualShipId:`emergency:${i}:${p.id}`,type:p.id,price:p.price}));
+        investments.push({bundleId:"emergency-rebuild",mode:"draft",targetFleetRef:draft?.id??"virtual-draft",reserveIds,assignedExistingIds:[...existing],purchaseLines,estimatedCost:remaining*(p?.price??0),placementStatus:"UNKNOWN",failureFallback:"KEEP"});
+      } else if (need>0 && (reserveIds.length || (p && slots>0 && obs.scores.ENEMY>=2*p.price))) {
+        // Preserve a cash reserve while incrementally forming a fleet.
+        const count=p?Math.min(remaining,slots,Math.floor(obs.scores.ENEMY/(2*p.price))):0;
+        const purchaseLines=Array.from({length:count},(_,i)=>({virtualShipId:`emergency-stage:${i}:${p.id}`,type:p.id,price:p.price}));
+        investments.push({bundleId:"emergency-stage",mode:"stage",targetFleetRef:draft?.id??"virtual-draft",reserveIds,assignedExistingIds:[...existing],purchaseLines,estimatedCost:count*(p?.price??0),placementStatus:"NOT_DEPLOYABLE",failureFallback:"KEEP"});
+      }
+    } else if (fleets.length && (threatened || free.length)) {
+      const p=Object.values(obs.profiles).filter(p=>p.price>0&&p.speed>0).sort((a,b)=>a.price-b.price||a.id.localeCompare(b.id))[0];
+      const canBuy=p && obs.scores.ENEMY>=2*p.price && (obs.ownAssetIds??[]).length<obs.rules.maxOwned;
+      if(free.length||canBuy) {
+        const purchaseLines=free.length?[]:[{virtualShipId:`emergency:0:${p.id}`,type:p.id,price:p.price}];
+        investments.push({bundleId:"emergency-reinforce",mode:"reinforce",targetFleetRef:fleets[0].id,reserveIds:free.length?[free[0].id]:[],purchaseLines,estimatedCost:purchaseLines[0]?.price??0,placementStatus:"UNKNOWN",failureFallback:"KEEP"});
+      }
+    }
+  }
+  return {orders,investments};
+}
 function legalPlanningFallback(obs, battlefield, commands, meter, reason) {
   const result={...commands}, fleetCount=obs.fleets.length,zoneCount=battlefield?.zones?.length??0;
   const shipCount=obs.fleets.reduce((n,f)=>n+f.ships.length,0);
@@ -2958,7 +3175,8 @@ function legalPlanningFallback(obs, battlefield, commands, meter, reason) {
     const z=zones[0];if(z){result[f.id]={kind:"CAPTURE",target:{...z.center},policy:"COLUMN",zone:z.id};targets.add(z.id);}
   }
   const notice=(meter.incomplete??[]).slice(-5);
-  return {commands:result,integratedPlan:{orders:result,investments:[],jumps:[],selection:"budget-fallback"},budget:meter,reason,diagnostics:{fallback:true,incomplete:notice},investmentsDeferred:true};
+  const emergency=emergencyPlanningFallback(obs,result);
+  return {commands:emergency.orders,integratedPlan:{orders:emergency.orders,investments:emergency.investments,jumps:[],selection:"budget-fallback"},budget:meter,reason,diagnostics:{fallback:true,incomplete:notice},investmentsDeferred:false};
 }
 export function planCurrentTurn(obs, memory={}, options={}) {
   const meter=createWorkMeter(options.allowJump===false), commands={};
@@ -2967,7 +3185,7 @@ export function planCurrentTurn(obs, memory={}, options={}) {
   try {
     const profileWork=Object.values(obs.profiles).reduce((n,p)=>n+1+(p.mounts??[]).reduce((m,w)=>m+1+(w.lookup?.length??0)+(w.groups??[]).reduce((g,group)=>g+group.length,0),0),0);
     chargeWork(meter,"generation",profileWork);
-    battlefield=analyzeBattlefield(obs,meter);strategicNeeds=buildStrategicNeeds(obs,battlefield,meter);
+    battlefield=analyzeBattlefield(obs,meter);Object.defineProperty(meter,"commonBattlefield",{value:battlefield});Object.defineProperty(meter,"commonOpposing",{value:{}});strategicNeeds=buildStrategicNeeds(obs,battlefield,meter);
     chargeWork(meter,"generation",obs.fleets.length+obs.zones.length+Object.keys(obs.profiles).length);
     generated=createIntegratedCandidates(obs,{commands,strategicNeeds,battlefield,allocationLedger:[]},meter);
   } catch(error) {
@@ -2998,15 +3216,19 @@ export function planCurrentTurn(obs, memory={}, options={}) {
     return legalPlanningFallback(obs,battlefield,commands,meter,"candidate budget exhausted");
   }
   const groups=new Map();
-  for(const p of generated.plans) {const group=p.seedTags?.[0]??"OTHER";if(!groups.has(group))groups.set(group,[]);groups.get(group).push(p);}
+  const familyOf=p=>p.seedTags?.[0]==="OPERATION"?`OPERATION:${p.operations?.[0]?.operationId?.split(":")[0]??"OTHER"}`:(p.seedTags?.[0]??"OTHER");
+  for(const p of generated.plans) {const group=familyOf(p);if(!groups.has(group))groups.set(group,[]);groups.get(group).push(p);}
+  const familyCount=groups.size;
   const ordered=[], seen=new Set();
   while(groups.size)for(const [key,items] of groups){const p=items.shift();if(p&&!seen.has(p.canonicalKey)){ordered.push(p);seen.add(p.canonicalKey);}if(!items.length)groups.delete(key);}
   const coarse=[], evaluated=new Set();
+  const rankingReserve=ordered.length+meter.limits.coarse*(meter.limits.coarse+Math.max(1,Math.ceil(Math.log2(meter.limits.coarse+1))));
+  if (!chargeStageOverhead(meter,"coarse",rankingReserve)) return {...legalPlanningFallback(obs,battlefield,commands,meter,"coarse ranking budget unavailable"),strategicNeeds};
   const evaluateCoarse = p => {
     if(evaluated.has(p.canonicalKey)||meter.pairs.coarse>=meter.limits.coarse||meter.exhausted.coarse)return;
     evaluated.add(p.canonicalKey);const a=evaluateIntegrated(obs,p,"COARSE",meter,memory);if(a)coarse.push({plan:p,assessment:a});
   };
-  const seedCount=options.allowJump===false?4:6;
+  const seedCount=Math.min(ordered.length,familyCount,meter.limits.coarse-(options.allowJump===false?2:4));
   for(const p of ordered.slice(0,seedCount))evaluateCoarse(p);
   const reservedPairs=options.allowJump===false?2:4, searchLimit=meter.limits.coarse-reservedPairs;
   // Keep a bounded amount of work as well as pair slots for jump/ordinary
@@ -3045,7 +3267,7 @@ export function planCurrentTurn(obs, memory={}, options={}) {
     }
     const seenFamilies=new Map();
     for(let i=seedCount;i<ordered.length && meter.pairs.coarse<searchLimit && !meter.exhausted.coarse;i++) {
-      const edit=ordered[i], familyKey=edit.seedTags?.[0]??"OTHER";
+      const edit=ordered[i], familyKey=familyOf(edit);
       if(familyKey==="JUMP")continue;
       const familyIndex=seenFamilies.get(familyKey)??0;seenFamilies.set(familyKey,familyIndex+1);
       if(familyIndex!==round)continue;
@@ -3062,8 +3284,6 @@ export function planCurrentTurn(obs, memory={}, options={}) {
     if(p.ordinaryKey&&!evaluated.has(p.ordinaryKey)) {const ordinary=ordered.find(x=>x.canonicalKey===p.ordinaryKey);if(ordinary)evaluateCoarse(ordinary);}
     evaluateCoarse(p);
   }
-  const finalCoarseWork=coarse.length*(coarse.length+Math.max(1,Math.ceil(Math.log2(coarse.length+1))))+ordered.length;
-  if(!chargeStageOverhead(meter,"coarse",finalCoarseWork))return {...legalPlanningFallback(obs,battlefield,commands,meter,"coarse ranking budget exhausted"),strategicNeeds};
   coarse.sort((a,b)=>-compareIntegrated(a.assessment,b.assessment));
   if(!coarse.length) return {...legalPlanningFallback(obs,battlefield,commands,meter,"no complete v2 forecast"),strategicNeeds};
   const baseline=coarse.find(x=>x.plan.seedTags?.includes("SAVE")), best=coarse[0], shortlist=[baseline,best,...coarse].filter((x,i,a)=>x&&a.findIndex(y=>y?.plan.canonicalKey===x.plan.canonicalKey)===i).slice(0,meter.limits.detail), detail=[];
@@ -3075,5 +3295,9 @@ export function planCurrentTurn(obs, memory={}, options={}) {
   const summaries=pool.slice(0,5).map(x=>({key:x.plan.canonicalKey,tags:x.plan.seedTags,
     cost:x.assessment.cost,utility:x.assessment.utility,early:x.assessment.early,consensus:x.assessment.consensus,
     base:{result:x.assessment.base.result,ended:x.assessment.base.ended},risk:{result:x.assessment.risk.result,ended:x.assessment.risk.ended}}));
-  return {commands:{...selected.plan.orders},integratedPlan:{...selected.plan,selection:"v2-integrated",assessment:selected.assessment},assessment:{...selected.assessment,worst:selected.assessment.early,baseResult:selected.assessment.base.result},budget:{...meter,checks:meter.used.coarse+meter.used.detail},strategicNeeds,integratedCandidates:generated,diagnostics:{generated:generated.plans.length,unique:ordered.length,coarseCompleted:coarse.length,detailCompleted:detail.length,alternatives:summaries},reason:useDetail?"DETAIL":"COARSE",jumps:selected.plan.jumps??[],investmentsDeferred:false};
+  const families={};
+  for(const p of generated.plans){const key=familyOf(p);(families[key]??={generated:0,coarse:0,detail:0}).generated++;}
+  for(const x of coarse){const key=familyOf(x.plan);(families[key]??={generated:0,coarse:0,detail:0}).coarse++;}
+  for(const x of detail){const key=familyOf(x.plan);(families[key]??={generated:0,coarse:0,detail:0}).detail++;}
+  return {commands:{...selected.plan.orders},integratedPlan:{...selected.plan,selection:"v2-integrated",assessment:selected.assessment},assessment:{...selected.assessment,worst:selected.assessment.early,baseResult:selected.assessment.base.result},budget:{...meter,checks:meter.used.coarse+meter.used.detail},strategicNeeds,integratedCandidates:generated,diagnostics:{generated:generated.plans.length,unique:ordered.length,coarseCompleted:coarse.length,detailCompleted:detail.length,families,alternatives:summaries},reason:useDetail?"DETAIL":"COARSE",jumps:selected.plan.jumps??[],investmentsDeferred:false};
 }

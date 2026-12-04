@@ -1974,10 +1974,10 @@ try {
   refreshInputs();
   syncUI();
 }
-// 96 and 128 are opt-in performance experiments; 64 remains the default.
+// The default is 128; 64 and 96 remain available for comparison.
 const audioDebug = profileOptions.get("audioDebug") === "1";
 const audio = new AudioDirector(
-  Number(profileOptions.get("audioBudget")) || 64,
+  Number(profileOptions.get("audioBudget")) || 128,
   { debug: audioDebug },
 );
 // Debug-only controls: no extra meter nodes or polling during normal play.
@@ -1987,6 +1987,10 @@ function createAudioDebugPanel(director) {
   panel.innerHTML =
     '<summary>개발용 음향 비교 검수</summary><div style="display:grid;gap:5px;font-size:12px"><label>비교 프리셋 <select data-preset><option value="baseline">Baseline</option><option value="focus">Focus Only</option><option value="range">Focus + Range</option><option value="zoom25">Zoom 25%</option><option value="zoom50">Zoom 50%</option><option value="zoom75">Zoom 75%</option><option value="current" selected>Current</option></select></label><label><input type="checkbox" data-key="distance"> 관찰 중심 거리 감쇠</label><label><input type="checkbox" data-key="zoom"> 줌 감쇠</label><label>줌 감쇠 강도 <input type="range" data-key="zoomStrength" min="0" max="100" step="1"><output data-value="zoomStrength"></output></label><label><input type="checkbox" data-key="range"> 줌 기반 청취 범위 확장</label><label><input type="checkbox" data-key="pan"> 좌우 공간 음향</label><label><input type="checkbox" data-key="oneshotRepresent"> 일회성 대표 음향</label><label><input type="checkbox" data-key="loopRepresent"> 지속음 대표 음향</label><label>물리 재생 예산 <select data-key="budget"><option>64</option><option>96</option><option>128</option></select></label><label>Master Gain <input type="range" data-key="master" min="0" max="100" step="1"><output data-value="master"></output></label><button type="button" data-reset>기본값 복원</button><pre data-stats style="white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:11px system-ui" aria-live="off"></pre></div>';
   $("camera-panel").append(panel);
+  panel.querySelector("[data-reset]").insertAdjacentHTML(
+    "beforebegin",
+    '<label><input type="checkbox" data-key="legacyHitGain"> 피격음 gain 기존값</label><label><input type="checkbox" data-key="legacyEngineGain"> 엔진 기본 보정 기존값</label><label><input type="checkbox" data-key="legacyEngineSpatial"> 엔진 거리·줌 기존값</label>',
+  );
   const presets = {
     baseline: { distance: false, zoom: false, range: false },
     focus: { distance: true, zoom: false, range: false },

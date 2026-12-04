@@ -3,6 +3,7 @@ import {
   collectObservation,
   capturePublicFleets,
   createPlanningInput,
+  emergencyPlanningFallback,
 } from "./enemy-ai.js";
 import { createHyperspace, jumpSchedule } from "./hyperspace.js";
 import { createCombatManeuver } from "./combat-maneuver.js";
@@ -974,7 +975,8 @@ function boundedEnemyFallback(obs, reason, allowContest = true) {
     const deadline=(1-(home.progress??0))*(obs.rules.captureHome??0);
     if (f && speed>0 && distance/speed<=deadline) orders[f.id] = {kind:"CONTEST", target:center, policy:"COLUMN", zone:home.id};
   }
-  return {commands:orders, integratedPlan:{orders,investments:[],jumps:[],selection:"worker-fallback"},
+  const emergency=emergencyPlanningFallback(obs,orders,allowContest,allowContest);
+  return {commands:emergency.orders, integratedPlan:{orders:emergency.orders,investments:emergency.investments,jumps:[],selection:"worker-fallback"},
     jumps:[], reason, diagnostics:{fallback:true}};
 }
 // Local authority fingerprint: never transmitted to the planning worker.

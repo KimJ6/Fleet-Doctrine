@@ -14,15 +14,26 @@ import {
 } from "./audio-concurrency.js";
 import { AUDIO_REFERENCE_RMS } from "./audio-reference-levels.js";
 
+const LEGACY_HIT_GAIN = Object.freeze({
+  hull_hit_01: 0.31368,
+  hull_hit_02: 0.35274,
+  hull_hit_03: 0.43572,
+  hull_hit_04: 0.94114,
+  shield_hit_01: 0.25814,
+  shield_hit_02: 0.29064,
+  shield_hit_03: 0.36754,
+  shield_hit_04: 0.46466,
+});
+
 // Presentation-only audio. Fixed queue and source limits include UI and fading voices.
 export class AudioDirector {
-  constructor(budget = 64, { debug = false } = {}) {
+  constructor(budget = 128, { debug = false } = {}) {
     this.context = null;
     this.roles = {};
     this.buffers = {};
     this.muted = false;
     this.paused = false;
-    this.initialBudget = AUDIO_BUDGETS[budget] ? Number(budget) : 64;
+    this.initialBudget = AUDIO_BUDGETS[budget] ? Number(budget) : 128;
     this.budget = AUDIO_BUDGETS[this.initialBudget];
     this.debug = debug;
     this.options = {
@@ -33,6 +44,9 @@ export class AudioDirector {
       pan: true,
       oneshotRepresent: true,
       loopRepresent: true,
+      legacyHitGain: false,
+      legacyEngineGain: false,
+      legacyEngineSpatial: false,
       master: 0.8,
     };
     this.queue = Array.from({ length: 512 }, () => ({}));
@@ -55,7 +69,7 @@ export class AudioDirector {
       rz: 0,
       halfHeight: 16,
       aspect: 1,
-      audioOptions: debug ? this.options : null,
+      audioOptions: this.options,
       distance: 0,
     };
     this.spatialScratch = { gain: 1, pan: 0 };
@@ -99,6 +113,9 @@ export class AudioDirector {
       "pan",
       "oneshotRepresent",
       "loopRepresent",
+      "legacyHitGain",
+      "legacyEngineGain",
+      "legacyEngineSpatial",
     ];
     for (const key of boolKeys)
       if (typeof values[key] === "boolean") this.options[key] = values[key];
@@ -126,6 +143,9 @@ export class AudioDirector {
       pan: true,
       oneshotRepresent: true,
       loopRepresent: true,
+      legacyHitGain: false,
+      legacyEngineGain: false,
+      legacyEngineSpatial: false,
       master: 0.8,
       budget: this.initialBudget,
     });
@@ -346,7 +366,7 @@ export class AudioDirector {
         this.score(
           q.role,
           q.strength *
-            (this.debug && q.spatial
+            (q.spatial
               ? spatialAt(
                   profileForRole(q.role),
                   this.observation,
@@ -422,6 +442,7 @@ export class AudioDirector {
     pitch = 1,
     offset = 0,
     members = null,
+    retained = false,
   ) {
     const c = this.context,
       config = this.roles[role],
@@ -436,7 +457,8 @@ export class AudioDirector {
     )
       return null;
     if (role === "fleet_alert")
-      for (const v of this.voices) if (v.role === role && !v.cancelled) return null;
+      for (const v of this.voices)
+        if (v.role === role && !v.cancelled) return null;
     const profile = spatial ? profileForRole(role) : null;
     const spatialResult = spatialAt(
       profile,
@@ -451,10 +473,18 @@ export class AudioDirector {
     const effective = members
       ? this.memberSpatial(role, members)
       : { gain: strength * attenuation, pan };
+    const spatialGain = members
+      ? Math.max(
+          0,
+          ...members.map(
+            (m) => spatialAt(profile, this.observation, m.x, m.y, m.z, {}).gain,
+          ),
+        )
+      : attenuation;
     if (
       spatial &&
-      (this.debug ? effective.gain : attenuation) <=
-        (loop ? SPATIAL.enter - Number.EPSILON : 0)
+      spatialGain <=
+        (loop ? (retained ? 0 : SPATIAL.enter - Number.EPSILON) : 0)
     )
       return null;
     if (!this.reserveVoice(role, effective.gain, loop)) return null;
@@ -464,7 +494,7 @@ export class AudioDirector {
     source.buffer = buffer;
     source.loop = loop;
     source.playbackRate.value = pitch;
-    const targetGain = config.gain * effective.gain;
+    const targetGain = this.roleGain(role) * effective.gain;
     gain.gain.value = loop ? 0 : targetGain;
     if (loop)
       gain.gain.linearRampToValueAtTime(
@@ -532,13 +562,16 @@ export class AudioDirector {
   }
   score(role, strength) {
     const amplitude =
-      (AUDIO_REFERENCE_RMS[role] || 0.1) *
-      (this.roles[role]?.gain || 0) *
-      strength;
+      (AUDIO_REFERENCE_RMS[role] || 0.1) * this.roleGain(role) * strength;
     return (
       20 * Math.log10(Math.max(amplitude, 1e-9)) +
       0.1 * (priorityFor(role) - 50)
     );
+  }
+  roleGain(role) {
+    return this.options.legacyHitGain && LEGACY_HIT_GAIN[role] !== undefined
+      ? LEGACY_HIT_GAIN[role]
+      : (this.roles[role]?.gain ?? 0);
   }
   spatialCell(item) {
     if (!item.spatial && item.spatial !== undefined) return "nonspatial";
@@ -691,7 +724,7 @@ export class AudioDirector {
       }
       if (now >= v.fadeInUntil)
         v.gain.gain.setTargetAtTime(
-          this.roles[v.role].gain * (v.members ? s.gain : v.strength * s.gain),
+          this.roleGain(v.role) * (v.members ? s.gain : v.strength * s.gain),
           now,
           SPATIAL.gainTau,
         );
@@ -945,6 +978,10 @@ export class AudioDirector {
         add({ ...contact, id: key + ":contact", strength: 1, pitch: 1 });
     }
     for (const [key, e] of this.engines) {
+      e.volume =
+        (this.options.legacyEngineGain ? 0.45 : 0.9) *
+        e.densityGain *
+        (e.destroyer ? 1 : this.options.legacyEngineGain ? 0.35 : 0.65);
       const weights = [
         [0, 0, 0],
         [0.55, 0.2, 0],
@@ -1057,8 +1094,7 @@ export class AudioDirector {
         : [[first.role, 0]];
       let energy = 0;
       for (const [role, index] of roles) {
-        const ref =
-          (AUDIO_REFERENCE_RMS[role] || 0.1) * (this.roles[role]?.gain || 0);
+        const ref = (AUDIO_REFERENCE_RMS[role] || 0.1) * this.roleGain(role);
         for (const m of members)
           energy +=
             (ref *
@@ -1142,6 +1178,7 @@ export class AudioDirector {
         compatibility: first.compatibility,
       };
       const made = [];
+      const updates = [];
       let failed = false;
       for (let n = 0; n < layers.length; n++) {
         const { role, i } = layers[n],
@@ -1168,6 +1205,7 @@ export class AudioDirector {
             first.pitch,
             0,
             members.length > 1 ? members : null,
+            !!old,
           );
           if (v) made.push(v);
         }
@@ -1175,14 +1213,17 @@ export class AudioDirector {
           failed = true;
           break;
         }
-        v.members = members.length > 1 ? members : null;
-        v.logicalIds = group.map((c) => c.id);
-        v.managedGroupId = id;
-        this.moveLoop(key, m.x, m.y, m.z, m.strength, first.pitch);
+        updates.push({ v, key, members, m });
       }
       if (failed) {
         for (const v of made) this.fadeVoice(v, SPATIAL.fadeOut);
         continue;
+      }
+      for (const { v, key, members, m } of updates) {
+        v.members = members.length > 1 ? members : null;
+        v.logicalIds = group.map((c) => c.id);
+        v.managedGroupId = id;
+        this.moveLoop(key, m.x, m.y, m.z, m.strength, first.pitch);
       }
       for (const key of record.keys)
         if (!keys.includes(key)) this.stop(key, SPATIAL.fadeOut);
@@ -1211,10 +1252,8 @@ export class AudioDirector {
       level,
       time,
       group: count === 1 ? "single" : count <= 3 ? "cluster" : "dense",
-      volume:
-        0.45 *
-        (count === 1 ? 0.92 : count <= 3 ? 0.96 : 1) *
-        ((ship.shipType || "").startsWith("D") ? 1 : 0.35),
+      densityGain: count === 1 ? 0.92 : count <= 3 ? 0.96 : 1,
+      destroyer: (ship.shipType || "").startsWith("D"),
       pitch: (ship.shipType || "").startsWith("D") ? 0.95 : 1,
     });
   }
@@ -1270,24 +1309,9 @@ export class AudioDirector {
     if (item.shieldBroken)
       this.enqueue("shield_break", pos, 75, a.id ?? null, 0, a.tickTime);
   }
-  scene(state, rigs) {
-    if (this.paused || state.time - this.lastScene < 1 / 15) return;
-    this.lastScene = state.time;
+  queueJumps(state) {
     if (this.jumpSeen.size > 4096) this.jumpSeen.clear();
-    if (this.motions.size > 2048) this.motions.clear();
     for (const fleet of state.fleets) {
-      const active = !!fleet.encounter?.active,
-        old = this.encounters.get(fleet.id) || {
-          latched: false,
-          lastActive: state.time,
-        };
-      if (active) {
-        if (!old.latched && fleet.team === "ALLY")
-          this.enqueue("fleet_alert", null, 100, "fleet-alert");
-        old.latched = true;
-        old.lastActive = state.time;
-      } else if (state.time - old.lastActive > 5) old.latched = false;
-      this.encounters.set(fleet.id, old);
       const jump = fleet.jump;
       if (jump && (jump.phase === "IN_TRANSIT" || jump.phase === "ARRIVING"))
         for (const ship of fleet.ships) {
@@ -1323,6 +1347,27 @@ export class AudioDirector {
             this.enqueue(kind, point, 85, null, Math.max(0, lead + elapsed));
           }
         }
+    }
+  }
+  scene(state, rigs) {
+    if (this.paused) return;
+    this.queueJumps(state);
+    if (state.time - this.lastScene < 1 / 15) return;
+    this.lastScene = state.time;
+    if (this.motions.size > 2048) this.motions.clear();
+    for (const fleet of state.fleets) {
+      const active = !!fleet.encounter?.active,
+        old = this.encounters.get(fleet.id) || {
+          latched: false,
+          lastActive: state.time,
+        };
+      if (active) {
+        if (!old.latched && fleet.team === "ALLY")
+          this.enqueue("fleet_alert", null, 100, "fleet-alert");
+        old.latched = true;
+        old.lastActive = state.time;
+      } else if (state.time - old.lastActive > 5) old.latched = false;
+      this.encounters.set(fleet.id, old);
       for (const ship of fleet.ships) {
         if (
           !ship.alive ||

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { AudioDirector } from "./audio-director.js";
+import { jumpVisualState } from "./hyperspace.js";
 import { profileForRole, spatialAt, updateProfiles } from "./audio-spatial.js";
 
 const param = () => ({
@@ -16,6 +17,14 @@ const param = () => ({
     this.value = v;
   },
   cancelScheduledValues() {},
+});
+test("default and invalid audio budgets use 128; explicit profiles remain selectable", () => {
+  assert.equal(new AudioDirector().budget.limit, 128);
+  assert.equal(new AudioDirector(999).budget.limit, 128);
+  const comparison = new AudioDirector(64);
+  comparison.setOptions({ budget: 96 });
+  comparison.resetOptions();
+  assert.equal(comparison.budget.limit, 64);
 });
 function setup() {
   const made = [];
@@ -49,6 +58,59 @@ function setup() {
   }
   return { a, ctx, made };
 }
+test("departure impact aligns with visual movement start at each simulation speed", () => {
+  for (const [speed, time] of [
+    [0.5, 10.78],
+    [1, 10.55],
+    [2, 10.1],
+  ]) {
+    const { a } = setup();
+    a.roles.jump_depart = { gain: 1, syncImpactSeconds: 0.46 };
+    const ship = { id: "s", alive: true, position: { x: 0, y: 0, z: 0 } };
+    const jump = {
+      phase: "IN_TRANSIT",
+      turnId: 1,
+      departureStart: 10,
+      departureDelays: new Map([["s", 1]]),
+    };
+    const state = {
+      time,
+      turnId: 1,
+      simulationSpeed: speed,
+      fleets: [{ id: "f", team: "ALLY", ships: [ship], jump }],
+    };
+    a.scene(state, new Map());
+    assert.equal(a.count, 1);
+    assert.ok(Math.abs(0.46 - a.queue[0].offset - (11 - time) / speed) < 1e-9);
+    assert.equal(jumpVisualState(jump, ship, 11, 1).scale, 1);
+    assert.ok(jumpVisualState(jump, ship, 11.01, 1).scale < 1);
+    a.scene({ ...state, time: time + 0.1 }, new Map());
+    assert.equal(a.count, 1);
+  }
+});
+test("first departure is queued without the 15Hz scene delay", () => {
+  const { a } = setup();
+  a.roles.jump_depart = { gain: 1, syncImpactSeconds: 0.46 };
+  a.lastScene = 10;
+  const ship = { id: "s", alive: true, position: { x: 0, y: 0, z: 0 } };
+  const jump = {
+    phase: "IN_TRANSIT",
+    turnId: 1,
+    departureStart: 10,
+    departureDelays: new Map([["s", 0]]),
+  };
+  a.scene(
+    {
+      time: 10.016,
+      turnId: 1,
+      simulationSpeed: 1,
+      fleets: [{ id: "f", ships: [ship], jump }],
+    },
+    new Map(),
+  );
+  assert.equal(a.count, 1);
+  assert.ok(Math.abs(a.queue[0].offset - 0.476) < 1e-9);
+});
 test("profiles use focus distance, zoom and camera-right pan", () => {
   updateProfiles(16);
   const o = {
@@ -71,8 +133,33 @@ test("profiles use focus distance, zoom and camera-right pan", () => {
   updateProfiles(100);
   assert.equal(
     spatialAt(profileForRole("engine_core_single"), o, 0, 0, 0, {}).gain,
-    0,
+    0.4,
   );
+});
+test("engine zoom profiles support independent old and new settings", () => {
+  const p = profileForRole("engine_core_single");
+  const o = {
+    x: 0,
+    y: 0,
+    z: 0,
+    rx: 1,
+    ry: 0,
+    rz: 0,
+    halfHeight: 16,
+    aspect: 1,
+    audioOptions: {},
+  };
+  for (const [h, gain] of [
+    [40, 0.75],
+    [100, 0.4],
+    [260, 0.15],
+  ]) {
+    updateProfiles(h);
+    assert.ok(Math.abs(spatialAt(p, o, 0, 0, 0, {}).gain - gain) < 1e-9);
+  }
+  o.audioOptions.legacyEngineSpatial = true;
+  updateProfiles(100);
+  assert.equal(spatialAt(p, o, 0, 0, 0, {}).gain, 0);
 });
 test("all installed spatial roles have a profile", () => {
   const manifest = JSON.parse(
@@ -209,7 +296,7 @@ test("live options update direct and representative spatial gain and reset", () 
   assert.ok(Math.abs(m.gain - Math.SQRT2) < 1e-12);
   a.setOptions({ budget: 128, master: 0.3, zoomStrength: 0.25 });
   a.resetOptions();
-  assert.equal(a.budget.limit, 64);
+  assert.equal(a.budget.limit, 128);
   assert.equal(a.options.master, 0.8);
   assert.equal(a.options.zoomStrength, 1);
   assert.equal(a.options.distance, true);

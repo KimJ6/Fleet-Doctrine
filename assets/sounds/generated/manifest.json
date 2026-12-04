@@ -47,7 +47,7 @@
     "files": [
       "production/shield_hit_01.wav"
     ],
-    "gain": 0.25814,
+    "gain": 0.083181,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -58,7 +58,7 @@
     "files": [
       "production/shield_hit_02.wav"
     ],
-    "gain": 0.29064,
+    "gain": 0.103122,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -69,7 +69,7 @@
     "files": [
       "production/shield_hit_03.wav"
     ],
-    "gain": 0.36754,
+    "gain": 0.130407,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -80,7 +80,7 @@
     "files": [
       "production/shield_hit_04.wav"
     ],
-    "gain": 0.46466,
+    "gain": 0.165065,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -91,7 +91,7 @@
     "files": [
       "production/hull_hit_01.wav"
     ],
-    "gain": 0.31368,
+    "gain": 0.1602,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -102,7 +102,7 @@
     "files": [
       "production/hull_hit_02.wav"
     ],
-    "gain": 0.35274,
+    "gain": 0.198358,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -113,7 +113,7 @@
     "files": [
       "production/hull_hit_03.wav"
     ],
-    "gain": 0.43572,
+    "gain": 0.245024,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -124,7 +124,7 @@
     "files": [
       "production/hull_hit_04.wav"
     ],
-    "gain": 0.94114,
+    "gain": 0.528162,
     "ui": false,
     "bus": "impact",
     "mode": "oneshot",
@@ -224,13 +224,13 @@
     "files": [
       "production/jump_depart.wav"
     ],
-    "gain": 0.53875,
+    "gain": 0.6,
     "ui": false,
     "bus": "jump",
     "mode": "oneshot",
     "priority": 85,
     "seed": 7082,
-    "syncImpactSeconds": 0.49
+    "syncImpactSeconds": 0.46
   },
   "jump_arrive": {
     "files": [

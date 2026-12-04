@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { createImpactEffects } from "./impact-effects.js";
-import { muzzlePoseFromData } from "./simulation.js";
 
 export function createEffects({
   state,
@@ -165,8 +164,6 @@ export function createEffects({
     restoredBeforeRender: 0,
     reservationDropped: 0,
     poolExpansions: 0,
-    chargeDroppedCapacity: 0,
-    chargePeakActive: 0,
     droppedCapacity: 0,
     invalid: 0,
     peakActive: 0,
@@ -270,30 +267,8 @@ export function createEffects({
     }`,
   });
   const rays = makeBatch(boltPlane, rayMaterial);
-  let chargeCapacity = 128;
-  let chargeTiming = new THREE.InstancedBufferAttribute(new Float32Array(chargeCapacity * 3), 3);
-  chargeTiming.setUsage(THREE.DynamicDrawUsage);
-  boltPlane.setAttribute("iChargeTiming", chargeTiming);
-  const chargeMaterial = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { uTime: { value: 0 }, rim: { value: new THREE.Color(0xffd87a) } },
-    vertexShader: `attribute vec3 iChargeTiming;uniform float uTime;varying vec2 vUv;varying float vAlpha;
-      void main(){vUv=uv;float u=clamp((uTime-iChargeTiming.x)/iChargeTiming.y,0.0,1.0);float a=u*1.5707963;float c=cos(a),s=sin(a);vec2 p=mat2(c,-s,s,c)*position.xy*mix(.08,.45,u);vAlpha=.95*u*(iChargeTiming.z<0.0?1.0:clamp(1.0-(uTime-iChargeTiming.z)/.08,0.0,1.0));gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,0.0,1.0);}`,
-    fragmentShader: `varying vec2 vUv;varying float vAlpha;uniform vec3 rim;void main(){vec2 p=abs(vUv*2.0-1.0);float h=(1.0-smoothstep(.06,.20,p.y))*(1.0-smoothstep(.60,1.0,p.x));float v=(1.0-smoothstep(.06,.20,p.x))*(1.0-smoothstep(.60,1.0,p.y));float center=1.0-smoothstep(.03,.38,length(p));float a=clamp(max(max(h,v),center),0.0,1.0)*vAlpha;vec3 c=mix(rim,vec3(1.0),center);gl_FragColor=vec4(c,a);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }`,
-  });
-  let chargeMesh = new THREE.InstancedMesh(boltPlane, chargeMaterial, chargeCapacity);
-  chargeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  chargeMesh.frustumCulled = false;
-  chargeMesh.count = 0;
-  scene.add(chargeMesh);
-  const chargeSlots = [], chargeIndices = new Map();
-  const chargePose = { position: new THREE.Vector3(), direction: new THREE.Vector3() };
-  const getVfxStats = () => ({ ...fxStats, chargeActive: chargeSlots.length, chargeCapacity, impact: impactEffects.stats() });
+  const getVfxStats = () => ({ ...fxStats, impact: impactEffects.stats() });
   state.vfxStats = getVfxStats;
-  let chargeFrame = 0;
   let boltProjectionY = NaN, boltViewportHeight = NaN, boltWidthFactor = 0;
   const ringGeometry = new THREE.RingGeometry(0.037, 0.052, 16),
     ringMaterial = new THREE.MeshBasicMaterial({
@@ -638,58 +613,6 @@ export function createEffects({
       else fxStats.droppedCapacity++;
     }
     for (const b of Object.values(boltBatches)) b.end();
-    chargeMaterial.uniforms.uTime.value = visualNow;
-    chargeFrame++;
-    if (state.phase === "RUNNING") for (const prep of state.rayPreparations ?? []) {
-      if (prep.cancelled || !prep.ship.alive || prep.ship.fieldActive === false || prep.ship.jumpState === "CHARGING") continue;
-      prep.chargeFrame = chargeFrame;
-      if (!chargeIndices.has(prep) && chargeSlots.length >= chargeCapacity && chargeCapacity < FX_MAX) {
-        const nextCapacity = Math.min(FX_MAX, chargeCapacity * 2);
-        const nextTiming = new THREE.InstancedBufferAttribute(new Float32Array(nextCapacity * 3), 3);
-        nextTiming.array.set(chargeTiming.array);
-        nextTiming.setUsage(THREE.DynamicDrawUsage);
-        boltPlane.dispose();
-        chargeTiming = nextTiming;
-        boltPlane.setAttribute("iChargeTiming", chargeTiming);
-        const nextMesh = new THREE.InstancedMesh(boltPlane, chargeMaterial, nextCapacity);
-        nextMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        nextMesh.frustumCulled = false;
-        nextMesh.count = chargeMesh.count;
-        for (let i = 0; i < chargeMesh.count; i++) { chargeMesh.getMatrixAt(i, fxMatrix); nextMesh.setMatrixAt(i, fxMatrix); }
-        scene.remove(chargeMesh);
-        chargeMesh.dispose();
-        chargeMesh = nextMesh;
-        scene.add(chargeMesh);
-        chargeCapacity = nextCapacity;
-        fxStats.poolExpansions++;
-      }
-      if (!chargeIndices.has(prep) && chargeSlots.length < chargeCapacity) {
-        chargeIndices.set(prep, chargeSlots.length);
-        chargeSlots.push(prep);
-        fxStats.chargePeakActive = Math.max(fxStats.chargePeakActive, chargeSlots.length);
-      } else if (!chargeIndices.has(prep) && !prep.chargeCapacityDropped) {
-        prep.chargeCapacityDropped = true;
-        fxStats.chargeDroppedCapacity++;
-      }
-    }
-    for (let i = chargeSlots.length - 1; i >= 0; i--) {
-      const prep = chargeSlots[i];
-      if (prep.chargeFrame === chargeFrame) continue;
-      chargeIndices.delete(prep);
-      const last = chargeSlots.pop();
-      if (i < chargeSlots.length) { chargeSlots[i] = last; chargeIndices.set(last, i); }
-    }
-    for (let chargeCount = 0; chargeCount < chargeSlots.length; chargeCount++) {
-      const prep = chargeSlots[chargeCount];
-      const pose = muzzlePoseFromData(prep.weapon.muzzleChains[prep.muzzleIndex], prep.weapon, prep.ship.position, prep.ship.rotation, prep.weapon.combatState.yaw, prep.weapon.combatState.pitch, chargePose);
-      boltCamera.getWorldQuaternion(fxQuat);
-      fxScale.set(1, 1, 1);
-      fxMatrix.compose(pose.position, fxQuat, fxScale);
-      chargeMesh.setMatrixAt(chargeCount, fxMatrix);
-      chargeTiming.setXYZ(chargeCount, prep.startTime + visualOffset, prep.duration, prep.firedAt == null ? -1 : prep.firedAt + visualOffset);
-    }
-    chargeMesh.count = chargeSlots.length;
-    if (chargeSlots.length) { chargeMesh.instanceMatrix.needsUpdate = true; chargeTiming.needsUpdate = true; }
     ringBatch.begin();
     flameBatch.begin();
     trails.begin();
@@ -778,11 +701,6 @@ export function createEffects({
         materials.add(batch.material);
       }
       for (const material of materials) material.dispose();
-      scene.remove(chargeMesh);
-      chargeSlots.length = 0;
-      chargeIndices.clear();
-      chargeMesh.dispose();
-      chargeMaterial.dispose();
       boltPlane.dispose();
       ringGeometry.dispose();
       flameGeometry.dispose();

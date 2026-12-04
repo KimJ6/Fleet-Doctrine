@@ -45,6 +45,8 @@ export function createCameraInput({ camera, orbit, bounds, onManualMove }) {
   const delta = new THREE.Vector3(),
     previous = new THREE.Vector3(),
     boundedTarget = new THREE.Vector3(),
+    overflowMove = new THREE.Vector3(),
+    cameraOffset = new THREE.Vector3(),
     panStart = new THREE.Vector3(),
     alignTarget = new THREE.Vector3(),
     spherical = new THREE.Spherical();
@@ -222,11 +224,33 @@ export function createCameraInput({ camera, orbit, bounds, onManualMove }) {
           ) * dt,
         );
       boundedTarget.copy(orbit.target).add(cameraMove).clamp(min, max);
-      cameraMove.copy(boundedTarget).sub(orbit.target);
-      if (cameraMove.lengthSq() > 1e-12) {
+      boundedTarget.sub(orbit.target);
+      overflowMove.copy(cameraMove).sub(boundedTarget);
+      if (overflowMove.lengthSq() > 1e-12) {
+        // Clip the residual movement to the allowed orbit-distance shell.
+        cameraOffset.copy(camera.position).sub(orbit.target);
+        const a = overflowMove.lengthSq(),
+          b = cameraOffset.dot(overflowMove),
+          lengthSq = cameraOffset.lengthSq(),
+          minSq = orbit.minDistance * orbit.minDistance,
+          maxSq = orbit.maxDistance * orbit.maxDistance;
+        let fraction = 1;
+        const minDiscriminant = b * b - a * (lengthSq - minSq);
+        if (b < 0 && minDiscriminant >= 0) {
+          const entry = (-b - Math.sqrt(minDiscriminant)) / a;
+          if (entry >= 0 && entry < fraction) fraction = entry;
+        }
+        if (lengthSq + 2 * b + a > maxSq) {
+          const maxDiscriminant = Math.max(0, b * b - a * (lengthSq - maxSq));
+          fraction = Math.min(fraction, Math.max(0, (-b + Math.sqrt(maxDiscriminant)) / a));
+        }
+        overflowMove.multiplyScalar(fraction);
+      }
+      if (boundedTarget.lengthSq() > 1e-12 || overflowMove.lengthSq() > 1e-12) {
         onManualMove();
-        camera.position.add(cameraMove);
-        orbit.target.add(cameraMove);
+        camera.position.add(boundedTarget).add(overflowMove);
+        orbit.target.add(boundedTarget);
+        if (overflowMove.lengthSq() > 1e-12) camera.lookAt(orbit.target);
       }
     }
   }
