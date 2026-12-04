@@ -127,7 +127,9 @@ export function createCommandEditor(ctx, api) {
             )
             ?.focus({ preventScroll: true });
       } catch (e) {
-        $("menu-error").textContent = e.message;
+        const error = $("menu-error");
+        b.closest(".operation-group")?.append(error);
+        error.textContent = e.message;
       }
     };
     return b;
@@ -141,122 +143,51 @@ export function createCommandEditor(ctx, api) {
     }
     hideTip();
     panel.replaceChildren();
-    const title = document.createElement("h3");
-    title.textContent = f.displayName + " 함대 · 작전 명령";
-    panel.append(title);
-    const reason = commandReason(state, f, menuFleet),
-      locked = !!reason;
-    const status = document.createElement("p");
-    status.className = "hint";
-    status.textContent = reason;
-    status.hidden = !reason;
-    const target = playerTarget(f);
-    const summary = document.createElement("p");
-    summary.textContent = "목적지: " + format(target);
-    panel.append(summary);
-    if (target && !locked)
-      panel.append(button("높이 변경", () => startPicking(target)));
-    const tactics = document.createElement("div");
-    tactics.className = "tactic-grid";
-    tactics.setAttribute("role", "group");
-    tactics.setAttribute("aria-label", "교전 전술");
-    for (const [policy, text] of Object.entries(labels)) {
-      const b = button(
-        (f.tactics.policy === policy ? "✓ " : "") + text,
-        () => execute({ type: "TACTIC", policy }),
-        { disabled: locked, pressed: f.tactics.policy === policy },
-      );
-      attachTip(b, tacticHelp[policy]);
-      tactics.append(b);
+    const title = document.createElement("header");
+    title.className = "operation-header";
+    const name = document.createElement("strong"), subtitle = document.createElement("span");
+    name.textContent = f.displayName + " 함대"; subtitle.textContent = "작전 명령";
+    title.append(name, subtitle); panel.append(title);
+    const reason = commandReason(state, f, menuFleet), locked = !!reason;
+    const section = (name, label) => {
+      const node = document.createElement("section"); node.className = "operation-group " + name;
+      const heading = document.createElement("h3"); heading.textContent = label; node.append(heading); panel.append(node); return node;
+    };
+    if (reason) { const p=document.createElement("p");p.className="operation-reason";p.textContent=reason;panel.append(p); }
+    const target = playerTarget(f), destination = section("destination-group", "목적지");
+    const summary = document.createElement("p"); summary.className="destination-value";summary.textContent=format(target);destination.append(summary);
+    const actions=document.createElement("div");actions.className="destination-actions";
+    if(target && !locked) actions.append(button("높이 변경",()=>startPicking(target)));
+    actions.append(button("목적지 삭제",()=>execute({type:"MOVE",point:null,mode:"MOVE"}),{disabled:locked || !target}));
+    destination.append(actions);
+    const tacticsSection=section("tactics-group", "교전 전술"), tactics=document.createElement("div");
+    tactics.className="tactic-grid";tactics.setAttribute("role","group");tactics.setAttribute("aria-label","교전 전술");
+    for(const [policy,text] of Object.entries(labels)) {
+      const b=button((f.tactics.policy===policy?"✓ ":"")+text,()=>execute({type:"TACTIC",policy}),{disabled:locked,pressed:f.tactics.policy===policy});
+      attachTip(b,tacticHelp[policy]);tactics.append(b);
     }
-    panel.append(tactics);
-    const modes = document.createElement("div");
-    modes.className = "mode-group";
-    modes.setAttribute("role", "group");
-    modes.setAttribute("aria-label", "이동 방식");
-    modes.append(
-      button(
-        (f.movement.policy === "MOVE" ? "✓ " : "") + "편도 이동",
-        () => execute({ type: "MOVE", point: target, mode: "MOVE" }),
-        {
-          disabled: locked || !target,
-          pressed: f.movement.policy === "MOVE",
-        },
-      ),
-      button(
-        (f.movement.policy === "PATROL" ? "✓ " : "") + "왕복 순찰",
-        () => execute({ type: "MOVE", point: target, mode: "PATROL" }),
-        {
-          disabled: locked || !target,
-          pressed: f.movement.policy === "PATROL",
-        },
-      ),
-    );
-    panel.append(
-      modes,
-      button(
-        "목적지 삭제",
-        () => execute({ type: "MOVE", point: null, mode: "MOVE" }),
-        { disabled: locked || !target },
-      ),
-    );
-    if (f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase)) {
-      const p = document.createElement("p");
-      p.textContent =
-        fleetActivity(f, state) +
-        " · 도약 목적지 " +
-        formatWorld(f.jump.destination);
-      panel.append(p);
-      if (
-        state.phase === "PREPARATION" &&
-        f.jump.phase === "DECLARED" &&
-        !f.jump.publicLocked
-      )
-        panel.append(
-          button("도약 선언 취소", () => {
-            if (
-              f !== ctx.selected ||
-              f.id !== menuFleet ||
-              !state.fleets.includes(f) ||
-              f.team !== "ALLY" ||
-              !cancelHyperspace(state, f)
-            )
-              throw Error("도약을 취소할 수 없습니다.");
-          }),
-        );
+    tacticsSection.append(tactics);
+    const modesSection=section("movement-group", "이동 방식"), modes=document.createElement("div");
+    modes.className="mode-group";modes.setAttribute("role","group");modes.setAttribute("aria-label","이동 방식");
+    for(const [mode,label] of [["MOVE","편도 이동"],["PATROL","왕복 순찰"]])
+      modes.append(button((f.movement.policy===mode?"✓ ":"")+label,()=>execute({type:"MOVE",point:target,mode}),{disabled:locked || !target,pressed:f.movement.policy===mode}));
+    modesSection.append(modes);
+    const special=section("special-group", "특수 작전");
+    if(f.jump && !["FAILED","COMPLETE"].includes(f.jump.phase)) {
+      const p=document.createElement("p");p.className="jump-status";p.textContent=fleetActivity(f,state)+" · "+formatWorld(f.jump.destination);special.append(p);
+      if(state.phase==="PREPARATION" && f.jump.phase==="DECLARED" && !f.jump.publicLocked)
+        special.append(button("도약 선언 취소",()=>{
+          if(f!==ctx.selected || f.id!==menuFleet || !state.fleets.includes(f) || f.team!=="ALLY" || !cancelHyperspace(state,f))throw Error("도약을 취소할 수 없습니다.");
+        }));
     } else {
-      const jumpReason =
-        commandReason(state, f, menuFleet, { jump: true }) ||
-        (!target
-          ? "목적지를 먼저 지정하세요."
-          : !api.insideBattlefield(gridToWorld(target))
-            ? "전장 안의 목적지가 필요합니다."
-            : gridToWorld(target).distanceToSquared(f.anchor) < 1
-              ? "현재 위치와 다른 목적지를 선택하세요."
-              : "");
-      const jumpButton = button(
-        "초공간 도약",
-        () =>
-          execute({ type: "JUMP", point: target, policy: f.tactics.policy }),
-        { disabled: !!jumpReason },
-      );
-      if (jumpReason) {
-        jumpButton.title = jumpReason;
-        if (!reason) {
-          status.textContent = jumpReason;
-          status.hidden = false;
-        }
-      }
-      attachTip(
-        jumpButton,
-        "이번 전투 종료 10초 전 출발 · 다음 전투 5초 출현, 7.6초 전투 활성화 · 출발 턴 시작 거점 수입 중단",
-      );
-      panel.append(jumpButton);
+      const jumpReason=commandReason(state,f,menuFleet,{jump:true}) || (!target?"목적지를 먼저 지정하세요.":!api.insideBattlefield(gridToWorld(target))?"전장 안의 목적지가 필요합니다.":gridToWorld(target).distanceToSquared(f.anchor)<1?"현재 위치와 다른 목적지를 선택하세요.":"");
+      const jumpButton=button("초공간 도약",()=>execute({type:"JUMP",point:target,policy:f.tactics.policy}),{disabled:!!jumpReason});
+      if(jumpReason)jumpButton.title=jumpReason;
+      attachTip(jumpButton,"이번 전투 종료 10초 전 출발 · 다음 전투 5초 출현, 7.6초 전투 활성화 · 출발 턴 시작 거점 수입 중단");
+      special.append(jumpButton);
+      if(jumpReason && !reason){const p=document.createElement("p");p.className="operation-reason";p.textContent=jumpReason;special.append(p);}
     }
-    const error = document.createElement("p");
-    error.id = "menu-error";
-    error.setAttribute("role", "status");
-    panel.append(status, error);
+    const error=document.createElement("p");error.id="menu-error";error.setAttribute("role","status");error.className="operation-error";panel.append(error);
     position();
   }
   function openMenu(event) {

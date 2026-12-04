@@ -183,12 +183,12 @@ export function createStatusUI({
     const input = $(id),
       label = input.closest("label"),
       swatch = document.createElement("span");
-    label.replaceChildren(input, document.createTextNode(" " + text + " "));
+    const name = document.createElement("span");
+    name.textContent = text;
     swatch.setAttribute("aria-hidden", "true");
-    swatch.style.cssText =
-      "display:inline-block;width:24px;height:5px;margin-left:3px;vertical-align:middle;" +
-      style;
-    label.append(swatch);
+    swatch.className = "display-swatch";
+    swatch.style.cssText = style;
+    label.replaceChildren(input, name, swatch);
   }
   const incomeTip = document.createElement("div");
   incomeTip.hidden = true;
@@ -370,30 +370,29 @@ export function createStatusUI({
       ),
       notice = $("jump-notice");
     notice.hidden = !jumps.length;
-    const text = jumps
-      .map(
-        (f) =>
-          f.displayName +
-          " 함대 · " +
-          fleetActivity(f, state) +
-          (hasPublicJumpDestination(f)
-            ? " · 도약 목적지 " +
-              formatWorld(f.jump.destination) +
-              " · " +
-              (f.jump.turnId + 1) +
-              "턴 출현 예정 5초 / 전투 활성화 예정 7.6초" +
-              " · 위치 보정: 함대 전체 각 축 ±" +
-              2 * COMMAND_GRID.displaySpacing +
-              ", 개별 함선 각 축 ±" +
-              2 * COMMAND_GRID.displaySpacing +
-              "/±" +
-              3 * COMMAND_GRID.displaySpacing +
-              "/±" +
-              4 * COMMAND_GRID.displaySpacing
-            : ""),
-      )
-      .join("\n");
-    if (notice.textContent !== text) notice.textContent = text;
+    const correction = "위치 보정: 함대 전체 각 축 ±" + (2 * COMMAND_GRID.displaySpacing) +
+      ", 개별 함선 각 축 ±" + (2 * COMMAND_GRID.displaySpacing) + "/±" +
+      (3 * COMMAND_GRID.displaySpacing) + "/±" + (4 * COMMAND_GRID.displaySpacing);
+    const items = jumps.map((f) => ({
+      id:f.id, team:f.team, name:f.displayName, activity:fleetActivity(f,state),
+      destination:hasPublicJumpDestination(f) ? formatWorld(f.jump.destination) : "",
+      turn:hasPublicJumpDestination(f) ? f.jump.turnId + 1 : null,
+    }));
+    const key=JSON.stringify(items);
+    if(notice.dataset.key !== key) {
+      notice.dataset.key=key;
+      const heading=document.createElement("h3");heading.textContent="도약 현황";
+      const entries=items.map(item=>{
+        const article=document.createElement("article");article.className="jump-entry";article.tabIndex=0;
+        article.title=correction;article.setAttribute("aria-description",correction);
+        const name=document.createElement("strong");name.textContent=(item.team==="ALLY"?"아군 ":"적 ")+item.name+" 함대";
+        const status=document.createElement("span");status.className="jump-entry-status";status.textContent=item.activity;
+        article.append(name,status);
+        if(item.destination){const destination=document.createElement("span");destination.textContent="목적지 "+item.destination;const timing=document.createElement("span");timing.textContent=item.turn+"턴 · 출현 5초 · 활성화 7.6초";article.append(destination,timing);}
+        return article;
+      });
+      notice.replaceChildren(heading,...entries);
+    }
     if (!selected && state.profile && $("debug-menu").open)
       $("debug-target").textContent = "선택한 함대 없음";
     const e = selected?.encounter;

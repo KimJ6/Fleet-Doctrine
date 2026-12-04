@@ -7,6 +7,8 @@
 - 상위/관련 문서: `docs/README.md`, `docs/design/fleet-doctrine-ui-redesign-spec.md`, `docs/design/Fleet-Doctrine-UI-Responsibility-and-Interaction-Redesign.md`, `docs/design/fleet-doctrine-game-rules-map-hyperspace-spec-20261201.md`, `docs/design/fleet-doctrine-overhaul-progress.md`, `README.md`.
 - 적용 관계: 기존 UI 재설계 명세의 배치·표현·메뉴 복귀 기준 중 본 문서와 충돌하는 부분만 본 문서로 대체한다. 그 외 기존 명령 처리, 좌표 입력, 게임 규칙과 검증 계약은 유지한다. 최신 게임 규칙·구현 변경을 이전 커밋으로 되돌리지 않는다.
 
+> 2026-12-04 UI 갱신: 작전 메뉴는 목적지·전술·이동·도약을 구분하고, 우측 미니맵은 항상 펼친다. 도움말은 하단 버튼에서 여는 독립 모달로 이동하며 닫을 때 포커스를 복원한다. 본 문서의 이전 도움말 접기 및 목적지 선택 버튼 관련 배치 설명은 현재 구현에 적용하지 않는다. 직접 좌표 입력과 현재 명령 계약은 [직접 명령 명세](fleet-doctrine-direct-command-spec.md)를 따른다.
+
 ## 0. 목적과 결정 범위
 
 ### 0.1 사용자 채택 사항

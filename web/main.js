@@ -7,6 +7,7 @@ import { createCommandEditor } from "./command-editor.js";
 import { createBattleMinimap } from "./battle-minimap.js";
 import { createTacticalGuides, hasFleetLabel } from "./tactical-guides.js";
 import {
+  MIN_NEW_FLEET_SIZE,
   getRoster,
   invalidateRoster,
   bumpPlanningRevision,
@@ -884,10 +885,40 @@ const drawMinimap = createBattleMinimap({
   ZONES: state.zones,
   gridToWorld,
   $,
-  panel: $("minimap-panel"),
   getSelected: () => selected,
   getPlane: () => mapPlane,
 });
+const helpDialog = $("help-dialog"), helpOpen = $("help-open");
+let helpReturnFocus = null;
+helpOpen.addEventListener("click", () => {
+  if (helpDialog.open) return;
+  const spacing = COMMAND_GRID.displaySpacing;
+  const values = {
+    "min-ships": MIN_NEW_FLEET_SIZE, victory: SCORE_CONFIG.victory,
+    normal: SCORE_CONFIG.captureNormal, enhanced: SCORE_CONFIG.captureEnhanced,
+    home: SCORE_CONFIG.captureHome, "fleet-correction": 2 * spacing,
+    "ship-correction": [2, 3, 4].map((n) => n * spacing).join("/±"),
+  };
+  for (const [key, value] of Object.entries(values))
+    document.querySelectorAll("[data-help-" + key + "]").forEach((el) => { el.textContent = value; });
+  helpReturnFocus = document.activeElement;
+  cameraKeys.clear();
+  helpDialog.showModal();
+  $("help-close").focus();
+});
+$("help-close").addEventListener("click", () => helpDialog.close());
+helpDialog.addEventListener("close", () => {
+  if (helpReturnFocus?.isConnected) helpReturnFocus.focus({ preventScroll: true });
+  helpReturnFocus = null;
+});
+window.addEventListener("keydown", (event) => {
+  if (!helpDialog.open) return;
+  if (event.key === "Escape") { event.preventDefault(); helpDialog.close(); }
+  event.stopImmediatePropagation();
+}, true);
+window.addEventListener("keyup", (event) => {
+  if (helpDialog.open) event.stopImmediatePropagation();
+}, true);
 let pointerStart = null;
 renderer.domElement.addEventListener("pointerdown", (event) => {
   if (event.button !== 0 || isMenuOpen()) return;
@@ -983,6 +1014,10 @@ window.addEventListener("blur", () => {
 window.addEventListener(
   "pointerdown",
   (e) => {
+    if (helpDialog.open) {
+      if (e.button === 4) e.preventDefault();
+      return;
+    }
     if (e.button === 4 && (draft || isMenuOpen())) {
       e.preventDefault();
       suppressBackUntil = performance.now() + 500;
@@ -1020,7 +1055,7 @@ $("fleet-tabs").addEventListener("contextmenu", (e) => {
 document.addEventListener(
   "pointerdown",
   (e) => {
-    if (!isMenuOpen() || $("pick-panel").contains(e.target)) return;
+    if (!isMenuOpen() || $("help-dialog").open || e.target.closest?.("#help-open") || $("pick-panel").contains(e.target)) return;
     closeMenu();
     syncUI();
     suppressContextUntil = performance.now() + 500;
