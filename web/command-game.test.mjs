@@ -169,3 +169,112 @@ try {
   assert.equal(responses[1].plan.jumps?.length??0,0);
 } finally { await realWorker.terminate(); }
 console.log("PASS module Worker PRE and POST with stamped results");
+
+const rebuild = game.initialState();
+const home = rebuild.zones.find(z => z.type === "HOME" && z.affinity === "ALLY");
+const homeCenter = home.min.clone().add(home.max).multiplyScalar(0.5);
+rebuild.fleets[0].anchor.set(45, 20, -40);
+const draftFleet = game.createEmptyFleet(rebuild, rebuild.fleets[0].id).fleet;
+assert(draftFleet.anchor.equals(homeCenter));
+const noAllies = game.initialState();
+noAllies.fleets = noAllies.fleets.filter(f => f.team !== "ALLY");
+const newAlly = game.createEmptyFleet(noAllies).fleet;
+assert(newAlly.anchor.equals(noAllies.zones.find(z => z.type === "HOME" && z.affinity === "ALLY").min.clone().add(noAllies.zones.find(z => z.type === "HOME" && z.affinity === "ALLY").max).multiplyScalar(0.5)));
+for (let i = 0; i < 4; i++) rebuild.reserves.push({
+  id: "draft-patrol-" + i, team: "ALLY", status: "ASSIGNED", fleetId: draftFleet.id,
+  typeId: "LC01", displayName: "reserve-" + i,
+});
+const goal = { ix: 0, iy: 0, iz: 0 };
+cmd.executePlayerCommand(rebuild, draftFleet, draftFleet.id, { type: "MOVE", point: goal, mode: "PATROL" }, game);
+const orderBefore = structuredClone(draftFleet.movement);
+const failedPlacement = game.deployReserves(rebuild, () => { throw Error("model failure"); });
+assert.equal(failedPlacement.deployed, 0);
+assert.equal(draftFleet.emptyDraft, true);
+assert.deepEqual(draftFleet.movement, orderBefore);
+assert(rebuild.reserves.every(r => r.status === "ASSIGNED"));
+const successPlacement = game.deployReserves(rebuild, () => ({ commit() {}, rollback() {} }));
+assert.equal(successPlacement.deployed, 4);
+assert.deepEqual(draftFleet.movement.patrolPoints[0], goal);
+assert.deepEqual(draftFleet.movement.patrolPoints[1], game.worldToNearestGrid(draftFleet.anchor));
+const destroyed = rebuild.fleets.find(f => f.team === "ALLY" && f !== draftFleet);
+for (const s of destroyed.ships) s.alive = false;
+rebuild.reserves.push({ id: "destroyed-reserve", team: "ALLY", status: "OWNED", fleetId: null, typeId: "LC01" });
+assert.equal(game.assignReserve(rebuild, "ALLY", "destroyed-reserve", destroyed.id).ok, false);
+rebuild.reserves.at(-1).status = "ASSIGNED";
+rebuild.reserves.at(-1).fleetId = destroyed.id;
+const rejected = game.deployReserves(rebuild, () => { throw Error("must not deploy"); });
+assert.equal(rejected.deployed, 0);
+assert.equal(rebuild.reserves.at(-1).status, "ASSIGNED");
+assert.equal(game.assignReserve(rebuild, "ALLY", "destroyed-reserve", null).ok, true);
+console.log("PASS independent HOME draft creation, patrol deployment rollback and destroyed fleet guards");
+
+const retirement = game.initialState(42);
+const lost = retirement.fleets[0], donor = retirement.fleets[1];
+const survivingStaged = donor.ships.pop();
+survivingStaged.fleetId = lost.id;
+survivingStaged.fieldActive = false;
+survivingStaged.hp = 17;
+lost.stagedShips = [survivingStaged];
+lost.ships.forEach(s => { s.alive = false; });
+retirement.reserves.push({ id: "waiting-retirement", team: "ALLY", status: "ASSIGNED", fleetId: lost.id, typeId: "LC01" });
+const remainingDraft = game.createEmptyFleet(retirement, donor.id).fleet;
+retirement.time = 30;
+retirement.remaining = 0;
+assert(retirement.fleets.includes(lost));
+assert(retirement.fleets.includes(remainingDraft));
+const removedFleets = [];
+game.start(retirement, () => {}, f => removedFleets.push(f));
+assert.equal(retirement.phase, "RUNNING");
+assert(!retirement.fleets.includes(lost));
+assert(!retirement.fleets.includes(remainingDraft));
+assert(removedFleets.includes(lost));
+const returned = retirement.reserves.find(r => r.id === survivingStaged.id);
+assert.equal(returned.status, "OWNED");
+assert.equal(returned.fleetId, null);
+assert.equal(returned.existingShip, survivingStaged);
+assert.equal(survivingStaged.hp, 17);
+assert.equal(retirement.reserves.find(r => r.id === "waiting-retirement").status, "OWNED");
+retirement.phase = "PREPARATION";
+const reformed = game.createEmptyFleet(retirement, donor.id).fleet;
+assert.equal(reformed.displayName, lost.displayName);
+for (const id of [survivingStaged.id, "waiting-retirement"]) assert(game.assignReserve(retirement, "ALLY", id, reformed.id).ok);
+for (let i = 0; i < 2; i++) retirement.reserves.push({ id: "reform-" + i, team: "ALLY", status: "ASSIGNED", fleetId: reformed.id, typeId: "LC01" });
+const reformedDeployment = game.deployReserves(retirement, () => ({ commit() {}, rollback() {} }));
+assert.equal(reformedDeployment.deployed, 4);
+assert(reformed.ships.includes(survivingStaged));
+assert.equal(survivingStaged.hp, 17);
+assert.equal(survivingStaged.fleetId, reformed.id);
+assert.equal(returned.status, "ACTIVE");
+assert.equal(returned.existingShip, undefined);
+console.log("PASS retirement at combat start and preserved staged ship redeployment");
+
+const revealRetirement = game.initialState(42);
+const revealLost = revealRetirement.fleets[0], revealAlly = revealRetirement.fleets[1];
+revealLost.ships.forEach(s => { s.alive = false; });
+revealRetirement.time = 30;
+revealRetirement.remaining = 0;
+game.declareHyperspace(revealRetirement, revealAlly, jumpTarget, revealAlly.tactics.policy);
+const revealBeforeStart = await game.prepareEnemyAI(revealRetirement, { revealOnly: true, requestPlan });
+assert.equal(revealBeforeStart.phase, "REVEALED");
+assert.equal(revealRetirement.phase, "PREPARATION");
+assert(revealRetirement.fleets.includes(revealLost));
+await game.prepareEnemyAI(revealRetirement, { requestPlan });
+assert(revealRetirement.fleets.includes(revealLost));
+game.start(revealRetirement);
+assert(!revealRetirement.fleets.includes(revealLost));
+console.log("PASS destroyed fleet retained through jump reveal until combat starts");
+
+const invalidInvestment = game.initialState(42);
+const lostEnemy = invalidInvestment.fleets.find(f => f.team === "ENEMY");
+lostEnemy.ships.forEach(s => { s.alive = false; });
+invalidInvestment.scores.ENEMY = 10000;
+const budgetBeforeInvalid = invalidInvestment.scores.ENEMY;
+await game.prepareEnemyAI(invalidInvestment, { revealOnly: true, requestPlan });
+const badPlan = { commands: {}, integratedPlan: { orders: {}, investments: [
+  { bundleId: "destroyed", mode: "reinforce", targetFleetRef: lostEnemy.id, reserveIds: [], purchaseLines: [{ type: "LC01" }] },
+] }, jumps: [] };
+const invalidDecision = await game.prepareEnemyAI(invalidInvestment, { requestPlan: async () => badPlan });
+assert.equal(invalidInvestment.scores.ENEMY, budgetBeforeInvalid);
+assert.equal(invalidInvestment.reserves.length, 0);
+assert(!invalidDecision.actions.some(action => action.kind === "purchase" && action.ok));
+console.log("PASS AI rejects destroyed fleet investment before purchase");

@@ -11,6 +11,7 @@ export const zoneFactionColor = (faction) =>
 export function hasPublicJumpDestination(fleet) {
   const jump = fleet?.jump;
   return !!(
+    (!fleet?.ships || fleet.ships.some((ship) => ship.alive)) &&
     jump?.publicLocked &&
     jump.destination &&
     !jump.returnOnly &&
@@ -362,7 +363,7 @@ export function createStatusUI({
               : "다음 전투 준비 · " + (state.turnId + 1) + "턴";
     const jumps = state.fleets.filter(
         (f) =>
-          f.jump &&
+          f.jump && f.ships.some((ship) => ship.alive) &&
           (hasPublicJumpDestination(f) ||
             ((f.team === "ALLY" || f.jump.publicLocked) &&
               (f.jump.phase === "FAILED" || f.jump.returnOnly))),

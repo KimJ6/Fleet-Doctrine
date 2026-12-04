@@ -1,5 +1,5 @@
 // Player-only order gateway. Simulation setters remain usable by AI.
-import { MIN_NEW_FLEET_SIZE, bumpPlanningRevision } from "./roster.js";
+import { MIN_NEW_FLEET_SIZE, bumpPlanningRevision, fleetLifecycle } from "./roster.js";
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const policies = ["COLUMN", "LINE", "BREAKTHROUGH", "POINT_DEFENSE"];
 export const playerTarget = (f) =>
@@ -26,16 +26,11 @@ export function commandReason(
     return "도약 공개 후에는 새로운 도약을 선언할 수 없습니다.";
   if (!ignoreLock && f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase))
     return "도약이 확정된 함대입니다.";
-  if (f.emptyDraft) {
-    const ids = new Set([
-      ...(f.stagedShips ?? []).filter((s) => s.alive).map((s) => s.id),
-      ...state.reserves
-        .filter((r) => r.status === "ASSIGNED" && r.fleetId === f.id)
-        .map((r) => r.id),
-    ]);
-    if (ids.size < MIN_NEW_FLEET_SIZE) return `신규 함대는 ${MIN_NEW_FLEET_SIZE}척 이상 편성해야 합니다.`;
+  const lifecycle = fleetLifecycle(state, f);
+  if (lifecycle === "FORMING" || lifecycle === "READY") {
+    if (lifecycle === "FORMING") return `신규 함대는 ${MIN_NEW_FLEET_SIZE}척 이상 편성해야 합니다.`;
     if (jump) return "최초 배치 전에는 도약할 수 없습니다.";
-  } else if (!f.ships.some((s) => s.alive)) return "생존 함선이 없습니다.";
+  } else if (lifecycle === "DESTROYED") return "생존 함선이 없습니다.";
   return "";
 }
 export function executePlayerCommand(state, f, selectedId, command, api) {

@@ -28,6 +28,11 @@ import {
   invalidateRoster,
   invalidateAliveChange,
   nextFleetDisplayName,
+  nextFleetInternalId,
+  fleetPlannedCount,
+  fleetLifecycle,
+  releaseDestroyedFleetAssets,
+  removeEmptyFleet,
   nextShipDisplayName,
   MIN_NEW_FLEET_SIZE,
 } from "./roster.js";
@@ -52,7 +57,7 @@ import {
   calculateIncome,
 } from "./scoring.js";
 export { ZONES, SCORE_CONFIG, zoneCounts, zoneCaptureSeconds, scoreZones };
-import { createEconomy } from "./economy.js";
+import { createEconomy, fleetHomePosition } from "./economy.js";
 
 // Prototype values: finite symmetric battlefield, command grid, and movement tuning.
 export const CONFIG = Object.freeze({
@@ -773,10 +778,10 @@ export function initialState(mapSeed) {
     fleet("E", "ENEMY", vec(-8, 0, -96), vec(-8, 0, 0), 4),
     fleet("F", "ENEMY", vec(8, 0, -96), vec(8, 0, 0), 4),
   ];
-  const names = { ALLY: 0, ENEMY: 0 },
-    shipNames = {};
+  const shipNames = {}, namedFleets = [];
   for (const f of fleets) {
-    f.displayName = nextFleetDisplayName(names, f.team);
+    f.displayName = nextFleetDisplayName(namedFleets, f.team);
+    namedFleets.push(f);
     for (const unit of f.ships)
       unit.displayName = nextShipDisplayName(shipNames, f.team, unit.shipType);
   }
@@ -812,7 +817,6 @@ export function initialState(mapSeed) {
     purchaseResults: {},
     nextShipId: 1,
     nextFleetId: 1,
-    displayFleetSerial: names,
     displayShipSerial: shipNames,
     preparationId: 0,
     aiPrepared: -1,
@@ -830,28 +834,20 @@ export function createEmptyFleet(state, sourceId) {
   const source = state.fleets.find(
     (f) => f.id === sourceId && f.team === "ALLY",
   );
-  if (!source) return { ok: false, reason: "선택한 함대를 찾을 수 없습니다." };
   if (
     state.fleets.some(
-      (f) => f.team === "ALLY" && f.emptyDraft && f.ships.length === 0,
+      (f) => f.team === "ALLY" && f.emptyDraft && fleetPlannedCount(state, f) === 0,
     )
   )
     return { ok: false, reason: "먼저 빈 함대에 함선을 배치하세요." };
-  let id;
-  do {
-    id = "ALLY-F" + state.nextFleetId++;
-  } while (state.fleets.some((f) => f.id === id));
-  const created = fleet(id, "ALLY", source.anchor, source.anchor, 0);
-  state.displayFleetSerial ??= {
-    ALLY: state.fleets.filter((f) => f.team === "ALLY").length,
-    ENEMY: state.fleets.filter((f) => f.team === "ENEMY").length,
-  };
-  created.displayName = nextFleetDisplayName(state.displayFleetSerial, "ALLY");
-  setDestination(created, null);
-  created.emptyDraft = true;
-  created.rotation.copy(source.rotation);
-  created.lastHorizontal.copy(source.lastHorizontal);
-  created.spacingLevels = { ...source.spacingLevels };
+  const id = nextFleetInternalId(state, "ALLY");
+  const created = fleetFactoryForReserve(id, "ALLY", state);
+  created.displayName = nextFleetDisplayName(state.fleets, "ALLY");
+  if (source) {
+    created.rotation.copy(source.rotation);
+    created.lastHorizontal.copy(source.lastHorizontal);
+    created.spacingLevels = { ...source.spacingLevels };
+  }
   created.size.copy(sizeForSpacing(0, created.spacingLevels));
   state.fleets.push(created);
   invalidateRoster(state, created);
@@ -877,15 +873,20 @@ const { purchaseShip, assignReserve, deployReserves } = createEconomy({
   sizeForSpacing,
   slots,
   invalidateRoster,
-  nextFleetDisplayName,
+  worldToNearestGrid,
+  gridToWorld,
+  insideBattlefield,
+  setPatrolRoute,
   nextShipDisplayName,
   getShipSpec: (type) => balanceConfig?.shipSpecs?.get(type),
 });
 export { purchaseShip, assignReserve, deployReserves };
 function fleetFactoryForReserve(id, team, state) {
-  const home = state.zones?.find(z => z.type === "HOME" && z.affinity === team);
-  const position = home ? home.min.clone().add(home.max).multiplyScalar(0.5) : vec(0, 0, team === "ALLY" ? 96 : -96),
+  const position = fleetHomePosition(state, team, vec),
     created = fleet(id, team, position, position, 0);
+  const forward = vec(0, 0, team === "ALLY" ? -1 : 1);
+  created.rotation.copy(facing(forward, vec(0, 1, 0)));
+  created.lastHorizontal.copy(forward);
   created.emptyDraft = true;
   setDestination(created, null);
   return created;
@@ -1172,6 +1173,13 @@ export async function prepareEnemyAI(state, { revealOnly = false, requestPlan, r
   });
   const invalid = new Set(reserveIds).size !== reserveIds.length || new Set(refs).size !== refs.length ||
     plannedBundles.some(b => !["draft", "stage", "reinforce"].includes(b.mode) || !b.targetFleetRef) ||
+    plannedBundles.some(b => {
+      if (b.targetFleetRef === "virtual-draft") return !["draft", "stage"].includes(b.mode);
+      const fleet = state.fleets.find(f => f.id === b.targetFleetRef && f.team === "ENEMY");
+      if (!fleet) return true;
+      const lifecycle = fleetLifecycle(state, fleet);
+      return b.mode === "reinforce" ? lifecycle !== "ACTIVE" : !["FORMING", "READY"].includes(lifecycle);
+    }) ||
     reserveIds.some(id => !state.reserves.some(r => r.id === id && r.team === "ENEMY" && ["OWNED", "ASSIGNED"].includes(r.status))) ||
     lines.some(line => !balanceConfig?.shipSpecs?.get(line.type)?.enabled) || total > state.scores.ENEMY ||
     owned.size + lines.length > ECONOMY_CONFIG.maxOwned || impossibleDraft;
@@ -1185,10 +1193,9 @@ export async function prepareEnemyAI(state, { revealOnly = false, requestPlan, r
     let target = state.fleets.find(f => f.id === bundle.targetFleetRef && f.team === "ENEMY");
     if (!target && bundle.targetFleetRef === "virtual-draft" && ["draft", "stage"].includes(bundle.mode)) {
       if (!state.fleets.some(f => f.team === "ENEMY" && f.emptyDraft && !f.ships.length)) {
-        let id;
-        do { id = "ENEMY-F" + state.nextFleetId++; } while (state.fleets.some(f => f.id === id));
+        const id = nextFleetInternalId(state, "ENEMY");
         target = fleetFactoryForReserve(id, "ENEMY", state);
-        target.displayName = nextFleetDisplayName(state.displayFleetSerial, "ENEMY");
+        target.displayName = nextFleetDisplayName(state.fleets, "ENEMY");
         state.fleets.push(target);
         invalidateRoster(state, target);
       }
@@ -1343,7 +1350,7 @@ export function finalizeEnemyAI(state, deployment) {
     const f = state.fleets.find(x => x.id === id && x.team === "ENEMY");
     const bundle = (decision.investments ?? []).find(x => x.actualFleetId === id);
     const waiting = bundle?.shipIds.some(shipId => state.reserves.some(r => r.id === shipId && r.status === "ASSIGNED"));
-    if (!f || f.emptyDraft || (f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase)) || bundle?.failed || waiting) {
+    if (!f || fleetLifecycle(state, f) !== "ACTIVE" || (f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase)) || bundle?.failed || waiting) {
       if (bundle) decision.actions.push({kind:"command", fleet:id, ok:false, reason:"투자 또는 배치 실패: 기존 명령 유지"});
       const previous = decision.previousOperations?.[id];
       if (previous) state.enemyAiMemory.operationsByFleet[id] = previous;
@@ -2278,10 +2285,19 @@ function beginCombatTurn(state) {
   state.turnTick = 0;
   prepareJumpTurn(state);
 }
-export function start(state, onRemoveShip = () => {}) {
-  if (state.phase !== "PREPARATION") return;
+export function start(state, onRemoveShip = () => {}, onRemoveFleet = () => {}) {
+  if (state.phase !== "PREPARATION" || state.result) return;
   const newTurn = isNewCombatTurn(state);
   if (newTurn && state.time > 0) removeDestroyedShips(state, onRemoveShip);
+  if (newTurn) {
+    for (const f of [...state.fleets]) {
+      const destroyed = fleetLifecycle(state, f) === "DESTROYED";
+      if (destroyed) releaseDestroyedFleetAssets(state, f);
+      if (!destroyed && !(f.emptyDraft && fleetPlannedCount(state, f) === 0)) continue;
+      for (const ship of f.stagedShips ?? []) if (!ship.alive) onRemoveShip(ship);
+      if (removeEmptyFleet(state, f, onRemoveShip)) onRemoveFleet(f);
+    }
+  }
   if (newTurn) beginCombatTurn(state);
   rebuildRoster(state);
   for (const f of state.fleets) f.aimCandidates = null;

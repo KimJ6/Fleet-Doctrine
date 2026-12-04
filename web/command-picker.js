@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { commandReason, playerTarget } from "./command-draft.js";
+import { fleetLifecycle } from "./roster.js";
 
 // Height selection uses the same world-space segments for display and picking.
 export function createCommandPicker({
@@ -257,6 +258,7 @@ export function createCommandPicker({
     const key = [
       f?.id,
       invalid,
+      state.rosterVersion,
       f?.jump?.phase,
       f?.anchor?.x,
       f?.anchor?.y,
@@ -291,6 +293,7 @@ export function createCommandPicker({
         current = markers.get(fleet.id);
       if (
         !point ||
+        ["FORMING", "DESTROYED"].includes(fleetLifecycle(state, fleet)) ||
         (fleet.jump && !["FAILED", "COMPLETE"].includes(fleet.jump.phase))
       ) {
         if (current) current.hidden = true;

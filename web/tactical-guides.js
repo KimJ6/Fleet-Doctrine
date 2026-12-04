@@ -1,6 +1,10 @@
 import * as THREE from "three";
-import { getRoster } from "./roster.js";
+import { getRoster, fleetLifecycle, isFieldParticipant } from "./roster.js";
 import { fleetActivity, fleetOrderSummary } from "./status-ui.js";
+export function hasFleetLabel(state, fleet) {
+  return fleet.ships.some(isFieldParticipant) ||
+    (fleet.team === "ALLY" && state.phase === "PREPARATION" && fleetLifecycle(state, fleet) === "READY");
+}
 export function createTacticalGuides({
   state,
   scene,
@@ -131,7 +135,7 @@ export function createTacticalGuides({
       for (const fleet of state.fleets) {
         if (
           fleet.team !== "ALLY" ||
-          (fleet.emptyDraft && !(fleet === selected && getPreview())) ||
+          (fleet.emptyDraft && fleetLifecycle(state, fleet) !== "READY") ||
           (!fleet.emptyDraft && !fleet.ships.some(
             (ship) => ship.alive && ship.fieldActive !== false,
           )) ||
@@ -247,7 +251,7 @@ export function createTacticalGuides({
       }
       el.hidden =
         !$("show-formations").checked ||
-        !f.ships.some((s) => s.alive && s.fieldActive !== false) ||
+        !hasFleetLabel(state, f) ||
         p.z < -1 ||
         p.z > 1 ||
         Math.abs(p.x) > 1 ||

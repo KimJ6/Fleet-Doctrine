@@ -1,4 +1,5 @@
 import { zoneColors, zoneFactionColor, hasPublicJumpDestination } from "./status-ui.js";
+import { fleetLifecycle, isFieldParticipant } from "./roster.js";
 import * as THREE from "three";
 export function createBattleMinimap({
   state,
@@ -150,7 +151,8 @@ export function createBattleMinimap({
         ctx.fillText(fleet.displayName + " · 도약", x + 7, y - 6);
       }
     }
-    if (selected) {
+    if (selected && (fleetLifecycle(state, selected) === "READY" ||
+        (fleetLifecycle(state, selected) === "ACTIVE" && selected.ships.some(isFieldParticipant)))) {
     const defense =
       selected.encounter.active && selected.encounter.policy === "POINT_DEFENSE"
         ? selected.encounter.defensePoint

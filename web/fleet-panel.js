@@ -1,4 +1,5 @@
 import { fleetOrderSummary, formatWorld } from "./status-ui.js";
+import { fleetPlannedCount, fleetDisplayNumber, fleetLifecycle } from "./roster.js";
 export function createFleetPanel({
   state,
   $,
@@ -53,7 +54,7 @@ export function createFleetPanel({
     scrollSpeed = 0;
   };
   const locked = (f) =>
-    !!f.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase);
+    !!f?.jump && !["FAILED", "COMPLETE"].includes(f.jump.phase);
   const feedback = document.createElement("p");
   feedback.className = "hint";
   feedback.setAttribute("role", "status");
@@ -76,7 +77,15 @@ export function createFleetPanel({
   function refreshShips() {
     const selected = getSelected(),
       draft = getDraft();
-    if (!selected) return;
+    if (!selected) {
+      $("ships").replaceChildren();
+      $("staged").replaceChildren();
+      $("ship-details").hidden = true;
+      shipCards.clear();
+      lastFleet = null;
+      lastRevision = -1;
+      return;
+    }
     let chosenShip = getChosenShip();
     if (
       chosenShip &&
@@ -86,7 +95,7 @@ export function createFleetPanel({
       chosenShip = null;
     }
     const editable =
-        state.phase === "PREPARATION" && !draft && !locked(selected),
+        state.phase === "PREPARATION" && !draft && !locked(selected) && fleetLifecycle(state, selected) !== "DESTROYED",
       revision = selected.rosterRevision ?? 0;
     if (
       lastFleet === selected &&
@@ -221,15 +230,13 @@ export function createFleetPanel({
   function refreshInputs() {
     const selected = getSelected(),
       draft = getDraft();
-    if (!selected) return;
-    const ids = new Set(
-      [...selected.ships, ...(selected.stagedShips ?? [])]
-        .filter((s) => s.alive)
-        .map((s) => s.id),
-    );
-    for (const r of state.reserves)
-      if (r.status === "ASSIGNED" && r.fleetId === selected.id) ids.add(r.id);
-    const count = ids.size;
+    $("spacing-menu").closest("section").hidden = !selected || fleetLifecycle(state, selected) === "DESTROYED";
+    if (!selected) {
+      $("fleet-order-summary").hidden = true;
+      $("fleet-order-summary").textContent = "";
+      return;
+    }
+    const count = fleetPlannedCount(state, selected);
     const summary = $("fleet-order-summary");
     summary.hidden =
       state.phase !== "PREPARATION" || !selected.emptyDraft || count < 4;
@@ -282,7 +289,7 @@ export function createFleetPanel({
         button.setAttribute("aria-expanded", String(active && getPanelOpen()));
         button.disabled = !!getDraft();
       }
-      const add = $("fleet-add-slot").querySelector("button");
+      const add = $("fleet-add-slot").querySelector("[data-action=add-fleet]");
       if (add) add.disabled = state.phase !== "PREPARATION" || !!getDraft();
       return;
     }
@@ -290,7 +297,7 @@ export function createFleetPanel({
     const focusedFleet = document.activeElement?.dataset?.fleetId,
       scroll = tabs.scrollTop;
     tabs.replaceChildren();
-    for (const fleet of friendly) {
+    for (const fleet of [...friendly].sort((a, b) => (fleetDisplayNumber(a) ?? Infinity) - (fleetDisplayNumber(b) ?? Infinity))) {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.fleetId = fleet.id;
@@ -312,19 +319,22 @@ export function createFleetPanel({
           fleet.jump &&
           ["IN_TRANSIT", "ARRIVAL_PENDING", "ARRIVING", "ACTIVATION_PENDING", "RETURN_PENDING", "RETURN_WAIT"].includes(fleet.jump.phase)
         ) focusFleet(fleet);
-        if (fleet !== getSelected()) {
+        if (getDraft()) return;
+        if (fleet !== getSelected() || !getPanelOpen()) {
+          setPanelOpen(true);
+          document.body.classList.add("fleet-open");
           selectFleet(fleet);
           return;
         }
-        const toggle = () => {
+        const close = () => {
           toggleTimer = null;
           if (fleet !== getSelected() || getDraft()) return;
-          setPanelOpen(!getPanelOpen());
-          document.body.classList.toggle("fleet-open", getPanelOpen());
+          setPanelOpen(false);
+          document.body.classList.remove("fleet-open");
           syncUI();
         };
-        if (event.detail === 0) toggle();
-        else toggleTimer = setTimeout(toggle, 280);
+        if (event.detail === 0) close();
+        else toggleTimer = setTimeout(close, 280);
       });
       button.addEventListener("dblclick", () => {
         cancelToggle();
@@ -336,7 +346,7 @@ export function createFleetPanel({
       button.addEventListener("dragover", (e) => {
         cancelToggle();
         if (
-          !locked(fleet) &&
+          !locked(fleet) && fleetLifecycle(state, fleet) !== "DESTROYED" &&
           (getDraggedReserve() ||
             (getDraggedShip() && fleet !== getSelected())) &&
           state.phase === "PREPARATION" &&
@@ -373,6 +383,7 @@ export function createFleetPanel({
     const add = document.createElement("button");
     add.type = "button";
     add.className = "fleet-add";
+    add.dataset.action = "add-fleet";
     add.textContent = "+";
     add.title = "새 함대 추가";
     add.setAttribute("aria-label", "새 함대 추가");
@@ -389,6 +400,20 @@ export function createFleetPanel({
       selectFleet(result.fleet);
       resizeViewport();
     });
+    if (!friendly.length) {
+      const empty = document.createElement("button");
+      empty.type = "button";
+      empty.textContent = "관리";
+      empty.title = "함대가 없습니다. 자산 관리를 엽니다.";
+      empty.setAttribute("aria-label", empty.title);
+      empty.addEventListener("click", () => {
+        if (getDraft()) return;
+        setPanelOpen(!getPanelOpen());
+        document.body.classList.toggle("fleet-open", getPanelOpen());
+        syncUI();
+      });
+      tabs.append(empty);
+    }
     $("fleet-add-slot").replaceChildren(add);
     tabs.scrollTop = scroll;
     if (focusedFleet)
@@ -398,11 +423,11 @@ export function createFleetPanel({
   }
 
   function refreshEconomy() {
-    if (!getPanelOpen() || !getSelected()) return;
+    if (!getPanelOpen()) return;
     const selected = getSelected(),
       draft = getDraft(),
       prepareUnitView = getPrepareUnitView();
-    const prep = state.phase === "PREPARATION" && !draft && !locked(selected),
+    const prep = state.phase === "PREPARATION" && !state.result && !draft,
       price =
         balance?.shipSpecs.get($("ship-type").value)?.price ??
         ECONOMY_CONFIG.price;
@@ -412,9 +437,7 @@ export function createFleetPanel({
       !prepareUnitView ||
       !state.assetsAvailable;
     $("buy-ship").textContent = "구매 · " + price + "점";
-    $("buy-ship").title = locked(selected)
-      ? "도약이 확정된 함대입니다."
-      : !state.assetsAvailable
+    $("buy-ship").title = !state.assetsAvailable
         ? "사용 가능한 함선 모델이 없습니다."
         : state.scores.ALLY < price
           ? "점수가 부족합니다."
@@ -424,24 +447,24 @@ export function createFleetPanel({
           r.team === "ALLY" &&
           (r.status === "OWNED" || r.status === "ASSIGNED"),
       ),
-      activeIds = new Set(selected.ships.map((s) => s.id)),
+      activeIds = new Set((selected?.ships ?? []).map((s) => s.id)),
       stagedIds = new Set(
-        (selected.stagedShips ?? [])
+        (selected?.stagedShips ?? [])
           .filter((s) => s.alive && !activeIds.has(s.id))
           .map((s) => s.id),
       ),
       assigned = owned.filter(
         (r) =>
           r.status === "ASSIGNED" &&
-          r.fleetId === selected.id &&
+          r.fleetId === selected?.id &&
           !stagedIds.has(r.id) &&
           !activeIds.has(r.id),
       ),
       waiting = new Set([...stagedIds, ...assigned.map((r) => r.id)]).size;
-    $("fleet-title").textContent = selected.displayName + " 함대";
+    $("fleet-title").textContent = selected ? selected.displayName + " 함대" : "함대 및 자산 관리";
     $("reserve-status").textContent =
       "생존 " +
-      selected.ships.filter((s) => s.alive).length +
+      (selected?.ships ?? []).filter((s) => s.alive).length +
       "척 · 대기 " +
       waiting +
       "척";
@@ -449,7 +472,7 @@ export function createFleetPanel({
         (r) =>
           !activeIds.has(r.id) &&
           !stagedIds.has(r.id) &&
-          (r.fleetId === selected.id ||
+          (r.fleetId === selected?.id ||
             r.status === "OWNED" ||
             r.fleetId === "NEW"),
       ),
@@ -521,7 +544,7 @@ export function createFleetPanel({
       }
   if (balance?.shipSpecs.get("LC01")?.enabled) $("ship-type").value = "LC01";
   $("buy-ship").addEventListener("click", () => {
-    if (state.phase !== "PREPARATION" || getDraft() || locked(getSelected()))
+    if (state.phase !== "PREPARATION" || state.result || getDraft())
       return;
     const result = purchaseShip(
         state,
@@ -529,8 +552,9 @@ export function createFleetPanel({
         $("ship-type").value,
         "ui-" + ++purchaseCounter,
       ),
-      assigned = result.ok
+      assigned = result.ok && getSelected() && !locked(getSelected()) && fleetLifecycle(state, getSelected()) !== "DESTROYED"
         ? assignReserve(state, "ALLY", result.shipId, getSelected().id)
+        : result.ok ? { ok: false, reason: "함대를 선택해 배정하세요." }
         : null;
     setError(
       !result.ok
@@ -571,11 +595,13 @@ export function createFleetPanel({
         lastFrameFleet = getSelected();
         lastFrameRevision = revision;
         refreshShips();
+        refreshInputs();
         refreshEconomy();
       }
     }
     if (
       getPanelOpen() &&
+      getSelected() &&
       !getDraft() &&
       ms - (state.lastRosterRefresh ?? 0) >= 100
     ) {

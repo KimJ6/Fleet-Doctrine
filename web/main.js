@@ -5,13 +5,16 @@ import { createCommandPicker } from "./command-picker.js";
 import { createFleetPanel } from "./fleet-panel.js";
 import { createCommandEditor } from "./command-editor.js";
 import { createBattleMinimap } from "./battle-minimap.js";
-import { createTacticalGuides } from "./tactical-guides.js";
+import { createTacticalGuides, hasFleetLabel } from "./tactical-guides.js";
 import {
   getRoster,
   invalidateRoster,
   bumpPlanningRevision,
   setFleetSpacing,
   nextShipDisplayName,
+  fleetPlannedCount,
+  fleetDisplayNumber,
+  canFollowFleet,
   swapFleetShips,
   transferFleetShip,
   removeEmptyFleet as removeEmptyFleetFromState,
@@ -605,14 +608,14 @@ const tacticalGuides = createTacticalGuides({
       !isMenuOpen() &&
       !draggedShip &&
       !draggedReserve &&
-      friendly.some((f) => f.id === id)
+      friendly.some((f) => f.id === id && hasFleetLabel(state, f))
         ? id
         : null;
   },
   onFleetLabel: (id, track) => {
     if (draft || draggedShip || draggedReserve) return;
     const fleet = friendly.find((item) => item.id === id);
-    if (!fleet) return;
+    if (!fleet || !hasFleetLabel(state, fleet)) return;
     selectFleetFromField(fleet);
     if (track) focusFleet(fleet);
   },
@@ -669,7 +672,7 @@ function stopFollowing() {
 function followPosition(fleet, ship = null) {
   if (
     !state.fleets.includes(fleet) ||
-    !fleet.ships.some((s) => s.alive) ||
+    !canFollowFleet(state, fleet) ||
     (ship && (!ship.alive || !fleet.ships.includes(ship)))
   )
     return null;
@@ -703,6 +706,7 @@ function followPosition(fleet, ship = null) {
   return ship ? ship.position : fleet.anchor;
 }
 function focusFleet(fleet) {
+  if (!state.fleets.includes(fleet) || !canFollowFleet(state, fleet)) return;
   followedFleet = fleet;
   followedShip = null;
   followJumpKey = null;
@@ -764,8 +768,6 @@ function clearFleetSelection() {
   stopFollowing();
   selected = null;
   chosenShip = null;
-  fleetPanelOpen = false;
-  document.body.classList.remove("fleet-open");
   tacticalGuides.invalidate();
   setError("");
   syncUI();
@@ -820,14 +822,15 @@ window.addEventListener("keydown", (event) => {
     const number = Number(event.code.slice(-1)) || 10;
     fleet = friendly.find((item) => item.displayName === String(number));
   } else if (event.code === "KeyQ" || event.code === "KeyE") {
-    const index = friendly.indexOf(selected);
-    if (friendly.length)
+    const ordered = [...friendly].sort((a, b) => (fleetDisplayNumber(a) ?? Infinity) - (fleetDisplayNumber(b) ?? Infinity));
+    const index = ordered.indexOf(selected);
+    if (ordered.length)
       fleet =
-        friendly[
+        ordered[
           ((index < 0 ? (event.code === "KeyQ" ? 0 : -1) : index) +
             (event.code === "KeyQ" ? -1 : 1) +
-            friendly.length) %
-            friendly.length
+            ordered.length) %
+          ordered.length
         ];
   }
   if (!fleet) return;
@@ -1495,17 +1498,7 @@ function transfer(id, other) {
   syncUI();
   updatePreview();
 }
-const plannedCount = (f) =>
-  new Set(
-    [...f.ships, ...(f.stagedShips ?? [])]
-      .filter((s) => s.alive)
-      .map((s) => s.id)
-      .concat(
-        state.reserves
-          .filter((r) => r.status === "ASSIGNED" && r.fleetId === f.id)
-          .map((r) => r.id),
-      ),
-  ).size;
+const plannedCount = (f) => fleetPlannedCount(state, f);
 for (const button of document.querySelectorAll("[data-spacing]"))
   button.addEventListener("click", () => {
     if (
@@ -1809,23 +1802,6 @@ $("start").addEventListener("click", async () => {
   )
     return;
   closeMenu();
-  for (const fleet of [...friendly])
-    if (
-      fleet.emptyDraft &&
-      !fleet.ships.length &&
-      !(fleet.stagedShips ?? []).length &&
-      !state.reserves.some(
-        (r) => r.status === "ASSIGNED" && r.fleetId === fleet.id,
-      )
-    ) {
-      removeEmptyFleet(fleet);
-      if (selected === fleet) {
-        selected = null;
-        chosenShip = null;
-        fleetPanelOpen = false;
-        document.body.classList.remove("fleet-open");
-      }
-    }
   state.aiPlanningLock = true;
   syncUI();
   try {
@@ -1877,6 +1853,10 @@ $("start").addEventListener("click", async () => {
       session.deploymentResult = result;
       finalizeEnemyAI(state, result);
     }
+    for (const id of result.deployedShipIds ?? []) {
+      const view = views.get(id);
+      if (view) view.visible = true;
+    }
     friendly.splice(
       0,
       friendly.length,
@@ -1896,7 +1876,15 @@ $("start").addEventListener("click", async () => {
           $("ship-details").hidden = true;
         }
         if (followedShip === ship) stopFollowing();
+      }, (fleet) => {
+        if (followedFleet === fleet) stopFollowing();
+        if (selected === fleet) {
+          selected = null;
+          chosenShip = null;
+        }
+        tacticalGuides.invalidate();
       });
+    friendly.splice(0, friendly.length, ...state.fleets.filter((f) => f.team === "ALLY"));
     if (state.phase === "RUNNING" || state.result) {
       state.enemyAiMemory.lastCommittedTurnId = turn;
       state.aiPlanningSession.phase = "COMMITTED";
@@ -2257,6 +2245,8 @@ renderer.setAnimationLoop((ms) => {
     lastPhase = state.phase;
     syncUI();
   }
+  if (followedFleet && (!state.fleets.includes(followedFleet) || !canFollowFleet(state, followedFleet))) stopFollowing();
+  if (hoveredFleetId && !state.fleets.some((fleet) => fleet.id === hoveredFleetId && hasFleetLabel(state, fleet))) hoveredFleetId = null;
   updatePanel(ms);
   if (ms - (state.lastStatusRefresh ?? 0) >= 100) {
     state.lastStatusRefresh = ms;

@@ -1,9 +1,14 @@
-import { isFieldParticipant, isFleetJumpLocked, MIN_NEW_FLEET_SIZE, bumpPlanningRevision } from "./roster.js";
+import { isFieldParticipant, isFleetJumpLocked, fleetLifecycle, MIN_NEW_FLEET_SIZE, bumpPlanningRevision, invalidateFleetAssignment } from "./roster.js";
 import {
   sphereInsideBounds,
   spheresOverlap,
   spheresSeparated,
 } from "./placement.js";
+export function fleetHomePosition(state, team, vec) {
+  const home = state.zones?.find((z) => z.type === "HOME" && z.affinity === team);
+  return home ? home.min.clone().add(home.max).multiplyScalar(0.5) : vec(0, 0, team === "ALLY" ? 96 : -96);
+}
+
 export function createEconomy({
   ECONOMY_CONFIG,
   BATTLEFIELD,
@@ -15,7 +20,10 @@ export function createEconomy({
   sizeForSpacing,
   slots,
   invalidateRoster,
-  nextFleetDisplayName,
+  worldToNearestGrid,
+  gridToWorld,
+  insideBattlefield,
+  setPatrolRoute,
   nextShipDisplayName,
   getShipSpec,
 }) {
@@ -107,6 +115,8 @@ export function createEconomy({
         (r.status === "OWNED" || r.status === "ASSIGNED"),
     );
     if (!reserve) return { ok: false, reason: "예비 함선을 찾을 수 없습니다." };
+    if (state.fleets.some((f) => [...f.ships, ...(f.stagedShips ?? [])].some((ship) => ship.id === shipId && ship.alive)))
+      return { ok: false, reason: "편성된 함선은 함대 간 이전으로 변경하세요." };
     const source = state.fleets.find((f) => f.id === reserve.fleetId);
     if (isFleetJumpLocked(source))
       return {
@@ -126,10 +136,13 @@ export function createEconomy({
       !state.fleets.some((f) => f.id === fleetId && f.team === team)
     )
       return { ok: false, reason: "같은 진영의 함대를 선택하세요." };
+    if (destination && fleetLifecycle(state, destination) === "DESTROYED")
+      return { ok: false, reason: "전멸한 함대에는 배정할 수 없습니다." };
     reserve.fleetId = fleetId;
     reserve.status = fleetId === null ? "OWNED" : "ASSIGNED";
+    if (reserve.existingShip) reserve.existingShip.fleetId = fleetId;
     reserve.reason = "";
-    bumpPlanningRevision(state);
+    invalidateFleetAssignment(state, source, destination);
     state.stalledDeployments = 0;
     return { ok: true };
   }
@@ -196,12 +209,7 @@ export function createEconomy({
       sphereTemplateCount: null,
     };
     const offsets = slots(ghost),
-      home = state.zones.find(
-        (z) => z.type === "HOME" && z.affinity === target.team,
-      ),
-      center = home
-        ? home.min.clone().add(home.max).multiplyScalar(0.5)
-        : vec(0, 0, target.team === "ALLY" ? 96 : -96),
+      center = fleetHomePosition(state, target.team, vec),
       occupied = state.fleets.flatMap((f) =>
         f.ships.filter((s) => isFieldParticipant(s)),
       ),
@@ -248,6 +256,11 @@ export function createEconomy({
               )
             )
               continue;
+            if (target.movement.policy === "PATROL" && target.movement.patrolPoints.length === 2) {
+              const origin = worldToNearestGrid(c), goal = target.movement.patrolPoints[0];
+              if (!insideBattlefield(gridToWorld(origin)) ||
+                  (origin.ix === goal.ix && origin.iy === goal.iy && origin.iz === goal.iz)) continue;
+            }
             const points = offsets.map((p) => p.clone().add(c));
             let valid = true;
             for (let i = 0; i < points.length && valid; i++) {
@@ -291,6 +304,7 @@ export function createEconomy({
       return { ok: false, reason: "준비 단계에서만 투입할 수 있습니다." };
     let deployed = 0,
       waiting = 0;
+    const deployedShipIds = [];
     const failures = [];
     const all = state.reserves
         .filter((r) => r.status === "ASSIGNED")
@@ -324,9 +338,9 @@ export function createEconomy({
       const target = state.fleets.find(
         (f) => f.id === group[0].fleetId && f.team === group[0].team,
       );
-      if (!target || isFleetJumpLocked(target)) {
+      if (!target || isFleetJumpLocked(target) || fleetLifecycle(state, target) === "DESTROYED") {
         const reason = target
-          ? "도약이 확정된 함대는 편성을 변경할 수 없습니다."
+          ? (isFleetJumpLocked(target) ? "도약이 확정된 함대는 편성을 변경할 수 없습니다." : "전멸한 함대에는 투입할 수 없습니다.")
           : "대상 함대를 찾을 수 없습니다.";
         for (const r of group) r.reason = reason;
         failures.push(reason);
@@ -405,6 +419,8 @@ export function createEconomy({
         }
         if (isNew) {
           target.anchor.copy(plan.center);
+          if (target.movement.policy === "PATROL" && target.movement.patrolPoints.length === 2)
+            setPatrolRoute(target, [target.movement.patrolPoints[0], worldToNearestGrid(plan.center)]);
           target.lineOperation = null;
           target.columnPath = null;
           target.columnLayout = null;
@@ -429,7 +445,8 @@ export function createEconomy({
           unit.positionSettled = false;
           unit.deploymentReason = "";
           if (reserve.existingShip)
-            target.stagedShips = target.stagedShips.filter((s) => s !== unit);
+            target.stagedShips = (target.stagedShips ?? []).filter((s) => s !== unit);
+          unit.fleetId = target.id;
           target.ships.push(unit);
           reserve.status = "ACTIVE";
           reserve.fleetId = target.id;
@@ -439,8 +456,10 @@ export function createEconomy({
             existing.status = "ACTIVE";
             existing.fleetId = target.id;
             existing.reason = "";
+            delete existing.existingShip;
           }
           deployed++;
+          deployedShipIds.push(unit.id);
         }
         target.emptyDraft = false;
         invalidateRoster?.(state, target);
@@ -454,7 +473,7 @@ export function createEconomy({
       }
     }
     state.stalledDeployments = 0;
-    return { ok: true, deployed, waiting, failures };
+    return { ok: true, deployed, waiting, failures, deployedShipIds };
   }
   return { purchaseShip, assignReserve, deployReserves };
 }
