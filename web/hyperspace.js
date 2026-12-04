@@ -128,8 +128,8 @@ export function createHyperspace({
   invalidateRoster,
 }) {
   function declareHyperspace(state, f, target, policy) {
-    if (f.team === "ALLY" && (state.aiPlanningLock || (state.aiPlanningSession?.turn === (state.turnId ?? 0) + 1 && state.aiPlanningSession.phase === "REVEALED")))
-      throw Error("도약 공개 이후에는 새 도약을 선언할 수 없습니다.");
+    if (f.team === "ALLY" && state.aiPlanningLock)
+      throw Error("적 지휘 계획 중입니다.");
     if (
       state.phase !== "PREPARATION" ||
       f.emptyDraft ||

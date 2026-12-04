@@ -56,12 +56,92 @@ const revealed = await game.prepareEnemyAI(aiState, { revealOnly: true, requestP
 assert.equal(revealed.phase, "REVEALED");
 assert.equal(await game.prepareEnemyAI(aiState, { revealOnly: true, requestPlan }), revealed);
 const otherAlly = aiState.fleets.find(f => f.team === "ALLY" && f !== ally);
-assert.throws(() => game.declareHyperspace(aiState, otherAlly, jumpTarget, otherAlly.tactics.policy));
+game.declareHyperspace(aiState, otherAlly, jumpTarget, otherAlly.tactics.policy);
+assert.equal(otherAlly.jump.publicLocked, undefined);
+assert(game.cancelHyperspace(aiState, otherAlly));
+game.declareHyperspace(aiState, otherAlly, jumpTarget, otherAlly.tactics.policy);
 const committed = await game.prepareEnemyAI(aiState, {requestPlan});
 assert.equal(aiState.aiPlanningSession.phase, "COMMITTING");
 assert.equal(ally.jump.publicLocked, true);
+assert.equal(otherAlly.jump.publicLocked, true);
 assert(!committed.awaitResponse);
 console.log("PASS enemy-first reveal, ally cancellation and single start commit");
+
+// One shared PRE survives a simultaneous start request; only changed public input causes POST.
+for (const enemyJump of [false, true]) for (const allyJump of [false, true]) {
+  const scenario = game.initialState(42);
+  const own = scenario.fleets.find(f => f.team === "ALLY");
+  const foe = scenario.fleets.find(f => f.team === "ENEMY");
+  const prePlan = {commands:{}, integratedPlan:{orders:{}, investments:[]}, jumps:enemyJump ? [{fleetId:foe.id,target:{x:0,y:0,z:0},policy:"COLUMN"}] : []};
+  const postPlan = {commands:{}, integratedPlan:{orders:{}, investments:[]}, jumps:[]};
+  let release, calls=0, postInput=null;
+  const worker = (input, memory, options) => {
+    calls++;
+    if (input.stamp.pass === "PRE") {
+      assert.equal((input.b0.publicJumpNotices ?? []).filter(n => n.team === "ALLY").length, 0);
+      return new Promise(resolve => { release=resolve; });
+    }
+    postInput={input,options};
+    return Promise.resolve(postPlan);
+  };
+  const automatic=game.prepareEnemyPreplan(scenario,{requestPlan:worker});
+  const requested=game.prepareEnemyPreplan(scenario,{requestPlan:worker});
+  assert.equal(automatic,requested);
+  assert.equal(calls,1);
+  release(prePlan);
+  const pre=await requested;
+  assert.equal(pre.phase,"REVEALED");
+  if(enemyJump) assert.equal(foe.jump.publicLocked,true);
+  if(allyJump){
+    game.declareHyperspace(scenario,own,jumpTarget,own.tactics.policy);
+    assert(game.cancelHyperspace(scenario,own));
+    game.declareHyperspace(scenario,own,jumpTarget,own.tactics.policy);
+    assert.notEqual(own.jump.publicLocked,true);
+  }
+  const decision=await game.prepareEnemyAI(scenario,{requestPlan:worker,reusePlan:pre.prePlan});
+  assert(decision);
+  assert.equal(calls,enemyJump || allyJump ? 2 : 1);
+  if(postInput){
+    assert.equal(postInput.options.allowJump,false);
+    assert.equal(postInput.input.b0.publicJumpNotices.some(n=>n.team==="ALLY"),allyJump);
+  }
+  if(allyJump) assert.equal(own.jump.publicLocked,true);
+  const deployment=game.deployReserves(scenario,()=>({commit(){},rollback(){}}));
+  game.finalizeEnemyAI(scenario,deployment);
+  game.start(scenario);
+  assert.equal(scenario.phase,"RUNNING");
+}
+const changedPublic=game.initialState(42);
+let publicRequests=0;
+const publicWorker=async()=>{publicRequests++;return {commands:{},integratedPlan:{orders:{},investments:[]},jumps:[]};};
+const priorPlan=await game.prepareEnemyPreplan(changedPublic,{requestPlan:publicWorker});
+changedPublic.scores.ALLY++;
+await game.prepareEnemyAI(changedPublic,{requestPlan:publicWorker,reusePlan:priorPlan.prePlan});
+assert.equal(publicRequests,2);
+console.log("PASS shared PRE, four jump combinations, public changes and single start");
+
+const privateEdit=game.initialState(42);
+let privateRequests=0;
+const privateWorker=async()=>{privateRequests++;return {commands:{},integratedPlan:{orders:{},investments:[]},jumps:[]};};
+const privatePre=await game.prepareEnemyPreplan(privateEdit,{requestPlan:privateWorker});
+const privateFleet=privateEdit.fleets.find(f=>f.team==="ALLY");
+cmd.executePlayerCommand(privateEdit,privateFleet,privateFleet.id,{type:"TACTIC",policy:"LINE"},game);
+await game.prepareEnemyAI(privateEdit,{requestPlan:privateWorker,reusePlan:privatePre.prePlan});
+assert.equal(privateRequests,1);
+const pendingEdit=game.initialState(42), waiting=[];
+let pendingRequests=0;
+const delayedWorker=()=>{pendingRequests++;return new Promise(resolve=>waiting.push(resolve));};
+const autoPending=game.prepareEnemyPreplan(pendingEdit,{requestPlan:delayedWorker});
+const startPending=game.prepareEnemyPreplan(pendingEdit,{requestPlan:delayedWorker});
+assert.equal(autoPending,startPending);
+pendingEdit.scores.ALLY++;
+waiting.shift()({commands:{},integratedPlan:{orders:{},investments:[]},jumps:[]});
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(pendingRequests,2);
+waiting.shift()({commands:{},integratedPlan:{orders:{},investments:[]},jumps:[]});
+assert.equal((await startPending).phase,"REVEALED");
+console.log("PASS private edits preserve valid PRE; stale in-flight PRE retries once");
+
 
 const invested = game.initialState(42);
 invested.scores.ENEMY = 10000;

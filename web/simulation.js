@@ -989,6 +989,25 @@ function planningAuthorityRevision(state) {
   if(signature!==state.aiAuthoritySignature){state.aiAuthoritySignature=signature;state.aiObservationRevision=(state.aiObservationRevision??0)+1;}
   return state.aiObservationRevision;
 }
+// A preparation owns one shared in-flight PRE request, including stale retries.
+const enemyPreRequests = new WeakMap();
+export function prepareEnemyPreplan(state, { requestPlan } = {}) {
+  if (!isNewCombatTurn(state)) return Promise.resolve(null);
+  const turn = state.turnId + 1, preparationId = state.preparationId;
+  if (state.aiPlanningSession?.turn === turn) return Promise.resolve(state.aiPlanningSession);
+  const existing = enemyPreRequests.get(state);
+  if (existing && existing.turn === turn && existing.preparationId === preparationId) return existing.promise;
+  const entry = { turn, preparationId, promise: null };
+  entry.promise = (async () => {
+    while (isNewCombatTurn(state) && state.turnId + 1 === turn && state.preparationId === preparationId) {
+      const result = await prepareEnemyAI(state, { revealOnly: true, requestPlan });
+      if (result) return result;
+    }
+    return null;
+  })().finally(() => { if (enemyPreRequests.get(state) === entry) enemyPreRequests.delete(state); });
+  enemyPreRequests.set(state, entry);
+  return entry.promise;
+}
 export async function prepareEnemyAI(state, { revealOnly = false, requestPlan, reusePlan = null } = {}) {
   if (!isNewCombatTurn(state)) return null;
   const turn = state.turnId + 1,
@@ -1003,6 +1022,13 @@ export async function prepareEnemyAI(state, { revealOnly = false, requestPlan, r
   if (!revealOnly && state.aiPlanningSession?.turn !== turn) return null;
   if (!revealOnly) {
     const ally = state.fleets.filter(f => f.team === "ALLY" && f.jump?.phase === "DECLARED" && f.jump.turnId === turn);
+    const session = state.aiPlanningSession;
+    const enemyDeclared = state.fleets.some(f => f.team === "ENEMY" && f.jump?.phase === "DECLARED" && f.jump.turnId === turn);
+    planningAuthorityRevision(state);
+    if (reusePlan && (reusePlan !== session?.prePlan || ally.length || enemyDeclared ||
+        session.preAuthoritySignature !== state.aiAuthoritySignature ||
+        session.preBalanceRevision !== balanceRevision || session.preProfileRevision !== state.enemyAiProfileRevision ||
+        session.preMapRevision !== (state.zones?.mapSeed ?? null))) reusePlan = null;
     for (const f of ally) f.jump.publicLocked = true;
     state.publicJumpNotices = [...(state.publicJumpNotices ?? []).filter(n => n.team !== "ALLY"), ...ally.map(f => ({fleetId:f.id, team:f.team, destination:pointForAI(f.jump.destination), policy:f.jump.policy, turn}))];
   }
@@ -1141,7 +1167,10 @@ export async function prepareEnemyAI(state, { revealOnly = false, requestPlan, r
       fleetId: f.id, team: f.team, destination: pointForAI(f.jump.destination),
       policy: f.jump.policy, turn,
     }));
-    state.aiPlanningSession = { turn, phase: "REVEALED", jump: plan.jump, prePlan: plan };
+    planningAuthorityRevision(state);
+    state.aiPlanningSession = { turn, phase: "REVEALED", jump: plan.jump, prePlan: plan,
+      preAuthoritySignature: state.aiAuthoritySignature, preBalanceRevision: balanceRevision,
+      preProfileRevision: state.enemyAiProfileRevision, preMapRevision: state.zones?.mapSeed ?? null };
     if (revealOnly) return state.aiPlanningSession;
   }
   for (const notice of (state.publicJumpNotices ?? []).filter(n => n.team === "ALLY")) {

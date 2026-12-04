@@ -51,6 +51,7 @@ import {
   assignReserve,
   deployReserves,
   prepareEnemyAI,
+  prepareEnemyPreplan,
   finalizeEnemyAI,
   checkRecovery,
   initialState,
@@ -1788,6 +1789,12 @@ function requestEnemyPlan(input, memory, options) {
     }
   });
 }
+function beginEnemyPreplan() {
+  if (initialization.phase !== "READY" || state.phase !== "PREPARATION" || state.result) return;
+  prepareEnemyPreplan(state, { requestPlan: requestEnemyPlan })
+    .then((session) => { if (session) syncUI(); })
+    .catch((error) => { console.error("적 도약 사전 계획 오류", error); setError("적 지휘 준비 실패: " + error.message); });
+}
 window.addEventListener("pagehide", () => {
   aiWorker?.terminate();
   aiWorker = null;
@@ -1806,40 +1813,9 @@ $("start").addEventListener("click", async () => {
   syncUI();
   try {
     const turn = state.turnId + 1;
-    if (state.aiPlanningSession?.turn !== turn) {
-      const pre = await prepareEnemyAI(state, {
-        revealOnly: true,
-        requestPlan: requestEnemyPlan,
-      });
-      if (!pre || state.phase !== "PREPARATION") return;
-      const declarations = state.fleets.filter(
-        (f) => f.jump?.phase === "DECLARED" && f.jump.turnId === turn,
-      );
-      if (declarations.length) {
-        for (const f of declarations) f.jump.publicLocked = true;
-        state.publicJumpNotices = declarations.map((f) => ({
-          fleetId: f.id,
-          team: f.team,
-          destination: {
-            x: f.jump.destination.x,
-            y: f.jump.destination.y,
-            z: f.jump.destination.z,
-          },
-          policy: f.jump.policy,
-          turn,
-        }));
-        setError(
-          "도약 목적지가 공개되었습니다. 대응 명령을 확인한 후 전투를 시작하세요.",
-        );
-        return;
-      }
-      await prepareEnemyAI(state, {
-        requestPlan: requestEnemyPlan,
-        reusePlan: pre.prePlan,
-      });
-    } else {
-      await prepareEnemyAI(state, { requestPlan: requestEnemyPlan });
-    }
+    const pre = await prepareEnemyPreplan(state, { requestPlan: requestEnemyPlan });
+    if (!pre || state.phase !== "PREPARATION") return;
+    await prepareEnemyAI(state, { requestPlan: requestEnemyPlan, reusePlan: pre.prePlan });
     if (
       state.phase !== "PREPARATION" ||
       state.enemyAiMemory?.lastPreparedTurnId !== turn
@@ -1950,6 +1926,7 @@ try {
   if (!neutralConfirmed)
     setError("검증된 리깅 모델과 일치하지 않아 사격을 보류합니다.");
   initialization.phase = state.assetsAvailable ? "READY" : "ERROR";
+  if (initialization.phase === "READY") beginEnemyPreplan();
   if (!state.assetsAvailable && !initialization.error)
     initialization.error = neutralConfirmed
       ? "함선 또는 밸런스 데이터 오류"
@@ -2243,6 +2220,7 @@ renderer.setAnimationLoop((ms) => {
   } else acc = 0;
   if (lastPhase !== state.phase) {
     lastPhase = state.phase;
+    if (state.phase === "PREPARATION") beginEnemyPreplan();
     syncUI();
   }
   if (followedFleet && (!state.fleets.includes(followedFleet) || !canFollowFleet(state, followedFleet))) stopFollowing();
