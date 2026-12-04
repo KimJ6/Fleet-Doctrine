@@ -60,9 +60,6 @@ export class AudioDirector {
     };
     this.spatialScratch = { gain: 1, pan: 0 };
     this.lastSpatial = -Infinity;
-    this.alarmRemaining = 0;
-    this.alarmNextAt = Infinity;
-    this.alarmToken = 0;
     updateProfiles(16);
     this.stats = {
       peakQueue: 0,
@@ -319,8 +316,9 @@ export class AudioDirector {
     )
       return;
     if (role === "fleet_alert") {
-      if (this.alarmRemaining) return;
-      for (const v of this.voices) if (v.role === role) return;
+      for (const v of this.voices) if (v.role === role && !v.cancelled) return;
+      for (let i = 0; i < this.count; i++)
+        if (this.queue[i].role === role) return;
     }
     this.stats.requested++;
     priority = priorityFor(role, priority);
@@ -437,6 +435,8 @@ export class AudioDirector {
       c.state !== "running"
     )
       return null;
+    if (role === "fleet_alert")
+      for (const v of this.voices) if (v.role === role && !v.cancelled) return null;
     const profile = spatial ? profileForRole(role) : null;
     const spatialResult = spatialAt(
       profile,
@@ -461,10 +461,6 @@ export class AudioDirector {
     const source = c.createBufferSource(),
       gain = c.createGain(),
       panner = c.createStereoPanner();
-    if (role === "fleet_alert" && !this.alarmRemaining) {
-      this.alarmToken++;
-      this.alarmRemaining = 3;
-    }
     source.buffer = buffer;
     source.loop = loop;
     source.playbackRate.value = pitch;
@@ -495,7 +491,6 @@ export class AudioDirector {
       members,
       startedAt: c.currentTime,
       protectedUntil: c.currentTime + protectUntil(role, config, offset),
-      alarmToken: this.alarmToken,
       inaudibleSince: null,
       fadingOut: false,
       fadeInUntil: loop ? c.currentTime + SPATIAL.fadeIn : 0,
@@ -508,14 +503,6 @@ export class AudioDirector {
       source.disconnect();
       gain.disconnect();
       panner.disconnect();
-      if (
-        role === "fleet_alert" &&
-        voice.alarmToken === this.alarmToken &&
-        this.alarmRemaining > 0
-      ) {
-        this.alarmRemaining--;
-        if (this.alarmRemaining) this.alarmNextAt = c.currentTime + 0.15;
-      }
     };
     source.start(
       0,
@@ -711,14 +698,9 @@ export class AudioDirector {
       v.panner.pan.setTargetAtTime(s.pan, now, SPATIAL.panTau);
     }
   }
-  cancelAlarm() {
-    this.alarmToken++;
-    this.alarmRemaining = 0;
-    this.alarmNextAt = Infinity;
-  }
   stopAll() {
-    this.cancelAlarm();
     for (const v of this.voices) {
+      v.cancelled = true;
       try {
         v.source.stop();
       } catch {}
@@ -738,7 +720,6 @@ export class AudioDirector {
     this.paused = value;
     this.count = 0;
     if (value) {
-      this.cancelAlarm();
       if (preserveTails) {
         for (const key of [...this.loops.keys()]) this.stop(key);
       } else this.stopAll();
@@ -897,10 +878,6 @@ export class AudioDirector {
     if (this.paused || this.muted) {
       this.count = 0;
       return;
-    }
-    if (this.alarmRemaining && this.context.currentTime >= this.alarmNextAt) {
-      this.alarmNextAt = Infinity;
-      if (!this.play("fleet_alert", 0, 0, 0, false)) this.cancelAlarm();
     }
     this.flushQueue();
     if (state.time - this.lastSample >= 1 / 15) {

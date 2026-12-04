@@ -99,7 +99,7 @@ test("loop is kept through hysteresis then faded and cannot duplicate", () => {
   v.source.onended();
   assert.equal(a.loops.has("engine"), false);
 });
-test("alarm plays file three times and cancellation stops remaining repeats", () => {
+test("alarm plays one sequence, suppresses duplicates and does not repeat", () => {
   const { a, ctx, made } = setup();
   const cam = { position: { x: 0, y: 0, z: 0 } };
   const state = {
@@ -108,33 +108,34 @@ test("alarm plays file three times and cancellation stops remaining repeats", ()
     time: 1,
     rayEffects: [],
   };
-  a.play("fleet_alert", 0, 0, 0, false);
-  assert.equal(a.alarmRemaining, 3);
-  for (let i = 1; i <= 2; i++) {
-    made[i - 1].onended();
-    ctx.currentTime += 0.151;
-    state.time += 0.01;
-    a.update(cam, state, null, false);
-    assert.equal(made.length, i + 1);
-  }
-  made[2].onended();
-  assert.equal(a.alarmRemaining, 0);
-  a.play("fleet_alert", 0, 0, 0, false);
-  made[3].onended();
-  a.setMuted(true);
-  ctx.currentTime += 1;
-  a.setMuted(false);
+  a.enqueue("fleet_alert", null, 100);
+  a.enqueue("fleet_alert", null, 100);
+  assert.equal(a.count, 1);
   a.update(cam, state, null, false);
-  assert.equal(made.length, 4);
+  assert.equal(made.length, 1);
+  a.enqueue("fleet_alert", null, 100);
+  assert.equal(a.count, 0);
+  made[0].onended();
+  ctx.currentTime += 1;
+  a.update(cam, state, null, false);
+  assert.equal(made.length, 1);
+  a.enqueue("fleet_alert", null, 100);
+  a.update(cam, state, null, false);
+  assert.equal(made.length, 2);
 });
-test("old alarm completion cannot advance a new sequence", () => {
+test("muted or reset alarm completion cannot disturb a new sequence", () => {
   const { a, made } = setup();
   a.play("fleet_alert", 0, 0, 0, false);
   const old = made[0];
-  a.stopAll();
+  a.setMuted(true);
+  assert.equal(old.stopped, true);
+  a.setMuted(false);
   a.play("fleet_alert", 0, 0, 0, false);
   old.onended();
-  assert.equal(a.alarmRemaining, 3);
+  assert.equal(made.length, 2);
+  assert.equal(a.voices.size, 1);
+  a.setPaused(true);
+  assert.equal(made[1].stopped, true);
 });
 
 test("inspection options independently control distance, zoom, range and pan", () => {

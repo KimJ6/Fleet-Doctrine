@@ -4,7 +4,7 @@ import * as T from "three";
 import * as simulation from "./simulation.js";
 import * as balanceModule from "./balance.js";
 import * as score from "./scoring.js";
-import { createFormation, requiredFormationSpacing } from "./formation.js";
+import { createFormation, requiredFormationSpacing, previewFormationOffsets } from "./formation.js";
 import { jumpVisualState } from "./hyperspace.js";
 import { createStatusUI } from "./status-ui.js";
 import { spawnSync } from "node:child_process";
@@ -69,6 +69,36 @@ if (process.env.FLEET_SPACING_ONLY === "1") {
         );
     console.log("PASS variable spacing", policy);
   }
+  for (const [count, expected] of [[7,[2,3,2]],[10,[3,4,3]],[14,[3,4,4,3]],[21,[3,5,5,5,3]],[9,[3,3,3]],[8,[2,3,3]]]) {
+    const ships=Array.from({length:count},(_,i)=>({id:`line-${String(i).padStart(2,"0")}`,alive:true,position:vec(),collisionRadius:1.1}));
+    const fleet={ships,tactics:{policy:"LINE",revision:0},spacingLevels:{x:"normal",y:"normal",z:"normal"},encounter:{active:false},rotation:new T.Quaternion(),anchor:vec(),size:vec(),rosterRevision:1,formationRevision:1};
+    const base=formation.rawSlotsInOrder(fleet), actual=formation.rawSlots(fleet);
+    const rows=points=>{const groups=new Map();for(const p of points){if(!groups.has(p.y))groups.set(p.y,[]);groups.get(p.y).push(p);}return [...groups.entries()].sort((a,b)=>a[0]-b[0]).map(([,row])=>row);};
+    assert.deepEqual(rows(base).map(row=>row.length),expected);
+    assert.deepEqual(rows(actual).map(row=>row.length),expected);
+    for(const row of rows(actual))assert(Math.abs(Math.min(...row.map(p=>p.x))+Math.max(...row.map(p=>p.x)))<1e-9);
+    const extent=new T.Box3().setFromPoints(actual).getSize(vec());
+    assert(extent.distanceTo(formation.sizeForSpacing(count,fleet.spacingLevels,"LINE"))<1e-9);
+    const preview=previewFormationOffsets(ships.map(s=>({id:s.id,radius:s.collisionRadius})),fleet.rotation,fleet.spacingLevels,{min:vec(-1000,-1000,-1000),max:vec(1000,1000,1000)},4,"LINE");
+    assert.deepEqual(rows(preview).map(row=>row.length),expected);
+    const assignment=fleet.formationAssignment, template=fleet.planarTemplate;
+    ships[0].alive=false;fleet.rosterRevision++;
+    formation.rawSlots(fleet);
+    assert.equal(fleet.formationAssignment,assignment);
+    assert.equal(fleet.planarTemplate,template);
+  }
+  console.log("PASS symmetric LINE rows, preview and stable casualty slots");
+  const mixedShips=Array.from({length:14},(_,i)=>({id:`mixed-${String(i).padStart(2,"0")}`,alive:true,position:vec(i*3,(i%3)*2,0),collisionRadius:i%2?1.2:3.2}));
+  const mixed={ships:mixedShips,tactics:{policy:"LINE",revision:0},spacingLevels:{x:"tight",y:"tight",z:"tight"},encounter:{active:false},rotation:new T.Quaternion(),anchor:vec(),size:vec(),rosterRevision:1,formationRevision:1};
+  const mixedPoints=formation.rawSlots(mixed), grouped=new Map();
+  for(let i=0;i<mixedPoints.length;i++){
+    const p=mixedPoints[i];if(!grouped.has(p.y))grouped.set(p.y,[]);grouped.get(p.y).push(p);
+    for(let j=0;j<i;j++)assert(p.distanceTo(mixedPoints[j])+1e-9>=requiredFormationSpacing(4,mixedShips[i].collisionRadius,mixedShips[j].collisionRadius));
+  }
+  assert.deepEqual([...grouped.entries()].sort((a,b)=>a[0]-b[0]).map(([,row])=>row.length),[3,4,4,3]);
+  for(const row of grouped.values())assert(Math.abs(Math.min(...row.map(p=>p.x))+Math.max(...row.map(p=>p.x)))<1e-9);
+  assert(mixed.size.distanceTo(new T.Box3().setFromPoints(mixedPoints).getSize(vec()))<1e-9);
+  console.log("PASS mixed LINE spacing, row centering and actual extent");
   process.exit(0);
 }
 let count = 0;

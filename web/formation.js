@@ -388,22 +388,38 @@ export function createFormation({
       f.spacingLevels.y,
       f.spacingLevels.z,
     ].join("|");
-    if (f.planarTemplateKey === key)
+    if (f.planarTemplateKey === key && f.planarTemplateRows)
       return f.planarTemplate.map((point) => point.clone());
     const columns = Math.ceil(Math.sqrt(n)),
       rows = Math.ceil(n / columns),
       horizontal = SPACING_LEVELS[f.spacingLevels[longitudinal ? "z" : "x"]],
       vertical = SPACING_LEVELS[f.spacingLevels.y],
-      points = [];
-    for (let i = 0; i < n; i++) {
-      const a = ((i % columns) - (columns - 1) / 2) * horizontal,
-        b = (Math.floor(i / columns) - (rows - 1) / 2) * vertical;
-      points.push(longitudinal ? vec(0, b, a) : vec(a, b, 0));
+      points = [], counts = Array(rows).fill(columns), rowLayout = [];
+    let empty = columns * rows - n;
+    // Remove paired outer slots first, keeping every row nonempty. An odd
+    // remainder uses the lower-indexed row for a deterministic one-slot bias.
+    for (let outer = 0; outer < Math.ceil(rows / 2) && empty; outer++) {
+      const opposite = rows - 1 - outer;
+      while (empty && counts[outer] > 1 && counts[opposite] > 1) {
+        if (outer === opposite) { counts[outer]--; empty--; }
+        else if (empty >= 2) { counts[outer]--; counts[opposite]--; empty -= 2; }
+        else { counts[outer]--; empty--; }
+      }
+    }
+    for (let row = 0; row < rows; row++) {
+      const count = counts[row], start = points.length,
+        b = (row - (rows - 1) / 2) * vertical;
+      rowLayout.push({ start, count });
+      for (let column = 0; column < count; column++) {
+        const a = (column - (count - 1) / 2) * horizontal;
+        points.push(longitudinal ? vec(0, b, a) : vec(a, b, 0));
+      }
     }
     const center = new THREE.Box3().setFromPoints(points).getCenter(vec());
     for (const point of points) point.sub(center);
     f.planarTemplateKey = key;
     f.planarTemplate = points;
+    f.planarTemplateRows = rowLayout;
     return points.map((point) => point.clone());
   }
   // Formation geometry is available before contact. Existing positions are never teleported.
@@ -536,18 +552,13 @@ export function createFormation({
         alive = f.ships.filter((ship) => ship.alive && byId.has(ship.id)),
         base = effectiveSpacing(levels.x, policy);
       if (policy === "LINE") {
-        const columns = Math.ceil(Math.sqrt(points.length)),
-          rows = columns ? Math.ceil(points.length / columns) : 0,
-          xr = Array(columns).fill(0),
-          yr = Array(rows).fill(0);
+        const rows = f.planarTemplateRows,
+          radii = Array(local.length).fill(1.1),
+          rowRadii = Array(rows.length).fill(0);
         for (const s of alive) {
           const i = byId.get(s.id),
             r = s.collisionRadius ?? 1.1;
-          xr[i % columns] = Math.max(xr[i % columns], r);
-          yr[Math.floor(i / columns)] = Math.max(
-            yr[Math.floor(i / columns)],
-            r,
-          );
+          radii[i] = r;
         }
         const coords = (a, g) => {
             const v = [0];
@@ -556,10 +567,19 @@ export function createFormation({
             const center = (v[0] + v.at(-1)) / 2;
             return v.map((x) => x - center);
           },
-          x = coords(xr, SPACING_LEVELS[levels.x]),
-          y = coords(yr, SPACING_LEVELS[levels.y]);
-        for (let i = 0; i < local.length; i++)
-          local[i].set(x[i % columns], y[Math.floor(i / columns)], 0);
+          y = (() => {
+            for (let row = 0; row < rows.length; row++) {
+              const { start, count } = rows[row];
+              rowRadii[row] = Math.max(...radii.slice(start, start + count));
+            }
+            return coords(rowRadii, SPACING_LEVELS[levels.y]);
+          })();
+        for (let row = 0; row < rows.length; row++) {
+          const { start, count } = rows[row],
+            x = coords(radii.slice(start, start + count), SPACING_LEVELS[levels.x]);
+          for (let column = 0; column < count; column++)
+            local[start + column].set(x[column], y[row], 0);
+        }
       } else if (policy === "BREAKTHROUGH") {
         const layers = [];
         for (const s of alive) {

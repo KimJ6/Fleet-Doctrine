@@ -12,7 +12,8 @@ manifest={}
 for role,info in dev.items():
  if role in ('engine_core','engine_thrust','engine_boost'):continue
  data=old.get(role,{'ui':False,'bus':'combat','mode':'oneshot','priority':50})
- source=DEV/dev[role]['file']; shutil.copyfile(source,OUT/(role+'.wav'))
+ source=(ROOT/'tools/audio/audition/fleet-alert-sequence-02/fleet_alert.wav') if role=='fleet_alert' else DEV/dev[role]['file']
+ shutil.copyfile(source,OUT/(role+'.wav'))
  manifest[role]={**data,'files':['production/'+role+'.wav'],'gain':dev[role]['proposed_role_gain']}
  if role in ('jump_depart','jump_arrive','explosion_destroyer'):
   manifest[role]['syncImpactSeconds']={'jump_depart':0.49,'jump_arrive':0,'explosion_destroyer':0.1}[role]
