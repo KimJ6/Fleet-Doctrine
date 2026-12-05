@@ -106,6 +106,14 @@ state.fleets[1].ships[0].fieldActive = false;
 const hidden = collectObservation(state, balance, { LC01: profile }, 1);
 assert.deepEqual(hidden, obs);
 assert.deepEqual(planEnemy(hidden, {}), a);
+const own=state.fleets[0];
+own.lineOperation={a:vec(1,2,3),b:vec(4,5,6)};
+own.jump={phase:"DECLARED",turnId:1,destination:vec(10,0,0),policy:"LINE",previousPolicy:"COLUMN",previousDestination:vec(8,0,0),previousIndex:{ix:4,iy:0,iz:0},previousMovement:{policy:"PATROL",patrolPoints:[vec(2,0,0),vec(4,0,0)],activeIndex:1}};
+const visibleOwn=collectObservation(state,balance,{LC01:profile},1,null,p=>p).fleets.find(f=>f.id==="E");
+assert.equal(visibleOwn.jump.policy,"LINE");assert.equal(visibleOwn.jump.previousPolicy,"COLUMN");
+assert.deepEqual(visibleOwn.jump.previousMoveWorld,vec(8,0,0));assert.equal(visibleOwn.jump.previousPatrolWorld.length,2);
+assert.deepEqual(visibleOwn.lineOperation,{a:vec(1,2,3),b:vec(4,5,6)});
+delete own.jump;delete own.lineOperation;
 const budget = { checks: 0 },
   f = forecast(obs, {}, false, budget);
 assert(Number.isFinite(f.utility));

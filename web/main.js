@@ -104,6 +104,8 @@ const state = initialState(
     ? Number(profileSeed) >>> 0
     : undefined,
 );
+// Keep the previous Worker available for comparison and recovery.
+state.enemyAiUseNative = profileOptions.get("enemyAI") !== "legacy";
 $("zone-legend").textContent =
   "외곽색은 소유 진영, 강화 거점 중간색은 고정 귀속 진영을 뜻합니다. 점령 시간: 일반 " +
   SCORE_CONFIG.captureNormal +
@@ -1732,10 +1734,9 @@ function requestEnemyPlan(input, memory, options) {
     stats.requests++;
     try {
       if (!aiWorker) {
-        aiWorker = new Worker(
-          new URL("./enemy-ai-worker.js", import.meta.url),
-          { type: "module" },
-        );
+        aiWorker = state.enemyAiUseNative
+          ? new Worker(new URL("../ai-native/bridge/enemy-ai-worker-v3.mjs", import.meta.url), { type: "module" })
+          : new Worker(new URL("./enemy-ai-worker.js", import.meta.url), { type: "module" });
         aiWorkerGeneration++;
         stats.generations++;
       }
@@ -1899,6 +1900,15 @@ $("start").addEventListener("click", async () => {
         performance.now() - aiCommitStarted;
       if (state.profile)
         console.info("AI committed", state.enemyAiMemory.lastDecision);
+      if (state.profile && state.enemyAiUseNative) {
+        const decision = state.enemyAiMemory.lastDecision;
+        console.info("AI v3 diagnostics " + JSON.stringify({
+          turn, worker: decision.plan?.workerDiagnostics,
+          diagnostics: decision.plan?.diagnostics,
+          commands: decision.plan?.commands, actions: decision.actions,
+          deployment: decision.deployment,
+        }));
+      }
     }
     const failed = state.reserves.filter(
         (r) => r.status === "ASSIGNED" && r.reason,

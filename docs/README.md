@@ -17,6 +17,8 @@
 
 리깅 테스트의 사용법과 생성 분석은 도구 가까이 있는 [rigging-test/README.md](../rigging-test/README.md), [rig-analysis.md](../rigging-test/rig-analysis.md)를 따른다. 프로젝트 실행과 자산 정책은 [프로젝트 README](../README.md)를 따른다.
 
+적 지휘의 현재 기본 경로와 검증 이력은 [적 AI 구현 기록](design/fleet-doctrine-enemy-ai-progress.md)을 따른다. v2.1 관련 설계·진행 항목은 당시 기록이며 현재 기본 모델은 C++ AI v3다.
+
 ## 충돌 해결과 상태 구분
 
 1. 사용자의 최신 명시적 결정과 승인된 변경이 우선한다. 게임 규칙은 최신 통합 기획이 기준이며, 기획 내부의 확정·권장·임시·미결을 유지한다.

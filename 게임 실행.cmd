@@ -11,6 +11,8 @@ node -e "const v=process.versions.node.split('.').map(Number);if(!((v[0]===20&&v
 if errorlevel 1 (echo Node.js 20.19 이상 20.x, 22.13 이상 22.x 또는 24 이상이 필요합니다. & goto failed)
 if not exist "node_modules\vite\bin\vite.js" (echo 의존성이 없습니다. 이 폴더에서 npm ci를 실행하세요. & goto failed)
 if not exist "generated\ship-assets\manifest.json" (echo 생성된 함선 에셋이 없습니다. 이 폴더에서 npm run build:assets를 실행하세요. & goto failed)
+if not exist "ai-native\bridge\fleet-ai-v3.mjs" (echo 정식 적 AI 모듈이 없습니다. README의 AI 빌드 안내를 확인하세요. & goto failed)
+if not exist "ai-native\bridge\fleet-ai-v3.wasm" (echo 정식 적 AI WebAssembly가 없습니다. README의 AI 빌드 안내를 확인하세요. & goto failed)
 node -e "const s=require('net').createServer();s.once('error',()=>process.exit(1));s.listen(8001,'127.0.0.1',()=>s.close());"
 if errorlevel 1 (echo 8001 포트를 사용할 수 없습니다. 기존 서버를 확인하세요. & goto failed)
 echo 개발 서버를 시작합니다. 게임 중 이 창을 열어 두세요.

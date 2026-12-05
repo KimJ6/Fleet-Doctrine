@@ -16,6 +16,7 @@ function gameFiles() {
         "generated/ship-assets",
         "data/balance",
         "assets/sounds/generated",
+        "ai-native/licenses",
       ]) {
         const target = path.join(dist, relative);
         await mkdir(path.dirname(target), { recursive: true });

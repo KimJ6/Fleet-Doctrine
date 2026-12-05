@@ -443,12 +443,11 @@ for (const spec of enabled) {
         result.push(x);
       return [...new Set(result)].sort((a, b) => a - b);
     };
-    const groups = [];
+    const groups = [], poseOrigins = [];
     for (const yaw of weapon.pivot ? values(...weapon.settings.yaw, 45) : [0]) {
       const [lo, hi] = pitchRange({ ...weapon, yaw });
-      for (const pitch of weapon.pivot ? values(lo, hi, 15) : [0])
-        groups.push(
-          weapon.muzzleChains.map((chain) =>
+      for (const pitch of weapon.pivot ? values(lo, hi, 15) : [0]) {
+        const poses = weapon.muzzleChains.map((chain) =>
             muzzlePoseFromData(
               chain,
               weapon,
@@ -456,9 +455,10 @@ for (const spec of enabled) {
               new THREE.Quaternion(),
               yaw,
               pitch,
-            ).direction.toArray(),
-          ),
-        );
+            ));
+        groups.push(poses.map((pose) => pose.direction.toArray()));
+        poseOrigins.push(poses.map((pose) => pose.position.toArray()));
+      }
     }
     return {
       id,
@@ -471,6 +471,7 @@ for (const spec of enabled) {
       neutral,
       aiProfile: {
         groups,
+        poseOrigins,
         origins: neutral.map((n) => n.position),
         fixed: !weapon.pivot,
       },

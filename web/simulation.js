@@ -6,6 +6,7 @@ import {
   emergencyPlanningFallback,
 } from "./enemy-ai.js";
 import { createHyperspace, jumpSchedule } from "./hyperspace.js";
+import { enrichObservationGeometry } from "../ai-native/bridge/asset-geometry.mjs";
 import { createCombatManeuver } from "./combat-maneuver.js";
 import { createTactics } from "./tactics.js";
 import { createMovementCollision } from "./movement-collision.js";
@@ -1073,6 +1074,11 @@ export async function prepareEnemyAI(state, { revealOnly = false, requestPlan, r
       rulesInput,
     );
   collectedObservation.movementBounds = { min: pointForAI(MOVEMENT_BOUNDS.min), max: pointForAI(MOVEMENT_BOUNDS.max) };
+  if (state.enemyAiUseNative) {
+    const enriched = enrichObservationGeometry(collectedObservation, state.aiGeometryMetadata);
+    collectedObservation.profiles = enriched.profiles;
+    collectedObservation.ruleSnapshot.profiles = structuredClone(enriched.profiles);
+  }
   memory.opponentPeak = Math.max(memory.opponentPeak, collectedObservation.peaks.ALLY);
   const revealed =
     state.aiPlanningSession?.turn === turn &&

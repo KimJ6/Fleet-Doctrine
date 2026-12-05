@@ -201,6 +201,12 @@ export function collectObservation(
                 : null,
               origin: f.jump.origin ? point(f.jump.origin) : null,
               returnOnly: !!f.jump.returnOnly,
+              policy: f.jump.policy ?? null,
+              previousPolicy: f.jump.previousPolicy ?? null,
+              previousMoveWorld: f.jump.previousIndex && f.jump.previousDestination ? point(f.jump.previousDestination) : null,
+              previousDefenseWorld: toWorld && f.tactics?.defenseAnchor ? point(toWorld(f.tactics.defenseAnchor)) : null,
+              previousPatrolWorld: toWorld && f.jump.previousMovement?.policy === "PATROL" ? (f.jump.previousMovement.patrolPoints ?? []).map(p => point(toWorld(p))) : [],
+              previousPatrolIndex: f.jump.previousMovement?.activeIndex ?? 0,
             }
           : null;
     fleets.push({
@@ -219,6 +225,7 @@ export function collectObservation(
       policy: own ? f.tactics.policy : null,
       defensePoint: own && f.encounter?.active && f.encounter.defensePoint ? point(f.encounter.defensePoint) : own && toWorld && f.tactics?.defenseAnchor ? point(toWorld(f.tactics.defenseAnchor)) : null,
       encounter: own && f.encounter?.active ? {active:true,policy:f.encounter.policy,enemyId:f.encounter.enemyId,lineEngaged:!!f.encounter.lineEngaged,breakthroughPhase:f.encounter.breakthrough?.phase??null,breakthroughExit:f.encounter.breakthrough?.exit?point(f.encounter.breakthrough.exit):null} : null,
+      lineOperation: own && f.lineOperation?.a && f.lineOperation?.b ? { a: point(f.lineOperation.a), b: point(f.lineOperation.b) } : null,
       move: own && f.destinationIndex ? point(f.destination) : null,
       patrol:
         own && toWorld && f.movement?.policy === "PATROL"

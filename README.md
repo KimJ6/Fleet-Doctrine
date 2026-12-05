@@ -40,7 +40,11 @@ GitHub Pages에 배포할 때는 빌드를 수행한 신뢰된 환경에서 `dis
 
 하위 경로를 로컬에서 확인하려면 `npm run preview -- --base /fleet-doctrine/`를 실행하고 표시된 주소를 엽니다. 생성 에셋과 CSV 또는 리깅 분석 해시가 맞지 않으면 오류를 확인하고 다시 빌드하세요.
 
-준비 단계의 함선 증원 창에서 활성화된 구축함 5종과 경순양함 5종을 선택해 함종별 가격으로 구매·배치할 수 있습니다. 각 함선에는 `data/balance/ship_weapons.csv`의 무장과 포구가 연결됩니다. 초기 함대와 현재 적 증원은 LC01을 사용합니다.
+준비 단계의 함선 증원 창에서 활성화된 구축함 5종과 경순양함 5종을 선택해 함종별 가격으로 구매·배치할 수 있습니다. 각 함선에는 `data/balance/ship_weapons.csv`의 무장과 포구가 연결됩니다. 초기 함대는 LC01을 사용하며 적 AI도 활성 함종 중에서 투자 대안을 선택합니다.
+
+적 지휘는 C++ 기반 AI v3와 HiGHS WebAssembly 모듈을 기본으로 사용합니다. 게임을 실행하는 데 별도의 C++ 도구나 SDK는 필요하지 않습니다. 비교·복구용 기존 AI는 게임 주소에 `?enemyAI=legacy`를 붙여 실행할 수 있습니다. 상세 구현과 확인 범위는 [적 AI 구현 기록](docs/design/fleet-doctrine-enemy-ai-progress.md)을 참고하세요.
+
+AI C++ 소스를 변경한 경우에는 Emscripten SDK를 활성화한 뒤 `emcmake cmake -S ai-native -B build/ai-wasm -DCMAKE_BUILD_TYPE=Release -DFD_BUILD_TESTS=OFF`, `cmake --build build/ai-wasm --config Release`로 다시 빌드하고 생성된 `fleet-ai-v3.mjs`와 `fleet-ai-v3.wasm`을 `ai-native/bridge/`에 함께 반영합니다. CMake는 기본적으로 고정된 GLM 1.0.1과 HiGHS 1.11.0을 가져옵니다. 라이선스 원문은 `ai-native/licenses/`에 있으며 배포 빌드에도 포함됩니다.
 
 함선은 경순양함 01의 최장축 2.2를 기준으로 FBX 상대 크기를 유지하며, 구축함 5종에는 공통으로 2배를 추가 적용합니다.
 

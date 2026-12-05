@@ -61,6 +61,7 @@ export async function loadShipViews({ state, balance, scene, views, rigs }) {
     models = new Map();
   state.shipSpawnRadii = new Map();
   state.aiWeaponProfiles = new Map();
+  state.aiGeometryMetadata = new Map();
   await Promise.all(
     [...balance.shipSpecs.values()]
       .filter((s) => s.enabled)
@@ -145,6 +146,7 @@ export async function loadShipViews({ state, balance, scene, views, rigs }) {
           radius: metadata.spawnRadius,
         });
         state.shipSpawnRadii.set(spec.id, metadata.spawnRadius);
+        state.aiGeometryMetadata.set(spec.id, metadata);
         state.aiWeaponProfiles.set(
           spec.id,
           new Map(metadata.weapons.map((w) => [w.id, w.aiProfile])),
