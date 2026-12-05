@@ -38,6 +38,7 @@ Observation decode_observation(const double* data, std::size_t size, unsigned id
   a.max_owned=r.u(4096);a.min_fleet=r.u(4096);a.dt=r.num();a.turn_seconds=r.num();a.score_interval=r.num();a.score_phase_ticks=r.num();a.cruise_factor=r.num();
   a.command=r.box();a.movement=r.box();a.grid_origin=r.vec();a.grid_spacing=r.num();
   if(version>=3){a.formation_spacing=r.num();a.column_stop=r.num();a.line_stop=r.num();a.jump_departure=r.num();a.jump_arrival=r.num();a.jump_active=r.num();a.jump_spacing=r.num();}else a.jump_departure=a.turn_seconds-10;
+  if(version>=4){a.spawn_spacing=r.num();a.spawn_search_depth=r.num();}
   o.scores={r.num(),r.num()};o.peaks={r.num(),r.num()};
   o.profiles=r.list<Profile>(256,[&]{Profile p;p.id=r.id();p.price=r.num();p.hp=r.num();p.shield=r.num();p.speed=r.num();p.radius=r.num();p.uncertain=r.flag();
     p.maneuver={r.optnum(),r.optnum(),r.optnum(),r.optnum(),r.optnum(),r.optnum(),r.optnum(),r.optnum(),r.optnum()};
@@ -65,7 +66,7 @@ void validate_observation(const Observation& o,unsigned id_count) {
   require(o.time>=0&&r.victory>0&&r.capture_normal>0&&r.capture_enhanced>0&&r.capture_home>0,"invalid capture/clock rules");
   require(r.dt>0&&r.turn_seconds>0&&r.score_interval>0&&r.score_phase_ticks>=0&&r.cruise_factor>0&&r.cruise_factor<=1&&r.grid_spacing>0,"invalid movement/clock rules");
   require(r.min_fleet>0&&r.max_owned>=r.min_fleet&&r.max_owned<=4096,"invalid fleet limits");
-  require(r.formation_spacing>0&&r.column_stop>0&&r.line_stop>0&&r.jump_spacing>0&&r.jump_departure>=0&&r.jump_departure<r.turn_seconds&&r.jump_arrival>=0&&r.jump_active>=r.jump_arrival&&r.jump_active<r.turn_seconds,"invalid tactical rules");
+  require(r.formation_spacing>0&&r.spawn_spacing>0&&r.spawn_search_depth>=0&&r.column_stop>0&&r.line_stop>0&&r.jump_spacing>0&&r.jump_departure>=0&&r.jump_departure<r.turn_seconds&&r.jump_arrival>=0&&r.jump_active>=r.jump_arrival&&r.jump_active<r.turn_seconds,"invalid tactical rules");
   check_box(r.command);check_box(r.movement);
   require(!o.profiles.empty(),"missing profiles");
   std::unordered_map<Id,const Profile*> prof;std::unordered_map<Id,Team> fleets;

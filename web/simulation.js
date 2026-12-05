@@ -796,7 +796,7 @@ export function initialState(mapSeed) {
       s.position.copy(points[i]);
       s.rotation.copy(f.rotation);
     });
-    if (f.team === "ALLY") setDestination(f, null);
+    setDestination(f, null);
   }
   const initial = {
     phase: "PREPARATION",
@@ -831,20 +831,23 @@ export function initialState(mapSeed) {
 // User-created empty fleets are drafts until a ship or reserve is assigned.
 export function createEmptyFleet(state, sourceId) {
   if (state.aiPlanningLock) return { ok: false, reason: "적 지휘 계획 중입니다." };
+  return createFleetDraft(state, "ALLY", sourceId);
+}
+function createFleetDraft(state, team, sourceId = null) {
   if (state.phase !== "PREPARATION" || state.result)
     return { ok: false, reason: "준비 단계에서만 함대를 추가할 수 있습니다." };
   const source = state.fleets.find(
-    (f) => f.id === sourceId && f.team === "ALLY",
+    (f) => f.id === sourceId && f.team === team,
   );
   if (
     state.fleets.some(
-      (f) => f.team === "ALLY" && f.emptyDraft && fleetPlannedCount(state, f) === 0,
+      (f) => f.team === team && f.emptyDraft && fleetPlannedCount(state, f) === 0,
     )
   )
     return { ok: false, reason: "먼저 빈 함대에 함선을 배치하세요." };
-  const id = nextFleetInternalId(state, "ALLY");
-  const created = fleetFactoryForReserve(id, "ALLY", state);
-  created.displayName = nextFleetDisplayName(state.fleets, "ALLY");
+  const id = nextFleetInternalId(state, team);
+  const created = fleetFactoryForReserve(id, team, state);
+  created.displayName = nextFleetDisplayName(state.fleets, team);
   if (source) {
     created.rotation.copy(source.rotation);
     created.lastHorizontal.copy(source.lastHorizontal);
@@ -861,7 +864,7 @@ export const ECONOMY_CONFIG = {
   price: 30,
   maxOwned: 64,
   spawnSpacing: 4,
-  spawnDepth: 4,
+  spawnSearchDepth: 48,
   spawnRadius: 1.1,
 };
 const { purchaseShip, assignReserve, deployReserves } = createEconomy({
@@ -940,21 +943,23 @@ export function isNewCombatTurn(state) {
   );
 }
 function applyEnemyCommand(f, cmd) {
-  const target = cmd.target ? worldToNearestGrid(cmd.target) : null,
-    points =
-      cmd.patrol?.length === 2
-        ? cmd.patrol.map((p) => worldToNearestGrid(p))
-        : null;
+  const requested = cmd.target ?? (cmd.patrol?.length === 2 ? cmd.patrol[0] : null),
+    target = requested ? worldToNearestGrid(requested) : null,
+    patrol = cmd.patrol?.length === 2,
+    samePatrol = patrol && f.movement.policy === "PATROL" && target &&
+      f.movement.patrolPoints[0] && pointKey(target) === pointKey(f.movement.patrolPoints[0]),
+    points = patrol ? (samePatrol ? f.movement.patrolPoints : [target, worldToNearestGrid(f.anchor)]) : null;
   if (
+    !["COLUMN", "LINE", "POINT_DEFENSE", "BREAKTHROUGH"].includes(cmd.policy) ||
     (target && !insideBattlefield(gridToWorld(target))) ||
-    (points && points.some((p) => !insideBattlefield(gridToWorld(p)))) ||
+    (points && points.some((p) => !p || !insideBattlefield(gridToWorld(p)))) ||
     (points && pointKey(points[0]) === pointKey(points[1]))
   )
     throw Error("AI 목표 좌표가 유효하지 않습니다.");
   setCombatPolicy(f, cmd.policy);
   setDefenseAnchor(f, cmd.policy === "POINT_DEFENSE" ? target : null);
   if (points) {
-    setPatrolRoute(f, points);
+    if (!samePatrol) setPatrolRoute(f, points);
     setMovementPolicy(f, "PATROL");
   } else {
     setMovementPolicy(f, "MOVE");
@@ -1229,13 +1234,7 @@ export async function prepareEnemyAI(state, { revealOnly = false, requestPlan, r
   for (const [bundleIndex, bundle] of (plan.integratedPlan?.investments ?? []).entries()) {
     let target = state.fleets.find(f => f.id === bundle.targetFleetRef && f.team === "ENEMY");
     if (!target && bundle.targetFleetRef === "virtual-draft" && ["draft", "stage"].includes(bundle.mode)) {
-      if (!state.fleets.some(f => f.team === "ENEMY" && f.emptyDraft && !f.ships.length)) {
-        const id = nextFleetInternalId(state, "ENEMY");
-        target = fleetFactoryForReserve(id, "ENEMY", state);
-        target.displayName = nextFleetDisplayName(state.fleets, "ENEMY");
-        state.fleets.push(target);
-        invalidateRoster(state, target);
-      }
+      target = createFleetDraft(state, "ENEMY").fleet ?? null;
     }
     const result = { ...bundle, actualFleetId: target?.id ?? null, failed: !target, shipIds: [] };
     investments.push(result);

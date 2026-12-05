@@ -26,6 +26,8 @@ const fleet = {
 const state = { phase: "PREPARATION", fleets: [fleet], reserves: [] };
 const camera = new T.PerspectiveCamera(50, 1, 0.1, 1000);
 let draft = null;
+let selected = fleet, menuOpen = false;
+const referenceGrid = new T.Object3D();
 const rect = {
   left: 0,
   top: 0,
@@ -56,8 +58,9 @@ const picker = createCommandPicker({
   scene: new T.Scene(),
   renderer,
   getDraft: () => draft,
-  getSelected: () => fleet,
-  isMenuOpen: () => false,
+  getSelected: () => selected,
+  isMenuOpen: () => menuOpen,
+  referenceGrid,
   pickMarker: new T.Object3D(),
   COMMAND_GRID: { origin: { x: 0, y: 0, z: 0 }, spacing: 2, displaySpacing: 8 },
   BATTLEFIELD: bounds,
@@ -76,10 +79,30 @@ const screen = (point) => {
 camera.position.set(0, 100, 100);
 camera.lookAt(0, 0, 0);
 camera.updateMatrixWorld();
+selected = null;
+picker.update();
+assert.equal(referenceGrid.visible, false);
+selected = fleet;
+picker.setPointer(screen(new T.Vector3(10, 0, -10)));
+picker.update();
+assert.equal(referenceGrid.visible, true);
+assert.equal(picker.hasXZHover(), true);
+menuOpen = true;
+picker.update();
+assert.equal(referenceGrid.visible, false);
+assert.equal(picker.hasXZHover(), false);
+menuOpen = false;
+state.phase = "RUNNING";
+picker.update();
+assert.equal(referenceGrid.visible, false);
+state.phase = "PREPARATION";
 const xz = picker.sampleXZ(screen(new T.Vector3(10, 0, -10)));
 assert.deepEqual(xz.point, { ix: 6, iy: 0, iz: -6 });
 assert.equal(picker.sampleXZ({ clientX: -1, clientY: 10 }), null);
 draft = { fleetId: "f", ix: 7, iy: 0, iz: -9 };
+picker.update();
+assert.equal(referenceGrid.visible, false);
+assert.equal(picker.hasXZHover(), false);
 for (const position of [
   new T.Vector3(14, 20, 100),
   new T.Vector3(-100, 20, -18),

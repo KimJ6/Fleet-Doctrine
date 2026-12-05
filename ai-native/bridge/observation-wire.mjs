@@ -1,7 +1,7 @@
-// Fleet Doctrine C++ AI v3.0, wire revision 3. No game state is read here.
+// Fleet Doctrine C++ AI v3.0, wire revision 4. No game state is read here.
 // Input must be the already-filtered observation from collectObservation().
 export const WIRE_MAGIC = 0x46444149;
-export const WIRE_VERSION = 3;
+export const WIRE_VERSION = 4;
 const team = Object.freeze({ ENEMY: 1, ALLY: 2 });
 const life = Object.freeze({ FORMING: 1, READY: 2, ACTIVE: 3, DESTROYED: 4 });
 const policy = Object.freeze({ COLUMN: 1, LINE: 2, BREAKTHROUGH: 3, POINT_DEFENSE: 4 });
@@ -26,7 +26,7 @@ function list(value) {
   if (!Array.isArray(value)) throw new TypeError('Expected array');
   return value;
 }
-export function packObservation(observation, {allowJump = true} = {}) {
+export function packObservation(observation, {allowJump = true, wireVersion = WIRE_VERSION} = {}) {
   const o = observation, snap = o?.ruleSnapshot;
   if (!snap?.clock || !snap.map || !snap.economy || !snap.navigation || !o.rules) throw new TypeError('Authoritative RuleSnapshot required');
   const out = [], ids = [null], idMap = new Map();
@@ -47,7 +47,8 @@ export function packObservation(observation, {allowJump = true} = {}) {
   function box(v) { vec(v?.min);vec(v?.max); }
   function seq(v, emit) { list(v); n(v.length); for(const item of v) emit(item); }
   const r = o.rules, c = snap.clock;
-  n(WIRE_MAGIC,WIRE_VERSION,o.turn,o.time); b(allowJump);
+  if (wireVersion !== 3 && wireVersion !== 4) throw new TypeError('Unsupported wire revision');
+  n(WIRE_MAGIC,wireVersion,o.turn,o.time); b(allowJump);
   n(r.victory,r.captureNormal,r.captureEnhanced,r.captureHome,
     r.enhancedShieldMultiplier,r.homeShieldMultiplier,r.enhancedCombatEfficiency,r.homeCombatEfficiency,
     r.zoneIncome,r.homeBase,r.owned,r.peak,r.shield,r.hull,r.repair,
@@ -57,6 +58,7 @@ export function packObservation(observation, {allowJump = true} = {}) {
     snap.jump?.departure!=null?snap.jump.departure*c.fixedDt:c.turnSeconds-10,
     snap.jump?.arrival!=null?snap.jump.arrival*c.fixedDt:5,
     snap.jump?.active!=null?snap.jump.active*c.fixedDt:7.6,snap.map.grid?.displaySpacing??8);
+  if (wireVersion >= 4) n(snap.economy.spawnSpacing, snap.economy.spawnSearchDepth);
   n(o.scores?.ENEMY,o.scores?.ALLY,o.peaks?.ENEMY,o.peaks?.ALLY);
   const profiles = Object.values(o.profiles ?? {});
   seq(profiles,p=>{

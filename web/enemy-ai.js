@@ -318,6 +318,7 @@ export function collectObservation(
     staged: state.fleets.filter((f) => f.team === "ENEMY").flatMap((f) =>
       (f.stagedShips ?? []).filter((s) => s.alive).map((s) => ({
         id: s.id, fleetId: f.id, type: s.shipType, hp: s.hp, shield: s.shield,
+        position: point(s.position),
       }))),
     unknown: [
       "opponent hp/shield estimated at full",
@@ -1838,7 +1839,7 @@ function draftPlacement(obs, home, types, meter = null, stage = "generation", te
   if (!bounds) return null;
   if(meter)chargeWork(meter,stage,types.length*types.length);
   const offsets = previewFormationOffsets(types.map((type, i) => ({ id: String(i).padStart(8, "0"), radius: obs.profiles[type]?.radius ?? config.spawnRadius })), rotation, levels, bounds, obs.ruleSnapshot?.formation?.spacing ?? 4, draft?.policy ?? "COLUMN");
-  for (let depth = 0; depth <= 48; depth += config.spawnSpacing)
+  for (let depth = 0; depth <= (config.spawnSearchDepth ?? 48); depth += config.spawnSpacing)
     for (let ring = 0; ring <= 10; ring++)
       for (let x = -ring; x <= ring; x++)
         for (let y = -ring; y <= ring; y++) {
@@ -1871,20 +1872,21 @@ function draftPlacement(obs, home, types, meter = null, stage = "generation", te
   }
   return null;
 }
-// Mirrors the authority's start-face ring order using only detached positions.
+// Mirrors the authority's HOME-centered search using only detached positions.
 function virtualReinforcementSpawns(obs, types, meter = null, stage = "generation", team = "ENEMY") {
   const bounds = obs.movementBounds ?? obs.ruleSnapshot?.map?.movementBounds;
-  if (!bounds) return null;
-  const config = obs.ruleSnapshot?.economy ?? { spawnSpacing: 4, spawnDepth: 4, spawnRadius: 1.1 };
+  const home = obs.zones.find(z => z.type === "HOME" && z.affinity === team);
+  if (!bounds || !home) return null;
+  const config = obs.ruleSnapshot?.economy ?? { spawnSpacing: 4, spawnSearchDepth: 48, spawnRadius: 1.1 };
   const occupied = obs.fleets.flatMap(f => f.ships).filter(s => s.active && s.hp > 0).map(s => ({ position: s.position, radius: s.profile?.radius ?? config.spawnRadius }));
   const result = [];
   for (const type of types) {
     const radius = obs.profiles[type]?.radius ?? config.spawnRadius;
     let position = null;
-    for (let ring = 0; ring <= 10 && !position; ring++) for (let x = -ring; x <= ring && !position; x++) for (let y = -ring; y <= ring; y++) {
+    for (let depth = 0; depth <= (config.spawnSearchDepth ?? 48) && !position; depth += config.spawnSpacing) for (let ring = 0; ring <= 10 && !position; ring++) for (let x = -ring; x <= ring && !position; x++) for (let y = -ring; y <= ring; y++) {
       if (Math.max(Math.abs(x), Math.abs(y)) !== ring) continue;
       if(meter)chargeWork(meter,stage,1+occupied.length+result.length);
-      const p = { x: x * config.spawnSpacing, y: y * config.spawnSpacing, z: team === "ALLY" ? bounds.max.z - radius - config.spawnDepth : bounds.min.z + radius + config.spawnDepth };
+      const p = { x: home.center.x + x * config.spawnSpacing, y: home.center.y + y * config.spawnSpacing, z: home.center.z + (team === "ALLY" ? -depth : depth) };
       if (["x", "y", "z"].some(k => p[k] - radius < bounds.min[k] || p[k] + radius > bounds.max[k])) continue;
       if ([...occupied, ...result].some(o => dist(p, o.position) < radius + o.radius)) continue;
       position = p; break;
@@ -2716,14 +2718,16 @@ function applyFuturePolicy(state, obs, team, intent, turnIndex, meter, stage) {
   const bounds=obs.ruleSnapshot.map.movementBounds, economy=obs.ruleSnapshot.economy, radius=p.radius??economy.spawnRadius, occupied=state.ships.filter(s=>s.active&&s.hp>0&&s.position);
   let points=[];
   if(existing) {
+    const radii=[...pending.map(s=>s.profile?.radius??economy.spawnRadius),...Array(buy.count).fill(radius)];
     for(let i=0;i<pending.length+buy.count;i++) {
+      const candidateRadius=radii[i];
       let found=null;
-      for(let ring=0;ring<=10&&!found;ring++)for(let x=-ring;x<=ring&&!found;x++)for(let y=-ring;y<=ring;y++){
+      for(let depth=0;depth<=(economy.spawnSearchDepth??48)&&!found;depth+=economy.spawnSpacing)for(let ring=0;ring<=10&&!found;ring++)for(let x=-ring;x<=ring&&!found;x++)for(let y=-ring;y<=ring;y++){
         if(Math.max(Math.abs(x),Math.abs(y))!==ring)continue;
         chargeWork(meter,stage,1+occupied.length+points.length);
-        const c={x:x*economy.spawnSpacing,y:y*economy.spawnSpacing,z:team==="ALLY"?bounds.max.z-radius-economy.spawnDepth:bounds.min.z+radius+economy.spawnDepth};
-        if(["x","y","z"].some(k=>c[k]-radius<bounds.min[k]||c[k]+radius>bounds.max[k]))continue;
-        if(occupied.some(s=>dist(c,s.position)<radius+(s.profile?.radius??economy.spawnRadius))||points.some(v=>v&&dist(c,v)<2*radius))continue;
+        const c={x:home.center.x+x*economy.spawnSpacing,y:home.center.y+y*economy.spawnSpacing,z:home.center.z+(team==="ALLY"?-depth:depth)};
+        if(["x","y","z"].some(k=>c[k]-candidateRadius<bounds.min[k]||c[k]+candidateRadius>bounds.max[k]))continue;
+        if(occupied.some(s=>dist(c,s.position)<candidateRadius+(s.profile?.radius??economy.spawnRadius))||points.some((v,j)=>v&&dist(c,v)<candidateRadius+radii[j]))continue;
         found=c;break;
       }
       points.push(found);
@@ -2733,11 +2737,16 @@ function applyFuturePolicy(state, obs, team, intent, turnIndex, meter, stage) {
     const types=[...pending.map(s=>({id:s.id,radius:s.profile?.radius??economy.spawnRadius})),...Array.from({length:buy.count},(_,i)=>({id:`new:${String(i).padStart(8,"0")}`,radius}))];
     chargeWork(meter,stage,types.length*types.length+types.length*occupied.length);
     const offsets=previewFormationOffsets(types,f.rotation,f.spacingLevels??{x:"normal",y:"normal",z:"normal"},bounds,obs.ruleSnapshot.formation.spacing,f.policy??"COLUMN");
-    const proposed=offsets.map(o=>({x:home.center.x+o.x,y:home.center.y+o.y,z:home.center.z+o.z}));
-    const valid=proposed.every((c,i)=>["x","y","z"].every(k=>c[k]-types[i].radius>=bounds.min[k]&&c[k]+types[i].radius<=bounds.max[k])&&occupied.every(s=>dist(c,s.position)>=types[i].radius+(s.profile?.radius??economy.spawnRadius))&&proposed.slice(0,i).every((other,j)=>dist(c,other)>=types[i].radius+types[j].radius));
-    points=valid?proposed:[];
+    let anchor=null;
+    for(let depth=0;depth<=(economy.spawnSearchDepth??48)&&!anchor;depth+=economy.spawnSpacing)for(let ring=0;ring<=10&&!anchor;ring++)for(let x=-ring;x<=ring&&!anchor;x++)for(let y=-ring;y<=ring;y++){
+      if(Math.max(Math.abs(x),Math.abs(y))!==ring)continue;
+      const candidate={x:home.center.x+x*economy.spawnSpacing,y:home.center.y+y*economy.spawnSpacing,z:home.center.z+(team==="ALLY"?-depth:depth)};
+      const proposed=offsets.map(o=>({x:candidate.x+o.x,y:candidate.y+o.y,z:candidate.z+o.z}));
+      const valid=proposed.every((c,i)=>["x","y","z"].every(k=>c[k]-types[i].radius>=bounds.min[k]&&c[k]+types[i].radius<=bounds.max[k])&&occupied.every(s=>dist(c,s.position)>=types[i].radius+(s.profile?.radius??economy.spawnRadius))&&proposed.slice(0,i).every((other,j)=>dist(c,other)>=types[i].radius+types[j].radius));
+      if(valid){anchor=candidate;points=proposed;break;}
+    }
     for(let i=0;i<pending.length;i++)if(points[i]){const s=pending[i];s.position={...points[i]};s.rotation={...f.rotation};s.active=true;s.lifecycle="ACTIVE";if(!f.ships.some(x=>x.id===s.id))f.ships.push({id:s.id});}
-    if(buy.target)f.goal={...buy.target};f.draft=!points.length;if(points.length)f.position={...home.center};
+    if(buy.target)f.goal={...buy.target};f.draft=!points.length;if(points.length)f.position=anchor;
   }
   state.cash[team]-=buy.cost;
   for (let i=0;i<buy.count;i++) {

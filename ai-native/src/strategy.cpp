@@ -7,6 +7,16 @@
 #include <tuple>
 #include <limits>
 #include <numeric>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_JS(int, fd_formation_offsets, (unsigned fleet, unsigned count, const double* ids, const double* radii, double* out), {
+  try { return Module.__fdFormationOffsets(fleet, count, ids, radii, out); }
+  catch (error) { console.error("formation preview failed", error); return 0; }
+});
+EM_JS(void, fd_formation_placed, (unsigned fleet, double x, double y, double z), {
+  if (Module.__fdFormationPlaced) Module.__fdFormationPlaced(fleet, x, y, z);
+});
+#endif
 namespace fd {
 using namespace geom;
 namespace {
@@ -34,10 +44,29 @@ std::vector<Demand> demands(const Observation& o){std::vector<Demand> v;auto own
 std::vector<TacticalOrder> opponent_risk(const Observation& o){std::vector<TacticalOrder> out;std::map<Id,unsigned> commitments;for(auto& f:o.fleets)if(f.team==Team::Ally&&public_active(f)&&!f.locked&&!f.jump&&!jump_locked(o,f.id)){const Zone* target=nullptr;double best=-inf;for(auto& z:o.zones){double closest=inf;for(auto& g:o.fleets)if(g.team==Team::Enemy&&public_active(g))closest=std::min(closest,eta(o,g,nearest(g.position,z.box)));double t=eta(o,f,nearest(f.position,z.box));if(t>90)continue;double s=(z.owner==Team::Ally?45:35)+(z.type==ZoneType::Home&&z.affinity==Team::Ally?55:0)-t*.5+std::max(0.,60-closest)*.8-18*commitments[z.id];if(z.type==ZoneType::Home&&z.affinity==Team::Enemy)s-=45;if(s>best){best=s;target=&z;}}if(target){++commitments[target->id];out.push_back({f.id,target->owner==Team::Ally?Policy::PointDefense:Policy::Line,grid(target->center,o.rules)});}}return out;}
 using Prepared=OperationPreview;
 struct Asset {Id id{},type{},target{};double hp{},shield{};bool assigned{};};
+void report_formation_placement(Id fleet,Vec3 anchor){
+#ifdef __EMSCRIPTEN__
+ fd_formation_placed(fleet,anchor.x,anchor.y,anchor.z);
+#endif
+}
+std::vector<Vec3> draft_offsets(const Observation& o,const Fleet& f,const std::vector<Asset>& group){
+ std::vector<Vec3> result(group.size());
+#ifdef __EMSCRIPTEN__
+ std::vector<double> ids(group.size()),radii(group.size()),out(group.size()*3);
+ for(std::size_t i=0;i<group.size();++i){ids[i]=group[i].id;radii[i]=profile(o,group[i].type).radius;}
+ need(fd_formation_offsets(f.id,unsigned(group.size()),ids.data(),radii.data(),out.data()),"formation preview failed");
+ for(std::size_t i=0;i<group.size();++i)result[i]={out[3*i],out[3*i+1],out[3*i+2]};
+#else
+ double spacing=o.rules.formation_spacing;for(auto& u:group)spacing=std::max(spacing,2*profile(o,u.type).radius+.5);
+ unsigned cols=static_cast<unsigned>(std::ceil(std::sqrt(double(group.size()))));
+ for(unsigned k=0;k<group.size();++k)result[k]={(double(k%cols)-(cols-1)*.5)*spacing,0,-double(k/cols)*spacing};
+#endif
+ return result;
+}
 std::map<Id,Asset> assets(const Observation& o){std::map<Id,Asset> a;std::set<Id> field;for(auto& f:o.fleets)for(auto& s:f.ships)if(s.hp>0)field.insert(s.id);for(auto& r:o.reserves)if(!field.count(r.id)){auto& p=profile(o,r.profile);a[r.id]={r.id,r.profile,r.fleet,p.hp,p.shield,r.state==ReserveState::Assigned};}for(auto& r:o.staged)if(!field.count(r.id)&&r.hp>0)a[r.id]={r.id,r.profile,r.fleet,r.hp,r.shield,true};for(auto& [id,u]:a)if(u.assigned){auto f=fleet(o,u.target);if(!f||f->life==Life::Destroyed){u.assigned=false;u.target=0;}}return a;}
 struct Occupied {Vec3 p;double r;};
-bool safe(Vec3 p,double r,Bounds b,const std::vector<Occupied>& used){return fits(p,r,b)&&std::none_of(used.begin(),used.end(),[&](auto& q){return length(sub(p,q.p))<r+q.r+.01;});}
-std::optional<Vec3> spawn(const Observation& o,double radius,const std::vector<Occupied>& used){for(int ring=0;ring<=10;ring++)for(int x=-ring;x<=ring;x++)for(int y=-ring;y<=ring;y++){if(std::max(std::abs(x),std::abs(y))!=ring)continue;Vec3 p{4.*x,4.*y,o.rules.movement.min.z+radius+4};if(safe(p,radius,o.rules.movement,used))return p;}return {};}
+bool safe(Vec3 p,double r,Bounds b,const std::vector<Occupied>& used){return fits(p,r,b)&&std::none_of(used.begin(),used.end(),[&](auto& q){return length(sub(p,q.p))<r+q.r;});}
+std::optional<Vec3> spawn(const Observation& o,double radius,const std::vector<Occupied>& used){const Zone* home=nullptr;for(auto& z:o.zones)if(z.type==ZoneType::Home&&z.affinity==Team::Enemy){home=&z;break;}if(!home)return {};const double spacing=o.rules.spawn_spacing;for(double depth=0;depth<=o.rules.spawn_search_depth;depth+=spacing)for(int ring=0;ring<=10;ring++)for(int x=-ring;x<=ring;x++)for(int y=-ring;y<=ring;y++){if(std::max(std::abs(x),std::abs(y))!=ring)continue;Vec3 p{home->center.x+spacing*x,home->center.y+spacing*y,home->center.z+depth};if(safe(p,radius,o.rules.movement,used))return p;}return {};}
 Id max_id(const Observation& o){Id n=0;auto take=[&](Id i){n=std::max(n,i);};for(auto& f:o.fleets){take(f.id);for(auto& s:f.ships)take(s.id);}for(auto& p:o.profiles){take(p.id);for(auto& m:p.mounts)take(m.id);}for(auto& z:o.zones)take(z.id);for(auto i:o.owned_ids)take(i);return n;}
 Prepared prepare(const Observation& o,const OperationAlternative& a,Id virtual_id){Prepared p;p.world=o;p.orders=a.orders;auto pool=assets(o);std::set<Id> explicit_assets,invest_targets;std::uint64_t next=std::uint64_t(virtual_id)+1+std::uint64_t(a.id)*(o.rules.max_owned+1);need(next+o.rules.max_owned<std::numeric_limits<Id>::max(),"virtual ID range exhausted");
  for(auto& inv:a.investments){Id fid=inv.virtual_draft?virtual_id:inv.fleet;need(fid&&invest_targets.insert(fid).second,"duplicate investment target");auto it=std::find_if(p.world.fleets.begin(),p.world.fleets.end(),[&](auto& f){return f.id==fid;});if(it==p.world.fleets.end()){need(inv.virtual_draft&&inv.mode!=InvestmentMode::Reinforce,"invalid virtual fleet");Fleet f;f.id=fid;f.team=Team::Enemy;f.life=Life::Forming;f.draft=true;f.policy=Policy::Column;f.rotation=Quat{};for(auto& z:o.zones)if(z.type==ZoneType::Home&&z.affinity==Team::Enemy)f.position=z.center;p.world.fleets.push_back(f);it=std::prev(p.world.fleets.end());}need(it->team==Team::Enemy&&!it->locked&&!it->jump&&!jump_locked(o,fid),"unavailable investment target");need(inv.mode==InvestmentMode::Reinforce?it->life==Life::Active:it->draft&&(it->life==Life::Forming||it->life==Life::Ready),"invalid investment lifecycle");for(auto id:inv.reserve_ids){need(pool.count(id)&&explicit_assets.insert(id).second,"invalid reserve claim");auto& asset=pool.at(id);need(!asset.assigned||asset.target==fid,"reserve already committed elsewhere");asset.target=fid;asset.assigned=true;}
@@ -46,7 +75,7 @@ Prepared prepare(const Observation& o,const OperationAlternative& a,Id virtual_i
  std::vector<Occupied> used;for(auto& f:o.fleets)for(auto& s:f.ships)if(s.hp>0&&s.active)used.push_back({s.position,profile(o,s.profile).radius});
  p.world.reserves.clear();p.world.staged.clear();std::set<Id> placed;
  for(auto& f:p.world.fleets){if(f.team!=Team::Enemy||f.locked||f.jump||jump_locked(o,f.id))continue;std::vector<Asset> group;for(auto& [id,u]:pool)if(u.assigned&&u.target==f.id)group.push_back(u);if(group.empty())continue;bool will_jump=std::any_of(p.orders.begin(),p.orders.end(),[&](auto& x){return x.fleet==f.id&&x.jump;});if(will_jump)continue;
-  if(f.draft&&(f.life==Life::Ready||f.life==Life::Forming)&&group.size()>=o.rules.min_fleet){Vec3 center=f.position;for(auto& z:o.zones)if(z.type==ZoneType::Home&&z.affinity==Team::Enemy)center=z.center;double spacing=o.rules.formation_spacing;for(auto& u:group)spacing=std::max(spacing,2*profile(o,u.type).radius+.5);unsigned cols=static_cast<unsigned>(std::ceil(std::sqrt(double(group.size()))));std::vector<Occupied> slots;bool ok=false;Vec3 anchor=center;for(int ring=0;ring<=5&&!ok;ring++)for(int x=-ring;x<=ring&&!ok;x++)for(int z=-ring;z<=ring&&!ok;z++){if(std::max(std::abs(x),std::abs(z))!=ring)continue;anchor=add(center,{x*spacing,0,z*spacing});slots=used;ok=true;for(unsigned k=0;k<group.size();k++){auto& u=group[k];auto pt=add(anchor,{(double(k%cols)-(cols-1)*.5)*spacing,0,-double(k/cols)*spacing});double rad=profile(o,u.type).radius;if(!safe(pt,rad,o.rules.movement,slots)){ok=false;break;}slots.push_back({pt,rad});}}if(ok){f.position=anchor;f.life=Life::Active;f.draft=false;f.rotation=Quat{};f.policy=Policy::Column;f.move.reset();f.ships.clear();for(unsigned k=0;k<group.size();k++){auto& u=group[k];Ship s;s.id=u.id;s.profile=u.type;s.position=slots[used.size()+k].p;s.rotation=f.rotation;s.hp=u.hp;s.shield=u.shield;s.active=true;f.ships.push_back(s);placed.insert(u.id);}used=std::move(slots);}else if(invest_targets.count(f.id))throw std::invalid_argument("draft deployment preview failed");}
+  if(f.draft&&(f.life==Life::Ready||f.life==Life::Forming)&&group.size()>=o.rules.min_fleet){Vec3 center=f.position;for(auto& z:o.zones)if(z.type==ZoneType::Home&&z.affinity==Team::Enemy)center=z.center;const auto offsets=draft_offsets(o,f,group);std::vector<Occupied> slots;bool ok=false;Vec3 anchor=center;for(double depth=0;depth<=o.rules.spawn_search_depth&&!ok;depth+=o.rules.spawn_spacing)for(int ring=0;ring<=10&&!ok;ring++)for(int x=-ring;x<=ring&&!ok;x++)for(int y=-ring;y<=ring&&!ok;y++){if(std::max(std::abs(x),std::abs(y))!=ring)continue;anchor=add(center,{x*o.rules.spawn_spacing,y*o.rules.spawn_spacing,depth});if(f.patrol.size()==2){auto snap=[&](double v,double origin){return origin+std::floor((v-origin)/o.rules.grid_spacing+.5)*o.rules.grid_spacing;};Vec3 origin{snap(anchor.x,o.rules.grid_origin.x),snap(anchor.y,o.rules.grid_origin.y),snap(anchor.z,o.rules.grid_origin.z)};if(origin.x<o.rules.command.min.x||origin.x>o.rules.command.max.x||origin.y<o.rules.command.min.y||origin.y>o.rules.command.max.y||origin.z<o.rules.command.min.z||origin.z>o.rules.command.max.z||length(sub(origin,f.patrol[0]))<1e-8)continue;}slots=used;ok=true;for(unsigned k=0;k<group.size();k++){auto& u=group[k];auto pt=add(anchor,offsets[k]);double rad=profile(o,u.type).radius;if(!safe(pt,rad,o.rules.movement,slots)){ok=false;break;}slots.push_back({pt,rad});}}if(ok){report_formation_placement(f.id,anchor);f.position=anchor;if(f.patrol.size()==2){f.patrol[1]=grid(anchor,o.rules);f.patrol_index=0;}f.life=Life::Active;f.draft=false;f.ships.clear();for(unsigned k=0;k<group.size();k++){auto& u=group[k];Ship s;s.id=u.id;s.profile=u.type;s.position=slots[used.size()+k].p;s.rotation=f.rotation;s.hp=u.hp;s.shield=u.shield;s.active=true;f.ships.push_back(s);placed.insert(u.id);}used=std::move(slots);}else if(invest_targets.count(f.id))throw std::invalid_argument("draft deployment preview failed");}
   else if(f.life==Life::Active&&!f.draft){for(auto& u:group){auto pt=spawn(o,profile(o,u.type).radius,used);if(!pt)continue;used.push_back({*pt,profile(o,u.type).radius});p.deployments.push_back({u.id,f.id,*pt,f.rotation});placed.insert(u.id);}}
  }
  // Retain all original/virtual reserve identities for the tactical deployment API.

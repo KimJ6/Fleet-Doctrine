@@ -1,5 +1,6 @@
 import {packObservation} from './observation-wire.mjs';
 import {decodeNativePlan} from "./plan-wire.mjs";
+import {previewFormationOffsets} from '../../web/formation.js';
 function withDoubleBuffer(module, count, callback) {
   const ptr=module._malloc(count*8);
   if (!ptr) throw new Error('Wasm allocation failed');
@@ -87,9 +88,30 @@ export function planNative(module,observation,options={}){
   const allowJump=options.allowJump!==false,evaluateInvestment=options.evaluateInvestment!==false,maxPairs=options.maxPairs??24;
   if(!Number.isInteger(maxPairs)||maxPairs<1||maxPairs>256)throw Error('Invalid planner package cap');
   const {values,ids}=packObservation(observation,{allowJump});
+  // The authority's existing formation code supplies the draft slots to Wasm.
+  let latestFormationPreview = null;
+  module.__fdFormationOffsets = (fleetId, count, idPtr, radiusPtr, outputPtr) => {
+    const fleet = observation.fleets.find(f => f.id === ids[fleetId] && f.team === 'ENEMY' && f.draft);
+    const staged = new Map((observation.staged ?? []).map(s => [s.id, s]));
+    const owned = new Set(observation.ownAssetIds ?? []);
+    const heap = module.HEAPF64;
+    const members = Array.from({length:count}, (_, index) => {
+      const wireId = heap[idPtr / 8 + index], id = owned.has(ids[wireId]) ? ids[wireId] : `~virtual:${String(wireId).padStart(12,'0')}`;
+      return {id, radius:heap[radiusPtr / 8 + index], position:staged.get(id)?.position, index};
+    }).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    const offsets = previewFormationOffsets(members, fleet?.rotation ?? {x:0,y:0,z:0,w:1}, fleet?.spacingLevels ?? {x:'normal',y:'normal',z:'normal'}, observation.ruleSnapshot.map.movementBounds, observation.ruleSnapshot.formation?.spacing ?? 4, fleet?.policy ?? 'COLUMN');
+    latestFormationPreview = {fleet, members, offsets};
+    options.onFormationPreview?.({fleet, members, offsets});
+    for (let i=0; i<count; i++) {
+      const k=outputPtr / 8 + members[i].index * 3, p=offsets[i];
+      heap[k]=p.x; heap[k+1]=p.y; heap[k+2]=p.z;
+    }
+    return 1;
+  };
+  module.__fdFormationPlaced = (_fleetId, x, y, z) => options.onFormationPlacement?.({...latestFormationPreview, anchor:{x,y,z}});
   return withDoubleBuffer(module,values.length,src=>{
     module.HEAPF64.set(values,src/8);
     try{const n=module._fd_plan(src,values.length,ids.length-1,maxPairs,evaluateInvestment?1:0);if(n<0)fail(module);const ptr=module._fd_plan_data();if(!ptr||n<=0||n>4000000)throw Error('Invalid native plan result length');const raw=JSON.parse(module.UTF8ToString(ptr,n+1));return decodeNativePlan(raw,ids,observation,{allowJump,evaluateInvestment});}
-    finally{module._fd_plan_clear();}
+    finally{module._fd_plan_clear();delete module.__fdFormationOffsets;delete module.__fdFormationPlaced;}
   });
 }

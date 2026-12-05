@@ -151,18 +151,16 @@ export function createEconomy({
         .flatMap((f) => f.ships)
         .filter((s) => isFieldParticipant(s)),
       index = new ShipSpatialIndex(occupied),
-      z =
-        team === "ALLY"
-          ? BATTLEFIELD.max.z - radius - ECONOMY_CONFIG.spawnDepth
-          : BATTLEFIELD.min.z + radius + ECONOMY_CONFIG.spawnDepth;
+      center = fleetHomePosition(state, team, vec);
+    for (let depth = 0; depth <= ECONOMY_CONFIG.spawnSearchDepth; depth += ECONOMY_CONFIG.spawnSpacing)
     for (let ring = 0; ring <= 10; ring++)
       for (let x = -ring; x <= ring; x++)
         for (let y = -ring; y <= ring; y++) {
           if (Math.max(Math.abs(x), Math.abs(y)) !== ring) continue;
           const p = vec(
-            x * ECONOMY_CONFIG.spawnSpacing,
-            y * ECONOMY_CONFIG.spawnSpacing,
-            z,
+            center.x + x * ECONOMY_CONFIG.spawnSpacing,
+            center.y + y * ECONOMY_CONFIG.spawnSpacing,
+            center.z + (team === "ALLY" ? -depth : depth),
           );
           if (!sphereInsideBounds(p, radius, BATTLEFIELD, axes)) continue;
           if (
@@ -240,7 +238,7 @@ export function createEconomy({
       }
     }
     if (axes.some((axis) => lower[axis] > upper[axis])) return null;
-    for (let depth = 0; depth <= 48; depth += ECONOMY_CONFIG.spawnSpacing)
+    for (let depth = 0; depth <= ECONOMY_CONFIG.spawnSearchDepth; depth += ECONOMY_CONFIG.spawnSpacing)
       for (let ring = 0; ring <= 10; ring++)
         for (let x = -ring; x <= ring; x++)
           for (let y = -ring; y <= ring; y++) {
@@ -305,7 +303,7 @@ export function createEconomy({
     let deployed = 0,
       waiting = 0;
     const deployedShipIds = [];
-    const failures = [];
+    const failures = [], failuresByTeam = { ALLY: [], ENEMY: [] };
     const all = state.reserves
         .filter((r) => r.status === "ASSIGNED")
         .concat(
@@ -344,13 +342,13 @@ export function createEconomy({
           : "대상 함대를 찾을 수 없습니다.";
         for (const r of group) r.reason = reason;
         failures.push(reason);
+        failuresByTeam[group[0].team].push(reason);
         waiting += group.length;
         continue;
       }
       const isNew = !!target.emptyDraft && !target.ships.some((s) => s.alive);
       if (isNew && group.length < MIN_NEW_FLEET_SIZE) {
-        for (const r of group)
-          r.reason = "최초 투입에는 함선 4척이 필요합니다.";
+        for (const r of group) r.reason = "";
         waiting += group.length;
         continue;
       }
@@ -396,7 +394,7 @@ export function createEconomy({
                   radius,
                   reserved,
                 );
-              if (!itemPosition) throw Error("시작 면에 배치 공간이 없습니다.");
+              if (!itemPosition) throw Error("시작 거점 주변에 배치 공간이 없습니다.");
               item.position = itemPosition;
               reserved.push({ position: itemPosition, radius });
             }
@@ -414,6 +412,7 @@ export function createEconomy({
             if (r.existingShip) r.existingShip.deploymentReason = error.message;
           }
           failures.push(error.message);
+          failuresByTeam[group[0].team].push(error.message);
           waiting += batch.length;
           continue;
         }
@@ -473,7 +472,7 @@ export function createEconomy({
       }
     }
     state.stalledDeployments = 0;
-    return { ok: true, deployed, waiting, failures, deployedShipIds };
+    return { ok: true, deployed, waiting, failures, failuresByTeam, deployedShipIds };
   }
   return { purchaseShip, assignReserve, deployReserves };
 }

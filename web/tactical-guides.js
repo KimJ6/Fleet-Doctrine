@@ -99,7 +99,8 @@ export function createTacticalGuides({
     for (const b of [brackets, selectedBrackets, moveLines, targetLines])
       b.count = 0;
     const now = performance.now(),
-      showTargets = $("show-targets").checked;
+      showTargets = $("show-targets").checked,
+      showShipBrackets = $("show-ship-brackets").checked;
     if (showTargets && now - guideAt >= 200) {
       guideAt = now;
       guideShips = getRoster(state).liveShipById;
@@ -157,15 +158,16 @@ export function createTacticalGuides({
       const center = ship.position,
         r = Math.max(1.5, (ship.collisionRadius ?? 1.1) * 1.4),
         box = chosenShip === ship.id ? selectedBrackets : brackets;
-      for (const x of [-1, 1])
-        for (const y of [-1, 1]) {
-          const p = center
-            .clone()
-            .addScaledVector(right, x * r)
-            .addScaledVector(up, y * r);
-          add(box, p, p.clone().addScaledVector(right, -x * r * 0.35));
-          add(box, p, p.clone().addScaledVector(up, -y * r * 0.35));
-        }
+      if (showShipBrackets)
+        for (const x of [-1, 1])
+          for (const y of [-1, 1]) {
+            const p = center
+              .clone()
+              .addScaledVector(right, x * r)
+              .addScaledVector(up, y * r);
+            add(box, p, p.clone().addScaledVector(right, -x * r * 0.35));
+            add(box, p, p.clone().addScaledVector(up, -y * r * 0.35));
+          }
       if (
         $("show-movement").checked &&
         state.phase === "RUNNING" &&

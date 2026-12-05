@@ -153,6 +153,68 @@ if (process.env.FLEET_CONTACT_ONLY !== "1") {
   }
   game.configureBalance(balance);
   const state = game.initialState();
+  if (process.env.FLEET_RULE_PARITY_ONLY === "1") {
+    assert(state.fleets.every(f => f.movement.movePoint === null));
+    for (const team of ["ALLY", "ENEMY"]) {
+      const world = game.initialState(), fleet = world.fleets.find(f => f.team === team);
+      world.scores[team] = 1000;
+      const bought = game.purchaseShip(world, team, game.ECONOMY_CONFIG.typeId, "parity-" + team);
+      assert(bought.ok);
+      assert(game.assignReserve(world, team, bought.shipId, fleet.id).ok);
+      const result = game.deployReserves(world, () => ({ commit() {}, rollback() {} }));
+      const unit = fleet.ships.find(s => s.id === bought.shipId);
+      const home = world.zones.find(z => z.type === "HOME" && z.affinity === team);
+      const center = home.min.clone().add(home.max).multiplyScalar(0.5);
+      assert(result.ok && unit && unit.position.distanceTo(center) <= 48);
+      assert.equal(result.failuresByTeam[team].length, 0);
+      const draftResult = game.createEmptyFleet(world);
+      assert(draftResult.ok);
+      const draft = draftResult.fleet;
+      draft.team = team;
+      for (let i = 0; i < 3; i++) {
+        const next = game.purchaseShip(world, team, game.ECONOMY_CONFIG.typeId, `partial-${team}-${i}`);
+        assert(next.ok && game.assignReserve(world, team, next.shipId, draft.id).ok);
+      }
+      const partial = game.deployReserves(world, () => ({ commit() {}, rollback() {} }));
+      assert.equal(partial.waiting, 3);
+      assert.equal(partial.failuresByTeam[team].length, 0);
+      assert(world.reserves.filter(r => r.fleetId === draft.id).every(r => !r.reason));
+    }
+    const failureWorld = game.initialState();
+    let enemyFailureId;
+    for (const team of ["ALLY", "ENEMY"]) {
+      failureWorld.scores[team] = 1000;
+      const bought = game.purchaseShip(failureWorld, team, game.ECONOMY_CONFIG.typeId, "failure-" + team);
+      assert(bought.ok && game.assignReserve(failureWorld, team, bought.shipId, failureWorld.fleets.find(f => f.team === team).id).ok);
+      if (team === "ENEMY") enemyFailureId = bought.shipId;
+    }
+    const failure = game.deployReserves(failureWorld, unit => {
+      if (unit.id === enemyFailureId) throw Error("enemy deployment failure");
+      return { commit() {}, rollback() {} };
+    });
+    assert.equal(failure.failuresByTeam.ALLY.length, 0);
+    assert.deepEqual(failure.failuresByTeam.ENEMY, ["enemy deployment failure"]);
+    const enemy = state.fleets.find(f => f.team === "ENEMY"),
+      target = { x: 20, y: 0, z: -20 };
+    state.enemyAiMemory = { lastDecision: { pendingOrders: { [enemy.id]: { kind: "PATROL", policy: "COLUMN", target: null, patrol: [target, { x: -50, y: 0, z: -50 }] } }, investments: [], actions: [] }, operationsByFleet: {} };
+    const expectedOrigin = game.worldToNearestGrid(enemy.anchor);
+    game.finalizeEnemyAI(state, {});
+    assert.deepEqual(enemy.movement.patrolPoints[1], expectedOrigin);
+    enemy.movement.activeIndex = 1;
+    const previous = structuredClone(enemy.movement.patrolPoints);
+    state.enemyAiMemory.lastDecision.pendingOrders = { [enemy.id]: { kind: "PATROL", policy: "COLUMN", target: null, patrol: [target, { x: 0, y: 0, z: 0 }] } };
+    game.finalizeEnemyAI(state, {});
+    assert.deepEqual(enemy.movement.patrolPoints, previous);
+    assert.equal(enemy.movement.activeIndex, 1);
+    const beforeInvalid = { movement: structuredClone(enemy.movement), policy: enemy.tactics.policy, anchor: enemy.tactics.defenseAnchor };
+    state.enemyAiMemory.lastDecision.pendingOrders = { [enemy.id]: { kind: "PATROL", policy: "POINT_DEFENSE", target: { x: 500, y: 0, z: 0 }, patrol: [{ x: 500, y: 0, z: 0 }, target] } };
+    game.finalizeEnemyAI(state, {});
+    assert.deepEqual(enemy.movement, beforeInvalid.movement);
+    assert.equal(enemy.tactics.policy, beforeInvalid.policy);
+    assert.deepEqual(enemy.tactics.defenseAnchor, beforeInvalid.anchor);
+    console.log("PASS 양측 HOME 증원, 초기 명령 및 AI 순찰 유지");
+    process.exit(0);
+  }
   if (process.env.FLEET_LINE_SCOPE_ONLY === "1") {
     const world = game.initialState(),
       f = world.fleets[0],
@@ -266,7 +328,7 @@ if (process.env.FLEET_CONTACT_ONLY !== "1") {
     process.exit(0);
   }
   if (process.env.FLEET_JUMP_ONLY === "1") {
-    const f = state.fleets[0],
+    const f = state.fleets[process.env.FLEET_JUMP_ENEMY === "1" ? 2 : 0],
       origin = f.anchor.clone(),
       target =
         process.env.FLEET_JUMP_VERTICAL === "1"
@@ -361,7 +423,7 @@ if (process.env.FLEET_CONTACT_ONLY !== "1") {
     }
     assert.equal(f.jump.phase, "COMPLETE");
     if (emptyLine) assert.equal(emptyLine.ships.length, 0);
-    assert.equal(state.homeIncomeDisabledTurnId.ALLY, 1);
+    assert.equal(state.homeIncomeDisabledTurnId[f.team], 1);
     assert.equal(events.IN_TRANSIT.tick, 1201);
     assert.equal(events.ARRIVING.tick, 301);
     assert.equal(events.COMPLETE.tick, 457);
@@ -372,6 +434,8 @@ if (process.env.FLEET_CONTACT_ONLY !== "1") {
     );
     assert(f.anchor.distanceTo(origin) > 10);
     assert(f.anchor.distanceTo(f.jump.destination) < 7);
+    if (process.env.FLEET_JUMP_POLICY === "POINT_DEFENSE")
+      assert.deepEqual(f.tactics.defenseAnchor, game.worldToNearestGrid(f.jump.destination));
     assert.equal(f.jump.placement.placed.length, f.jump.members.length);
     for (const member of f.jump.members) {
       const ship = f.ships.find((s) => s.id === member.id),
@@ -472,9 +536,9 @@ if (process.env.FLEET_CONTACT_ONLY !== "1") {
       enemy = world.fleets[2];
     world.fleets = [fleet, enemy];
     enemy.ships = enemy.ships.slice(0, 1);
-    enemy.anchor.set(55, 55, -55);
+    enemy.anchor.set(55, 48, -55);
     enemy.ships[0].position.copy(enemy.anchor);
-    game.setDestination(enemy, { ix: 27, iy: 27, iz: -27 });
+    game.setDestination(enemy, { ix: 27, iy: 24, iz: -27 });
     const before = fleet.ships.map((s) => s.position.clone());
     assert.equal(fleet.movement.movePoint, null);
     game.start(world);

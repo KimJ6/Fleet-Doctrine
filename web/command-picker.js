@@ -11,6 +11,7 @@ export function createCommandPicker({
   getDraft,
   getSelected,
   isMenuOpen,
+  referenceGrid,
   pickMarker,
   COMMAND_GRID,
   BATTLEFIELD,
@@ -253,6 +254,7 @@ export function createCommandPicker({
     const f = getSelected(),
       d = getDraft(),
       invalid = reason();
+    referenceGrid.visible = !d && !invalid && !isMenuOpen();
     if (d && (d.fleetId !== f?.id || invalid)) return "invalid";
     const target = f && playerTarget(f);
     const key = [

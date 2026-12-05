@@ -456,25 +456,6 @@ const battleCombat = createBattleCombat({
 const setError = (text) => {
   $("error").textContent = text;
 };
-const battleSize = new THREE.Vector3(
-  BATTLEFIELD.max.x - BATTLEFIELD.min.x,
-  BATTLEFIELD.max.y - BATTLEFIELD.min.y,
-  BATTLEFIELD.max.z - BATTLEFIELD.min.z,
-);
-const battleBox = new THREE.LineSegments(
-  new THREE.EdgesGeometry(new THREE.BoxGeometry(...battleSize.toArray())),
-  new THREE.LineBasicMaterial({
-    color: 0x777777,
-    transparent: true,
-    opacity: 0.55,
-  }),
-);
-battleBox.position.set(
-  (BATTLEFIELD.min.x + BATTLEFIELD.max.x) / 2,
-  (BATTLEFIELD.min.y + BATTLEFIELD.max.y) / 2,
-  (BATTLEFIELD.min.z + BATTLEFIELD.max.z) / 2,
-);
-scene.add(battleBox);
 function battlefieldGrid(plane, color, opacity = 1) {
   const p = [],
     axis = plane === "XZ" ? "x" : "y",
@@ -527,6 +508,9 @@ const pickRay = new THREE.Raycaster(),
   pickNdc = new THREE.Vector2(),
   pickPlane = new THREE.Plane(),
   pickWorld = new THREE.Vector3();
+const referenceGrid = battlefieldGrid("XZ", 0x444444, 0.55);
+referenceGrid.visible = false;
+scene.add(referenceGrid);
 const picker = createCommandPicker({
   state,
   camera,
@@ -535,6 +519,7 @@ const picker = createCommandPicker({
   getDraft: () => draft,
   getSelected: () => selected,
   isMenuOpen: () => isMenuOpen(),
+  referenceGrid,
   pickMarker,
   COMMAND_GRID,
   BATTLEFIELD,
@@ -588,8 +573,6 @@ const {
     $,
   },
 );
-const referenceGrid = battlefieldGrid("XZ", 0x444444, 0.55);
-scene.add(referenceGrid);
 let hoveredFleetId = null;
 let cancelFleetToggle = () => {};
 const tacticalGuides = createTacticalGuides({
@@ -1911,7 +1894,7 @@ $("start").addEventListener("click", async () => {
       }
     }
     const failed = state.reserves.filter(
-        (r) => r.status === "ASSIGNED" && r.reason,
+        (r) => r.team === "ALLY" && r.status === "ASSIGNED" && r.reason,
       ),
       stale = [
         ...new Set(
@@ -1921,8 +1904,8 @@ $("start").addEventListener("click", async () => {
         ),
       ];
     setError(
-      result.failures?.length
-        ? "일부 증원 투입 대기: " + [...new Set(result.failures)].join("；")
+      result.failuresByTeam?.ALLY?.length
+        ? "일부 증원 투입 대기: " + [...new Set(result.failuresByTeam.ALLY)].join("；")
         : failed.length
           ? "일부 증원 투입 대기: " + failed.map((r) => r.reason).join("；")
           : [...rigs.values()].some((r) => !r.safe)

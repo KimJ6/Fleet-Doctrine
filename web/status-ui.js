@@ -179,6 +179,7 @@ export function createStatusUI({
     ["show-movement", "이동 방향", "border-top:2px solid #51b7a2"],
     ["show-targets", "공격 표적", "border-top:2px dashed #ffd46a"],
     ["show-formations", "함대 전술 및 상태", "border:1px solid #9fb3c6"],
+    ["show-ship-brackets", "함선 선택 표시", "border:1px solid #b7c7d5"],
   ]) {
     const input = $(id),
       label = input.closest("label"),

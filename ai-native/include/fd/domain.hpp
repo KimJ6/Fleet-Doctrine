@@ -10,7 +10,7 @@
 namespace fd {
 using Id = std::uint32_t; // Request-local string-table index; zero = absent.
 constexpr double inf = std::numeric_limits<double>::infinity();
-constexpr std::uint32_t wire_version = 3;
+constexpr std::uint32_t wire_version = 4;
 constexpr std::uint32_t wire_magic = 0x46444149; // FDAI
 struct Vec3 { double x{}, y{}, z{}; };
 struct Quat { double x{}, y{}, z{}, w{1}; }; // JS x,y,z,w; GLM constructed w,x,y,z.
@@ -30,6 +30,7 @@ struct Rules {
   Bounds command, movement;
   Vec3 grid_origin; double grid_spacing{};
   double formation_spacing{4}, column_stop{12}, line_stop{24}, jump_departure{20}, jump_arrival{5}, jump_active{7.6}, jump_spacing{8};
+  double spawn_spacing{4}, spawn_search_depth{48};
 };
 struct Maneuver {
   // NaN means not supplied. Do not silently reinterpret units.

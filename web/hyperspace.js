@@ -583,7 +583,7 @@ export function createHyperspace({
       f.destinationIndex = j.previousIndex;
     } else {
       setCombatPolicy(f, j.policy);
-      if (f.team === "ALLY" && j.policy === "POINT_DEFENSE")
+      if (j.policy === "POINT_DEFENSE")
         setDefenseAnchor(f, worldToNearestGrid(j.destination));
     }
     resetLineOperation(f);
